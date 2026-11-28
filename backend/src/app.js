@@ -11,10 +11,13 @@ const adminRoutes = require('./modules/admin/admin.routes');
 const adminRbacRoutes = require('./modules/admin/adminRbac.routes');
 const topologyRoutes = require('./modules/admin/topology.routes');
 const templatesRoutes = require('./modules/templates/templates.routes');
+const doctorRoutes = require('./modules/doctor/doctor.routes');
+const medicalRecordsRoutes = require('./modules/medical_records/medical_records.routes');
 const patientRoutes = require('./modules/patient/patient.routes');
 const { mountPatientFlowRoutes } = require('./modules/patient/patientFlow.routes');
 const clinicalRoutes = require('./modules/clinical/clinical.routes');
 const lesionRoutes = require('./modules/lesion/lesion.routes');
+const uas7ScoresRoutes = require('./modules/clinical/uas7.routes');
 
 const app = express();
 
@@ -55,7 +58,6 @@ app.get('/health', (req, res) => {
 // Gắn các tuyến đường API (hỗ trợ cả /api và /api/v1 theo chuẩn GoogleSheets_APIs.xlsx)
 app.use('/api/auth', authRoutes);                  // Chuẩn theo Google Sheets & đề bài
 app.use('/api/v1/auth', authRoutes);               // Tương thích ngược phiên bản v1
-
 app.use('/api', adminRbacRoutes);
 app.use('/api/v1', adminRbacRoutes);
 
@@ -65,12 +67,18 @@ app.use('/api/v1', topologyRoutes);
 app.use('/api/templates', templatesRoutes);
 app.use('/api/v1/templates', templatesRoutes);
 
-app.use('/api/v1/admin', adminRoutes);             // Slide 3 & 4 (Admin, Topology, Phòng khám)
-app.use('/api/v1/patients', patientRoutes);        // Slide 5 (Bệnh nhân & Hồ sơ bệnh án)
-app.use('/api/v1/patient-mgmt', patientRoutes);    // Alias tương thích Bruno của drmayday-system
-mountPatientFlowRoutes(app);                       // Toàn bộ quy trình Backend Bệnh nhân (Slides 1,2,5,6,7,8,9,11)
-app.use('/api/v1/clinical', clinicalRoutes);       // Slide 6 & 7 (Lâm sàng, Đơn thuốc, UAS7)
-app.use('/api/v1/lesions', lesionRoutes);          // Slide 8, 9, 10, 11 (Tổn thương da, Ảnh, Supabase)
+app.use('/api/v1/admin', adminRoutes);                      // Slide 3 & 4 (Admin, Topology, Phòng khám)
+app.use('/api/v1/patients', patientRoutes);                 // Slide 5 (Bệnh nhân & Hồ sơ bệnh án)
+app.use('/api/v1/patient-mgmt', patientRoutes);             // Alias tương thích Bruno của drmayday-system
+mountPatientFlowRoutes(app);                                // Toàn bộ quy trình Backend Bệnh nhân (Slides 1,2,5,6,7,8,9,11)
+app.use('/api/v1/doctor', doctorRoutes);                    // Slide 5 (docpat01, docpat02: Bác sĩ tìm kiếm & tạo bệnh nhân)
+app.use('/api/doctor', doctorRoutes);                       // Tương thích đường dẫn /api/doctor
+app.use('/api/v1/medical_records', medicalRecordsRoutes);   // Slide 5 (fallback routes của backendbacsi)
+app.use('/api/medical_records', medicalRecordsRoutes);      // Tương thích đường dẫn /api/medical_records
+app.use('/api/v1/clinical', clinicalRoutes);                // Slide 6 & 7 (Lâm sàng, Đơn thuốc, UAS7)
+app.use('/api/v1/lesions', lesionRoutes);                   // Slide 8, 9, 10, 11 (Tổn thương da, Ảnh, Supabase)
+app.use('/api/v1/uas7-scores', uas7ScoresRoutes);           // Slide 7 (UAS7 fallback)
+app.use('/api/uas7-scores', uas7ScoresRoutes);              // Tương thích đường dẫn /api/uas7-scores
 
 // Xử lý lỗi tập trung
 app.use(notFoundHandler);
