@@ -35,14 +35,48 @@ function validateOptionalDescription(value, maxLength = 500) {
 
 const GENDER_INPUT_MAP = {
   male: { dbGender: 'Nam', rawGender: 'male' },
-  nam: { dbGender: 'Nam', rawGender: 'male' },
   female: { dbGender: 'Nu', rawGender: 'female' },
-  nu: { dbGender: 'Nu', rawGender: 'female' },
-  'nữ': { dbGender: 'Nu', rawGender: 'female' },
   other: { dbGender: null, rawGender: 'other' },
-  khac: { dbGender: null, rawGender: 'other' },
-  'khác': { dbGender: null, rawGender: 'other' },
 };
+
+const ROLE_NAME_REGEX = /^[a-z][a-z0-9_-]*$/;
+const RESERVED_ROLE_NAMES = new Set([
+  'admin',
+  'doctor',
+  'nurse',
+  'technician',
+  'patient',
+  'bac_si',
+  'dieu_duong',
+  'benh_nhan',
+]);
+const CANONICAL_ROLE_DISPLAY = {
+  admin: 'admin',
+  bac_si: 'doctor',
+  dieu_duong: 'nurse',
+  benh_nhan: 'patient',
+};
+
+const rbacCreationLocks = new Map();
+async function withRbacLock(key, task) {
+  const lockKey = String(key);
+  const prev = rbacCreationLocks.get(lockKey) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current);
+  rbacCreationLocks.set(lockKey, chained);
+  await prev;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (rbacCreationLocks.get(lockKey) === chained) {
+      rbacCreationLocks.delete(lockKey);
+    }
+  }
+}
 
 function isValidVNPhone(phone) {
   return typeof phone === 'string' && VN_PHONE_REGEX.test(phone.trim());
@@ -89,20 +123,29 @@ function parseActiveFlag(value, defaultValue = 1) {
   if (value === undefined || value === null || value === '') {
     return defaultValue;
   }
-  if (value === true || value === 1 || value === '1') return 1;
-  if (value === false || value === 0 || value === '0') return 0;
-  throw createSheetError('Giá trị is_active chỉ nhận 0 hoặc 1', 1004, 400);
+  if (typeof value === 'boolean') return value ? 1 : 0;
+  if (typeof value === 'number') {
+    if (!Number.isInteger(value)) {
+      throw createSheetError('Kiểu dữ liệu is_active không hợp lệ', 1003, 400);
+    }
+    if (value === 1) return 1;
+    if (value === 0) return 0;
+    throw createSheetError('Giá trị is_active chỉ nhận 0 hoặc 1', 1004, 400);
+  }
+  throw createSheetError('Kiểu dữ liệu is_active không hợp lệ', 1003, 400);
 }
 
 function mapGenderInput(gender) {
-  if (gender === undefined || gender === null || String(gender).trim() === '') {
+  if (gender === undefined || gender === null) {
     return { provided: false, dbGender: null, rawGender: null };
   }
   if (typeof gender !== 'string') {
     throw createSheetError('Kiểu dữ liệu gender không hợp lệ', 1003, 400);
   }
-  const key = gender.trim().toLowerCase();
-  const mapped = GENDER_INPUT_MAP[key];
+  if (gender.trim() === '') {
+    throw createSheetError('Giá trị giới tính không hợp lệ (male, female, other)', 1004, 400);
+  }
+  const mapped = GENDER_INPUT_MAP[gender];
   if (!mapped) {
     throw createSheetError('Giá trị giới tính không hợp lệ (male, female, other)', 1004, 400);
   }
@@ -148,6 +191,13 @@ class AdminRbacService {
     throw createSheetError('Chưa có chi nhánh nào trong hệ thống', 9992, 404);
   }
 
+  async _getSoftDeletedPhones() {
+    const rows = await prisma.testSubConnection
+      .findMany({ where: { ghiChu: { startsWith: 'SOFT_DELETED:' } } })
+      .catch(() => []);
+    return rows.map((r) => String(r.ghiChu).slice('SOFT_DELETED:'.length)).filter(Boolean);
+  }
+
   async _findAccountByUserId(userId) {
     const query = `
       SELECT tk.ma_tai_khoan, tk.ma_nguoi, tk.ma_vai_tro, tk.ten_dang_nhap,
@@ -168,10 +218,20 @@ class AdminRbacService {
       LIMIT 1
     `;
     const result = await db.query(query, [userId]);
-    if (!result.rows[0]) {
+    const row = result.rows[0];
+    if (!row) {
       throw createSheetError('Người dùng không tồn tại', 9992, 404);
     }
-    return result.rows[0];
+    const phoneKey = row.so_dien_thoai || row.ten_dang_nhap;
+    if (!row.trang_thai_hoat_dong && phoneKey) {
+      const softDeleted = await prisma.testSubConnection
+        .findFirst({ where: { ghiChu: `SOFT_DELETED:${phoneKey}` } })
+        .catch(() => null);
+      if (softDeleted) {
+        throw createSheetError('Người dùng không tồn tại', 9992, 404);
+      }
+    }
+    return row;
   }
 
   async _buildUserDetailResponse(row) {
@@ -243,6 +303,9 @@ class AdminRbacService {
 
   // 1. POST /admin/users
   async createUser(payload = {}) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw createSheetError('Kiểu dữ liệu payload không hợp lệ', 1003, 400);
+    }
     const rawFullName = payload.full_name;
     const rawPhone = payload.phone;
     const password = payload.password;
@@ -251,10 +314,10 @@ class AdminRbacService {
     if (
       rawFullName === undefined ||
       rawFullName === null ||
-      String(rawFullName).trim() === '' ||
+      rawFullName === '' ||
       rawPhone === undefined ||
       rawPhone === null ||
-      String(rawPhone).trim() === '' ||
+      rawPhone === '' ||
       password === undefined ||
       password === null ||
       password === '' ||
@@ -275,26 +338,16 @@ class AdminRbacService {
     const isActive = parseActiveFlag(payload.is_active, 1);
     const genderInfo = mapGenderInput(payload.gender);
 
+    if (!fullName || fullName.length > 100 || XSS_PATTERN.test(fullName) || hasControlChars(fullName)) {
+      throw createSheetError('full_name không hợp lệ hoặc vượt quá 100 ký tự', 1004, 400);
+    }
+
     if (!isValidVNPhone(phone)) {
       throw createSheetError('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)', 1004, 400);
     }
 
-    if (password.length < 6) {
-      throw createSheetError('Mật khẩu phải có tối thiểu 6 ký tự', 1004, 400);
-    }
-
-    const dupCheck = await db.query(
-      `
-      SELECT tk.ma_tai_khoan
-      FROM public.taikhoan tk
-      LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
-      WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
-      LIMIT 1
-      `,
-      [phone]
-    );
-    if (dupCheck.rows.length > 0) {
-      throw createSheetError('Số điện thoại hoặc tên đăng nhập đã tồn tại', 9996, 409);
+    if (password.trim().length === 0 || password.length < 6 || password.length > 64) {
+      throw createSheetError('Mật khẩu phải từ 6 đến 64 ký tự', 1004, 400);
     }
 
     const roleRes = await db.query(
@@ -305,59 +358,83 @@ class AdminRbacService {
     if (!role) {
       throw createSheetError('Vai trò không tồn tại', 9992, 404);
     }
+    if (String(role.ten_vai_tro || '').trim().toLowerCase() === 'admin') {
+      throw createSheetError('Không thể gán vai trò Admin khi tạo tài khoản', 1004, 400);
+    }
 
     const isPatient = isPatientRoleName(role.ten_vai_tro);
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
 
-    const client = await db.pool.connect();
-    let maNguoi;
-    let maTaiKhoan;
-    let defaultBranchId = null;
-
-    try {
-      await client.query('BEGIN');
-
-      const nguoiRes = await client.query(
+    const { maNguoi, maTaiKhoan, defaultBranchId } = await withRbacLock(`user_phone:${phone}`, async () => {
+      const dupCheck = await db.query(
         `
-        INSERT INTO public.nguoi (ho_ten, so_dien_thoai, gioi_tinh)
-        VALUES ($1, $2, $3)
-        RETURNING ma_nguoi
+        SELECT tk.ma_tai_khoan
+        FROM public.taikhoan tk
+        LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
+        WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
+        LIMIT 1
         `,
-        [fullName, phone, genderInfo.dbGender]
+        [phone]
       );
-      maNguoi = nguoiRes.rows[0].ma_nguoi;
-
-      const tkRes = await client.query(
-        `
-        INSERT INTO public.taikhoan (ma_nguoi, ma_vai_tro, ten_dang_nhap, mat_khau_ma_hoa, trang_thai_hoat_dong)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING ma_tai_khoan
-        `,
-        [maNguoi, roleId, phone, hashedPassword, isActive === 1]
-      );
-      maTaiKhoan = tkRes.rows[0].ma_tai_khoan;
-
-      if (isPatient) {
-        await client.query(
-          'INSERT INTO public.benhnhan (ma_benh_nhan) VALUES ($1)',
-          [maNguoi]
-        );
-      } else {
-        defaultBranchId = await this._getDefaultBranchId(client);
-        await client.query(
-          'INSERT INTO public.nhanvien (ma_nhan_vien, ma_chi_nhanh) VALUES ($1, $2)',
-          [maNguoi, defaultBranchId]
-        );
+      if (dupCheck.rows.length > 0) {
+        throw createSheetError('Số điện thoại hoặc tên đăng nhập đã tồn tại', 9996, 409);
       }
 
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash(password, salt);
+
+      const client = await db.pool.connect();
+      let createdNguoiId;
+      let createdTaiKhoanId;
+      let assignedBranchId = null;
+
+      try {
+        await client.query('BEGIN');
+
+        const nguoiRes = await client.query(
+          `
+          INSERT INTO public.nguoi (ho_ten, so_dien_thoai, gioi_tinh)
+          VALUES ($1, $2, $3)
+          RETURNING ma_nguoi
+          `,
+          [fullName, phone, genderInfo.dbGender]
+        );
+        createdNguoiId = nguoiRes.rows[0].ma_nguoi;
+
+        const tkRes = await client.query(
+          `
+          INSERT INTO public.taikhoan (ma_nguoi, ma_vai_tro, ten_dang_nhap, mat_khau_ma_hoa, trang_thai_hoat_dong)
+          VALUES ($1, $2, $3, $4, $5)
+          RETURNING ma_tai_khoan
+          `,
+          [createdNguoiId, roleId, phone, hashedPassword, isActive === 1]
+        );
+        createdTaiKhoanId = tkRes.rows[0].ma_tai_khoan;
+
+        if (isPatient) {
+          await client.query(
+            'INSERT INTO public.benhnhan (ma_benh_nhan) VALUES ($1)',
+            [createdNguoiId]
+          );
+        } else {
+          assignedBranchId = await this._getDefaultBranchId(client);
+          await client.query(
+            'INSERT INTO public.nhanvien (ma_nhan_vien, ma_chi_nhanh) VALUES ($1, $2)',
+            [createdNguoiId, assignedBranchId]
+          );
+        }
+
+        await client.query('COMMIT');
+        return { maNguoi: createdNguoiId, maTaiKhoan: createdTaiKhoanId, defaultBranchId: assignedBranchId };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        if (err && err.code === '23505') {
+          throw createSheetError('Số điện thoại hoặc tên đăng nhập đã tồn tại', 9996, 409);
+        }
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
 
     if (genderInfo.provided) {
       await prisma.patientExtraProfile.upsert({
@@ -396,20 +473,24 @@ class AdminRbacService {
       ? parsePositiveInt(queryParams.role_id, 'role_id')
       : null;
 
-    if (limit > 200) {
-      throw createSheetError('limit không được vượt quá 200', 1004, 400);
+    if (limit > 100) {
+      throw createSheetError('limit không được vượt quá 100', 1004, 400);
     }
 
     const offset = (page - 1) * limit;
+    const deletedPhones = await this._getSoftDeletedPhones();
+    const excludeArr = deletedPhones.length > 0 ? deletedPhones : null;
 
     const [countRes, listRes] = await Promise.all([
       db.query(
         `
         SELECT COUNT(*)::int AS total
         FROM public.taikhoan tk
+        JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
         WHERE ($1::bigint IS NULL OR tk.ma_vai_tro = $1)
+          AND ($2::text[] IS NULL OR (tk.ten_dang_nhap <> ALL($2) AND COALESCE(ng.so_dien_thoai, '') <> ALL($2)))
         `,
-        [roleId]
+        [roleId, excludeArr]
       ),
       db.query(
         `
@@ -418,10 +499,11 @@ class AdminRbacService {
         FROM public.taikhoan tk
         JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
         WHERE ($1::bigint IS NULL OR tk.ma_vai_tro = $1)
+          AND ($2::text[] IS NULL OR (tk.ten_dang_nhap <> ALL($2) AND COALESCE(ng.so_dien_thoai, '') <> ALL($2)))
         ORDER BY tk.ma_tai_khoan ASC
-        LIMIT $2 OFFSET $3
+        LIMIT $3 OFFSET $4
         `,
-        [roleId, limit, offset]
+        [roleId, excludeArr, limit, offset]
       ),
     ]);
 
@@ -445,17 +527,30 @@ class AdminRbacService {
   }
 
   // 4. PUT /admin/users/:id
-  async updateUser(rawId, payload = {}) {
+  async updateUser(rawId, payload = {}, actorUserId = null) {
     const userId = parsePositiveInt(rawId, 'id', { required: true });
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw createSheetError('Kiểu dữ liệu payload không hợp lệ', 1003, 400);
+    }
+
+    const MUTABLE_USER_KEYS = ['full_name', 'gender', 'role_id', 'is_active'];
+    if (!MUTABLE_USER_KEYS.some((k) => Object.prototype.hasOwnProperty.call(payload, k))) {
+      throw createSheetError('Không có trường thông tin hợp lệ để cập nhật', 1002, 400);
+    }
+
     const existing = await this._findAccountByUserId(userId);
 
     const hasFullName = payload.full_name !== undefined;
     let nextFullName = null;
     if (hasFullName) {
-      if (typeof payload.full_name !== 'string' || payload.full_name.trim() === '') {
+      if (typeof payload.full_name !== 'string') {
+        throw createSheetError('Kiểu dữ liệu full_name không hợp lệ', 1003, 400);
+      }
+      const trimmedName = payload.full_name.trim();
+      if (!trimmedName || trimmedName.length > 100 || XSS_PATTERN.test(trimmedName) || hasControlChars(trimmedName)) {
         throw createSheetError('full_name không hợp lệ', 1004, 400);
       }
-      nextFullName = payload.full_name.trim();
+      nextFullName = trimmedName;
     }
 
     const genderInfo = mapGenderInput(payload.gender);
@@ -476,6 +571,27 @@ class AdminRbacService {
 
     const hasIsActive = payload.is_active !== undefined;
     const nextIsActive = hasIsActive ? parseActiveFlag(payload.is_active) : null;
+
+    const isSelf = actorUserId !== null && Number(existing.ma_tai_khoan) === Number(actorUserId);
+    if (isSelf) {
+      if (hasIsActive && nextIsActive === 0) {
+        throw createSheetError('Admin không thể tự khóa tài khoản của chính mình', 1009, 403);
+      }
+      if (nextRole && Number(nextRole.ma_vai_tro) !== Number(existing.ma_vai_tro)) {
+        throw createSheetError('Admin không thể tự hạ cấp hoặc thay đổi vai trò của chính mình', 1009, 403);
+      }
+    }
+
+    if (nextRole && Number(nextRole.ma_vai_tro) !== Number(existing.ma_vai_tro)) {
+      if (String(nextRole.ten_vai_tro || '').trim().toLowerCase() === 'admin') {
+        throw createSheetError('Không thể chuyển người dùng sang vai trò Admin', 1004, 400);
+      }
+      const wasPatient = isPatientRoleName(existing.ten_vai_tro);
+      const willBePatient = isPatientRoleName(nextRole.ten_vai_tro);
+      if (wasPatient !== willBePatient) {
+        throw createSheetError('Không được chuyển đổi qua lại giữa nhóm bệnh nhân và nhân viên', 1004, 400);
+      }
+    }
 
     const client = await db.pool.connect();
     let defaultBranchId = null;
@@ -560,44 +676,42 @@ class AdminRbacService {
   }
 
   // 5. DELETE /admin/users/:id
-  async deleteUser(rawId) {
+  async deleteUser(rawId, actorUserId = null) {
     const userId = parsePositiveInt(rawId, 'id', { required: true });
     const existing = await this._findAccountByUserId(userId);
 
-    const maTaiKhoan = existing.ma_tai_khoan;
-    const maNguoi = existing.ma_nguoi;
-
-    const client = await db.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      await client.query('DELETE FROM public.taikhoan WHERE ma_tai_khoan = $1', [maTaiKhoan]);
-      await client.query('UPDATE public.vaitroquyenhan SET ma_nguoi_gan = NULL WHERE ma_nguoi_gan = $1', [maNguoi]);
-      await client.query('DELETE FROM public.nhanvien WHERE ma_nhan_vien = $1', [maNguoi]);
-      await client.query('DELETE FROM public.benhnhan WHERE ma_benh_nhan = $1', [maNguoi]);
-      await client.query('DELETE FROM public.nguoi WHERE ma_nguoi = $1', [maNguoi]);
-
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK');
-      if (err && err.code === '23503') {
-        throw createSheetError('Người dùng đang có hồ sơ lâm sàng, không thể xóa', 1010, 409);
-      }
-      throw err;
-    } finally {
-      client.release();
+    if (actorUserId !== null && Number(existing.ma_tai_khoan) === Number(actorUserId)) {
+      throw createSheetError('Admin không thể tự xóa tài khoản của chính mình', 1009, 403);
     }
 
-    const maNguoiBig = BigInt(maNguoi);
-    const maTaiKhoanBig = BigInt(maTaiKhoan);
-    await Promise.allSettled([
-      prisma.patientExtraProfile.deleteMany({ where: { maNguoi: maNguoiBig } }),
-      prisma.staffAssignmentMeta.deleteMany({ where: { maNhanVien: maNguoiBig } }),
-      prisma.tokenBlacklist.deleteMany({ where: { maTaiKhoan: maTaiKhoanBig } }),
-      prisma.deviceToken.deleteMany({ where: { userId: maTaiKhoanBig } }),
-      prisma.notification.deleteMany({ where: { userId: maTaiKhoanBig } }),
-      prisma.passwordResetToken.deleteMany({ where: { maTaiKhoan: maTaiKhoanBig } }),
-    ]);
+    if (String(existing.ten_vai_tro || '').trim().toLowerCase() === 'admin') {
+      const deletedPhones = await this._getSoftDeletedPhones();
+      const adminCountRes = await db.query(
+        `SELECT COUNT(*)::int AS cnt
+         FROM public.taikhoan tk
+         JOIN public.vaitro vt ON tk.ma_vai_tro = vt.ma_vai_tro
+         LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
+         WHERE LOWER(vt.ten_vai_tro) = 'admin'
+           AND ($1::text[] IS NULL OR (tk.ten_dang_nhap <> ALL($1) AND COALESCE(ng.so_dien_thoai, '') <> ALL($1)))`,
+        [deletedPhones.length > 0 ? deletedPhones : null]
+      );
+      if (Number(adminCountRes.rows[0]?.cnt || 0) <= 1) {
+        throw createSheetError('Không thể xóa admin cuối cùng của hệ thống', 1009, 403);
+      }
+    }
+
+    const maTaiKhoan = existing.ma_tai_khoan;
+    const phoneKey = existing.so_dien_thoai || existing.ten_dang_nhap;
+
+    await db.query(
+      'UPDATE public.taikhoan SET trang_thai_hoat_dong = FALSE, thoi_diem_cap_nhat = CURRENT_TIMESTAMP WHERE ma_tai_khoan = $1',
+      [maTaiKhoan]
+    );
+    if (phoneKey) {
+      await prisma.testSubConnection.create({
+        data: { ghiChu: `SOFT_DELETED:${phoneKey}` },
+      });
+    }
 
     return {};
   }
@@ -680,8 +794,18 @@ class AdminRbacService {
     }
 
     const name = payload.name.trim();
-    if (!name || name.length > 50 || XSS_PATTERN.test(name) || hasControlChars(name)) {
+    if (
+      !name ||
+      name.length > 50 ||
+      !ROLE_NAME_REGEX.test(name) ||
+      XSS_PATTERN.test(name) ||
+      hasControlChars(name)
+    ) {
       throw createSheetError('Tên vai trò không hợp lệ hoặc vượt quá 50 ký tự', 1004, 400);
+    }
+
+    if (RESERVED_ROLE_NAMES.has(name.toLowerCase())) {
+      throw createSheetError('Vai trò hệ thống đã tồn tại', 9996, 409);
     }
 
     const description =
@@ -702,50 +826,59 @@ class AdminRbacService {
       }
     }
 
-    const dupCheck = await db.query(
-      'SELECT ma_vai_tro FROM public.vaitro WHERE LOWER(ten_vai_tro) = LOWER($1) LIMIT 1',
-      [name]
-    );
-    if (dupCheck.rows.length > 0) {
-      throw createSheetError('Vai trò đã tồn tại', 9996, 409);
-    }
+    return withRbacLock(`role:${name.toLowerCase()}`, async () => {
+      const dupCheck = await db.query(
+        'SELECT ma_vai_tro FROM public.vaitro WHERE LOWER(ten_vai_tro) = LOWER($1) LIMIT 1',
+        [name]
+      );
+      if (dupCheck.rows.length > 0) {
+        throw createSheetError('Vai trò đã tồn tại', 9996, 409);
+      }
 
-    const insertRes = await db.query(
-      `
-      INSERT INTO public.vaitro (ten_vai_tro, ten_hien_thi, mo_ta_vai_tro)
-      VALUES ($1, $2, $3)
-      RETURNING ma_vai_tro, ten_vai_tro, ten_hien_thi, mo_ta_vai_tro
-      `,
-      [name, name, description]
-    );
-    const created = insertRes.rows[0];
+      const insertRes = await db.query(
+        `
+        INSERT INTO public.vaitro (ten_vai_tro, ten_hien_thi, mo_ta_vai_tro)
+        VALUES ($1, $2, $3)
+        RETURNING ma_vai_tro, ten_vai_tro, ten_hien_thi, mo_ta_vai_tro
+        `,
+        [name, name, description]
+      );
+      const created = insertRes.rows[0];
 
-    await prisma.roleMeta.upsert({
-      where: { maVaiTro: BigInt(created.ma_vai_tro) },
-      update: { parentRoleId: parentRoleId !== null ? BigInt(parentRoleId) : null },
-      create: {
-        maVaiTro: BigInt(created.ma_vai_tro),
-        parentRoleId: parentRoleId !== null ? BigInt(parentRoleId) : null,
-      },
+      await prisma.roleMeta.upsert({
+        where: { maVaiTro: BigInt(created.ma_vai_tro) },
+        update: { parentRoleId: parentRoleId !== null ? BigInt(parentRoleId) : null },
+        create: {
+          maVaiTro: BigInt(created.ma_vai_tro),
+          parentRoleId: parentRoleId !== null ? BigInt(parentRoleId) : null,
+        },
+      });
+
+      return {
+        id: Number(created.ma_vai_tro),
+        name: created.ten_vai_tro,
+        description: created.mo_ta_vai_tro ?? null,
+        parent_role_id: parentRoleId !== null ? Number(parentRoleId) : null,
+      };
     });
-
-    return {
-      id: Number(created.ma_vai_tro),
-      name: created.ten_vai_tro,
-      description: created.mo_ta_vai_tro ?? null,
-      parent_role_id: parentRoleId !== null ? Number(parentRoleId) : null,
-    };
   }
 
   // 8. GET /roles
   async listRoles() {
-    const result = await db.query(
-      'SELECT ma_vai_tro, ten_vai_tro, mo_ta_vai_tro FROM public.vaitro ORDER BY ma_vai_tro ASC'
+    const [result, metaRows] = await Promise.all([
+      db.query(
+        'SELECT ma_vai_tro, ten_vai_tro, mo_ta_vai_tro FROM public.vaitro ORDER BY ma_vai_tro ASC'
+      ),
+      prisma.roleMeta.findMany().catch(() => []),
+    ]);
+    const metaByRoleId = new Map(
+      metaRows.map((m) => [Number(m.maVaiTro), m.parentRoleId !== null && m.parentRoleId !== undefined ? Number(m.parentRoleId) : null])
     );
     return result.rows.map((r) => ({
       id: Number(r.ma_vai_tro),
-      name: r.ten_vai_tro,
+      name: CANONICAL_ROLE_DISPLAY[r.ten_vai_tro] || r.ten_vai_tro,
       description: r.mo_ta_vai_tro ?? null,
+      parent_role_id: metaByRoleId.has(Number(r.ma_vai_tro)) ? metaByRoleId.get(Number(r.ma_vai_tro)) : null,
     }));
   }
 
@@ -812,13 +945,17 @@ class AdminRbacService {
       ORDER BY ma_quyen_han ASC
       `
     );
-    return result.rows.map((r) => ({
-      id: Number(r.ma_quyen_han),
-      name: r.ten_quyen_han,
-      description: r.mo_ta ?? null,
-      created_at: toIsoOrNull(r.thoi_diem_tao),
-      updated_at: toIsoOrNull(r.thoi_diem_cap_nhat),
-    }));
+    return result.rows.map((r) => {
+      const createdAt = toIsoOrNull(r.thoi_diem_tao) || new Date().toISOString();
+      const updatedAt = toIsoOrNull(r.thoi_diem_cap_nhat) || createdAt;
+      return {
+        id: Number(r.ma_quyen_han),
+        name: r.ten_quyen_han,
+        description: r.mo_ta ?? null,
+        created_at: createdAt,
+        updated_at: updatedAt,
+      };
+    });
   }
 
   // 11. PUT /permissions/:id
@@ -1079,6 +1216,10 @@ class AdminRbacService {
   async revokeRolePermission(rawRoleId, rawPermissionId) {
     const roleId = parsePositiveInt(rawRoleId, 'role_id', { required: true });
     const permissionId = parsePositiveInt(rawPermissionId, 'permission_id', { required: true });
+
+    if (roleId === 1) {
+      throw createSheetError('Không thể thu hồi quyền của vai trò Admin', 1009, 403);
+    }
 
     const delRes = await db.query(
       `

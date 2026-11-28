@@ -27,8 +27,10 @@ router.delete('/permissions/:id', ...requireAdmin, adminRbacController.deletePer
 // Role-Permissions
 router.post('/role_permissions', ...requireAdmin, adminRbacController.assignRolePermissions);
 router.post('/role-permissions', ...requireAdmin, adminRbacController.assignRolePermissions);
+router.get('/role_permissions/role/:role_id', ...requireAdmin, adminRbacController.getRolePermissions);
 router.get('/role_permissions/:role_id', ...requireAdmin, adminRbacController.getRolePermissions);
 router.get('/role-permissions/:role_id', ...requireAdmin, adminRbacController.getRolePermissions);
+router.delete('/role_permissions/role/:role_id/permission/:permission_id', ...requireAdmin, adminRbacController.revokeRolePermission);
 router.delete('/role_permissions/:role_id/:permission_id', ...requireAdmin, adminRbacController.revokeRolePermission);
 router.delete('/role-permissions/:role_id/:permission_id', ...requireAdmin, adminRbacController.revokeRolePermission);
 

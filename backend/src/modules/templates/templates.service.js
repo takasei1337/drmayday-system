@@ -2,6 +2,7 @@ const prisma = require('../../config/prisma');
 const { createSheetError } = require('../../common/response');
 
 const ALLOWED_FILLED_BY = new Set(['patient', 'doctor', 'patdoc', 'both']);
+const CHOICE_QUESTION_TYPES = new Set(['radio', 'checkbox', 'select', 'multi_select', 'multiselect']);
 const ALLOWED_QUESTION_TYPES = new Set([
   'text',
   'textarea',
@@ -149,21 +150,18 @@ function parseNonNegativeInt(value, fieldName, { max = 9999 } = {}) {
 }
 
 function parseVersionInput(versionInput, defaultText = '1.0') {
-  if (versionInput === undefined || versionInput === null || versionInput === '') {
+  if (versionInput === undefined || versionInput === null) {
     return { versionText: defaultText, versionInt: 1 };
   }
-  if (typeof versionInput === 'object' || typeof versionInput === 'boolean') {
+  if (typeof versionInput !== 'string') {
     throw createSheetError('Kiểu dữ liệu version không hợp lệ', 1003, 400);
   }
-  if (typeof versionInput !== 'string' && typeof versionInput !== 'number') {
-    throw createSheetError('Kiểu dữ liệu version không hợp lệ', 1003, 400);
-  }
-  const versionText = String(versionInput).trim();
+  const versionText = versionInput.trim();
   if (!versionText) {
-    throw createSheetError('Giá trị version không được chỉ chứa khoảng trắng', 1004, 400);
+    throw createSheetError('Giá trị version không được để trống', 1004, 400);
   }
   const normalized = versionText.replace(/^v/i, '');
-  if (!/^\d+(\.\d+)*$/.test(normalized) || versionText.length > 32) {
+  if (!/^\d+(\.\d+){0,2}$/.test(normalized) || versionText.length > 32) {
     throw createSheetError('Giá trị version không hợp lệ (VD: "1.0")', 1004, 400);
   }
   const major = parseInt(normalized.split('.')[0], 10);
@@ -202,23 +200,42 @@ function serializeShowIfAnswer(value) {
   if (trimmed.length > 500 || XSS_PATTERN.test(trimmed) || hasControlChars(trimmed)) {
     throw createSheetError('show_if_answer không hợp lệ hoặc vượt quá 500 ký tự', 1004, 400);
   }
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Must be JSON object');
+    }
+  } catch {
+    throw createSheetError('show_if_answer phải là chuỗi JSON hợp lệ', 1004, 400);
+  }
   return trimmed;
 }
 
 function formatStoredOptions(rawOptions) {
   if (!Array.isArray(rawOptions)) return [];
-  return rawOptions.map((opt, idx) => ({
-    id: String(opt.id ?? idx + 1),
-    option_text: opt.option_text ?? '',
-    option_value: opt.option_value ?? '',
-    order: String(opt.order ?? idx + 1),
-    trigger_image_upload:
-      opt.trigger_image_upload === true ||
-      opt.trigger_image_upload === 1 ||
-      String(opt.trigger_image_upload) === '1'
-        ? '1'
-        : '0',
-  }));
+  return rawOptions
+    .map((opt, idx) => ({
+      id: String(opt.id ?? idx + 1),
+      option_text: opt.option_text ?? '',
+      option_value: opt.option_value ?? '',
+      order: String(opt.order ?? idx + 1),
+      trigger_image_upload:
+        opt.trigger_image_upload === true ||
+        opt.trigger_image_upload === 1 ||
+        String(opt.trigger_image_upload) === '1'
+          ? '1'
+          : '0',
+    }))
+    .sort((a, b) => Number(a.order) - Number(b.order));
+}
+
+async function assertTemplateNotInUse(templateId) {
+  const usageCount = await prisma.medicalRecordMeta.count({
+    where: { templateId: Number(templateId) },
+  });
+  if (usageCount > 0) {
+    throw createSheetError('Mẫu bệnh án đang được sử dụng, không thể chỉnh sửa', 1010, 409);
+  }
 }
 
 function mapPrismaKnownError(err) {
@@ -240,7 +257,7 @@ async function resolveTemplate(idOrCode, includeTree = false) {
   if (!key) {
     throw createSheetError('Mã định danh mẫu phiếu khám không hợp lệ', 1004, 400);
   }
-  if (!isPositiveInt32(key) && (!CODE_REGEX.test(key) || key !== raw || key.length > 100)) {
+  if (!isPositiveInt32(key) && (!/^[A-Z][A-Z0-9_.:-]{2,49}$/.test(key) || key !== raw)) {
     throw createSheetError('Định dạng template_id không hợp lệ', 1004, 400);
   }
 
@@ -308,6 +325,27 @@ async function resolveQuestion(idOrCode) {
   return question;
 }
 
+const questionCreationLocks = new Map();
+
+async function withQuestionCreationLock(key, fn) {
+  const prev = questionCreationLocks.get(key) || Promise.resolve();
+  let release;
+  const next = new Promise((res) => {
+    release = res;
+  });
+  const chained = prev.then(() => next);
+  questionCreationLocks.set(key, chained);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (questionCreationLocks.get(key) === chained) {
+      questionCreationLocks.delete(key);
+    }
+  }
+}
+
 class TemplatesService {
   /**
    * 1. GET /templates/all
@@ -316,12 +354,20 @@ class TemplatesService {
     const pageRaw = query.page !== undefined && query.page !== '' ? query.page : '1';
     const limitRaw = query.limit !== undefined && query.limit !== '' ? query.limit : '20';
 
-    const page = Number(pageRaw);
-    const limit = Number(limitRaw);
-    if (!Number.isInteger(page) || page < 1) {
+    const pageStr = String(pageRaw).trim();
+    const limitStr = String(limitRaw).trim();
+    if (!/^-?\d+$/.test(pageStr)) {
+      throw createSheetError('Tham số page phải là số nguyên', 1003, 400);
+    }
+    if (!/^-?\d+$/.test(limitStr)) {
+      throw createSheetError('Tham số limit phải là số nguyên', 1003, 400);
+    }
+    const page = Number(pageStr);
+    const limit = Number(limitStr);
+    if (!Number.isSafeInteger(page) || page < 1) {
       throw createSheetError('Tham số page không hợp lệ', 1004, 400);
     }
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
       throw createSheetError('Tham số limit không hợp lệ (1-100)', 1004, 400);
     }
 
@@ -331,12 +377,15 @@ class TemplatesService {
     }
 
     const skip = (page - 1) * limit;
-    const templates = await prisma.template.findMany({
-      where,
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-      skip,
-      take: limit,
-    });
+    const [total, templates] = await Promise.all([
+      prisma.template.count({ where }),
+      prisma.template.findMany({
+        where,
+        orderBy: [{ codeTemplate: 'asc' }, { id: 'asc' }],
+        skip,
+        take: limit,
+      }),
+    ]);
 
     const ids = templates.map((t) => t.id);
     const versionMetas =
@@ -345,7 +394,7 @@ class TemplatesService {
         : [];
     const versionMap = new Map(versionMetas.map((m) => [m.templateId, m.versionText]));
 
-    return templates.map((t) => ({
+    const items = templates.map((t) => ({
       code_template: t.codeTemplate,
       name: t.title,
       description: t.description ?? null,
@@ -353,6 +402,7 @@ class TemplatesService {
       is_active: t.isActive ? '1' : '0',
       created_at: t.createdAt.toISOString(),
     }));
+    return { items, total };
   }
 
   /**
@@ -365,13 +415,14 @@ class TemplatesService {
     const allQuestions = tmpl.sections.flatMap((s) => s.questions);
     const questionIds = allQuestions.map((q) => q.id);
 
-    const [sectionMetas, questionMetas] = await Promise.all([
+    const [sectionMetas, questionMetas, versionMeta] = await Promise.all([
       sectionIds.length > 0
         ? prisma.templateSectionMeta.findMany({ where: { sectionId: { in: sectionIds } } })
         : [],
       questionIds.length > 0
         ? prisma.templateQuestionMeta.findMany({ where: { questionId: { in: questionIds } } })
         : [],
+      prisma.templateVersionMeta.findUnique({ where: { templateId: tmpl.id } }),
     ]);
 
     const sectionMetaMap = new Map(sectionMetas.map((m) => [m.sectionId, m]));
@@ -381,8 +432,14 @@ class TemplatesService {
     );
 
     return {
+      template_id: tmpl.codeTemplate,
       code_template: tmpl.codeTemplate,
       name: tmpl.title,
+      description: tmpl.description ?? null,
+      version: versionMeta?.versionText || String(tmpl.version),
+      is_active: tmpl.isActive ? '1' : '0',
+      created_at: tmpl.createdAt.toISOString(),
+      updated_at: tmpl.updatedAt.toISOString(),
       sections: tmpl.sections.map((sec) => {
         const sMeta = sectionMetaMap.get(sec.id);
         return {
@@ -410,6 +467,7 @@ class TemplatesService {
               show_if_answer: q.showIfAnswer ?? null,
               help_text: qMeta?.helpText ?? null,
               allow_image: qMeta?.allowImage ?? '0',
+              trigger_image_upload: qMeta?.allowImage ?? '0',
               options: formatStoredOptions(q.options),
             };
           }),
@@ -440,16 +498,22 @@ class TemplatesService {
     }
 
     const codeTemplate = code_template.trim();
-    if (!codeTemplate || codeTemplate.length > 100 || !CODE_REGEX.test(codeTemplate) || XSS_PATTERN.test(codeTemplate)) {
+    if (
+      !codeTemplate ||
+      codeTemplate.length < 3 ||
+      codeTemplate.length > 50 ||
+      !/^[A-Z][A-Z0-9_.:-]*$/.test(codeTemplate) ||
+      XSS_PATTERN.test(codeTemplate)
+    ) {
       throw createSheetError(
-        'code_template không đúng định dạng (bắt đầu bằng chữ cái, chỉ gồm chữ, số, _, ., :, - và tối đa 100 ký tự)',
+        'code_template không đúng định dạng (3-50 ký tự, in hoa, bắt đầu bằng chữ cái, chỉ gồm A-Z, 0-9, _, ., :, -)',
         1004,
         400
       );
     }
 
-    const title = validateRequiredText(name, 'name', 255);
-    const cleanDescription = validateOptionalNullableText(description, 'description', 1000);
+    const title = validateRequiredText(name, 'name', 100);
+    const cleanDescription = validateOptionalNullableText(description, 'description', 500);
 
     const existing = await prisma.template.findUnique({ where: { codeTemplate } });
     if (existing) {
@@ -512,11 +576,11 @@ class TemplatesService {
 
     const updateData = {};
     if (name !== undefined) {
-      updateData.title = validateOptionalText(name, 'name', 255);
+      updateData.title = validateOptionalText(name, 'name', 100);
     }
 
     if (description !== undefined) {
-      updateData.description = validateOptionalNullableText(description, 'description', 1000);
+      updateData.description = validateOptionalNullableText(description, 'description', 500);
     }
 
     let versionTextToSave = null;
@@ -612,6 +676,7 @@ class TemplatesService {
   async createSection(templateIdOrCode, body = {}) {
     assertPlainObject(body);
     const tmpl = await resolveTemplate(templateIdOrCode);
+    await assertTemplateNotInUse(tmpl.id);
     const { title, order, is_required, filled_by } = body;
 
     const sectionName = validateRequiredText(title, 'title', 200);
@@ -653,6 +718,7 @@ class TemplatesService {
   async updateSection(sectionIdParam, body = {}) {
     assertPlainObject(body);
     const section = await resolveSection(sectionIdParam);
+    await assertTemplateNotInUse(section.templateId);
     const existingMeta = await prisma.templateSectionMeta.findUnique({
       where: { sectionId: section.id },
     });
@@ -719,6 +785,7 @@ class TemplatesService {
    */
   async deleteSection(sectionIdParam) {
     const section = await resolveSection(sectionIdParam);
+    await assertTemplateNotInUse(section.templateId);
 
     const questions = await prisma.templateQuestion.findMany({
       where: { sectionId: section.id },
@@ -769,6 +836,7 @@ class TemplatesService {
   async createQuestion(sectionIdParam, body = {}) {
     assertPlainObject(body);
     const section = await resolveSection(sectionIdParam);
+    await assertTemplateNotInUse(section.templateId);
     const sectionMeta = await prisma.templateSectionMeta.findUnique({
       where: { sectionId: section.id },
     });
@@ -784,6 +852,7 @@ class TemplatesService {
       show_if_answer,
       help_text,
       allow_image,
+      trigger_image_upload,
       options,
     } = body;
 
@@ -821,11 +890,11 @@ class TemplatesService {
     if (
       !questionCode ||
       questionCode.length > 50 ||
-      !CODE_REGEX.test(questionCode) ||
+      !/^[A-Z][A-Z0-9_.:-]*$/.test(questionCode) ||
       XSS_PATTERN.test(questionCode)
     ) {
       throw createSheetError(
-        'question_id không đúng định dạng (bắt đầu bằng chữ cái, chỉ gồm chữ, số, _, ., :, - và tối đa 50 ký tự)',
+        'question_id không đúng định dạng (bắt đầu bằng chữ in hoa, chỉ gồm A-Z, 0-9, _, ., :, - và tối đa 50 ký tự)',
         1004,
         400
       );
@@ -833,7 +902,7 @@ class TemplatesService {
 
     const questionText = validateRequiredText(question_text, 'question_text', 500);
 
-    const questionType = type_question.trim().toLowerCase();
+    const questionType = type_question.trim();
     if (!questionType || !ALLOWED_QUESTION_TYPES.has(questionType)) {
       throw createSheetError(
         'type_question không hợp lệ (text, number, radio, checkbox, select, multi_select, file_upload...)',
@@ -845,32 +914,24 @@ class TemplatesService {
     const orderIndex = parseNonNegativeInt(order, 'order');
     const isRequired = parseBoolFlag(is_required, false, 'is_required');
     const allowImageStr = parseBoolFlag(allow_image, false, 'allow_image') ? '1' : '0';
+    if (trigger_image_upload !== undefined) {
+      parseBoolFlag(trigger_image_upload, false, 'trigger_image_upload');
+    }
 
     const cleanPlaceholder = validateOptionalNullableText(placeholder, 'placeholder', 255);
     const cleanHelpText = validateOptionalNullableText(help_text, 'help_text', 500);
 
-    // Check duplicate questionCode within the same template
-    const duplicate = await prisma.templateQuestion.findFirst({
-      where: {
-        questionCode,
-        section: { templateId: section.templateId },
-      },
-    });
-    if (duplicate) {
-      throw createSheetError('Mã câu hỏi đã tồn tại trong mẫu phiếu này', 9996, 409);
-    }
-
     let parentQuestionIntId = null;
     let parentQuestionCode = null;
     if (parent_question_id !== undefined && parent_question_id !== null && parent_question_id !== '') {
-      if (typeof parent_question_id !== 'string' && typeof parent_question_id !== 'number') {
+      if (typeof parent_question_id !== 'string') {
         throw createSheetError('Kiểu dữ liệu parent_question_id không hợp lệ', 1003, 400);
       }
       const parentKey = String(parent_question_id).trim();
       if (!parentKey || parentKey.length > 50 || XSS_PATTERN.test(parentKey) || hasControlChars(parentKey)) {
         throw createSheetError('Giá trị parent_question_id không hợp lệ', 1004, 400);
       }
-      const parentWhere = isPositiveInt32(parentKey)
+      const parentWhereSame = isPositiveInt32(parentKey)
         ? {
             section: { templateId: section.templateId },
             OR: [{ questionCode: parentKey }, { id: Number(parentKey) }],
@@ -879,42 +940,74 @@ class TemplatesService {
             section: { templateId: section.templateId },
             questionCode: parentKey,
           };
-      const parentQ = await prisma.templateQuestion.findFirst({ where: parentWhere });
-      parentQuestionIntId = parentQ ? parentQ.id : null;
-      parentQuestionCode = parentQ?.questionCode || parentKey;
+      const parentQ = await prisma.templateQuestion.findFirst({ where: parentWhereSame });
+      if (!parentQ) {
+        const parentWhereAny = isPositiveInt32(parentKey)
+          ? { OR: [{ questionCode: parentKey }, { id: Number(parentKey) }] }
+          : { questionCode: parentKey };
+        const parentElsewhere = await prisma.templateQuestion.findFirst({ where: parentWhereAny });
+        if (parentElsewhere) {
+          throw createSheetError('parent_question_id thuộc mẫu phiếu khác', 1004, 400);
+        }
+        throw createSheetError('Không tìm thấy câu hỏi cha', 9992, 404);
+      }
+      parentQuestionIntId = parentQ.id;
+      parentQuestionCode = parentQ.questionCode || parentKey;
     }
 
+    const isChoiceType = CHOICE_QUESTION_TYPES.has(questionType);
     let normalizedOptions = [];
     if (options !== undefined && options !== null) {
       if (!Array.isArray(options)) {
         throw createSheetError('options phải là một mảng', 1003, 400);
       }
-      const seenOptionValues = new Set();
-      normalizedOptions = options.map((opt, idx) => {
+      for (const opt of options) {
         if (!opt || typeof opt !== 'object' || Array.isArray(opt)) {
           throw createSheetError('Phần tử trong options không hợp lệ', 1003, 400);
         }
+        if (opt.option_text !== undefined && opt.option_text !== null && typeof opt.option_text !== 'string') {
+          throw createSheetError('Kiểu dữ liệu options.option_text không hợp lệ', 1003, 400);
+        }
+        if (opt.option_value !== undefined && opt.option_value !== null && typeof opt.option_value !== 'string') {
+          throw createSheetError('Kiểu dữ liệu options.option_value không hợp lệ', 1003, 400);
+        }
+        if (opt.order !== undefined && opt.order !== null && typeof opt.order !== 'string') {
+          throw createSheetError('Kiểu dữ liệu options.order không hợp lệ', 1003, 400);
+        }
+      }
+      if (!isChoiceType) {
+        throw createSheetError('Câu hỏi không thuộc loại lựa chọn không thể có options', 1004, 400);
+      }
+      if (isChoiceType && options.length === 0) {
+        throw createSheetError('Câu hỏi lựa chọn phải có ít nhất một lựa chọn', 1004, 400);
+      }
+      if (options.length > 50) {
+        throw createSheetError('Số lượng options không được vượt quá 50', 1004, 400);
+      }
+
+      const seenOptionValues = new Set();
+      normalizedOptions = options.map((opt, idx) => {
         if (
           opt.option_text === undefined ||
           opt.option_text === null ||
           opt.option_text === '' ||
           opt.option_value === undefined ||
           opt.option_value === null ||
-          opt.option_value === ''
+          opt.option_value === '' ||
+          opt.order === undefined ||
+          opt.order === null ||
+          opt.order === ''
         ) {
-          throw createSheetError('Mỗi lựa chọn cần có option_text và option_value', 1002, 400);
+          throw createSheetError('Mỗi lựa chọn cần có option_text, option_value và order', 1002, 400);
         }
-        const optText = validateRequiredText(opt.option_text, 'options.option_text', 255);
+        const optText = validateRequiredText(opt.option_text, 'options.option_text', 200);
         const optValue = validateRequiredText(opt.option_value, 'options.option_value', 100);
         const optValueKey = optValue.toLowerCase();
         if (seenOptionValues.has(optValueKey)) {
           throw createSheetError(`Giá trị option_value "${optValue}" bị trùng lặp`, 1004, 400);
         }
         seenOptionValues.add(optValueKey);
-        const optOrder =
-          opt.order !== undefined && opt.order !== null
-            ? String(parseNonNegativeInt(opt.order, 'options.order'))
-            : String(idx + 1);
+        const optOrder = String(parseNonNegativeInt(opt.order, 'options.order'));
         return {
           id: String(idx + 1),
           option_text: optText,
@@ -925,37 +1018,59 @@ class TemplatesService {
             : '0',
         };
       });
+    } else if (isChoiceType) {
+      throw createSheetError('Câu hỏi lựa chọn phải có options', 1004, 400);
     }
 
     const showIfAnswerStr = serializeShowIfAnswer(show_if_answer) ?? null;
 
-    const created = await prisma.$transaction(async (tx) => {
-      const question = await tx.templateQuestion.create({
-        data: {
-          sectionId: section.id,
-          questionCode,
-          questionText,
-          questionType,
-          options: normalizedOptions.length > 0 ? normalizedOptions : null,
-          isRequired,
-          parentQuestionId: parentQuestionIntId,
-          showIfAnswer: showIfAnswerStr,
-          filledBy: sectionMeta?.filledBy || 'both',
-          orderIndex,
-        },
+    const created = await withQuestionCreationLock(questionCode.toLowerCase(), async () => {
+      const duplicate = await prisma.templateQuestion.findFirst({
+        where: { questionCode },
       });
+      if (duplicate) {
+        throw createSheetError('Mã câu hỏi đã tồn tại trong hệ thống', 9996, 409);
+      }
 
-      await tx.templateQuestionMeta.create({
-        data: {
-          questionId: question.id,
-          placeholder: cleanPlaceholder ?? null,
-          helpText: cleanHelpText ?? null,
-          allowImage: allowImageStr,
-          parentQuestionId: parentQuestionCode,
-        },
+      return prisma.$transaction(async (tx) => {
+        let question = await tx.templateQuestion.create({
+          data: {
+            sectionId: section.id,
+            questionCode,
+            questionText,
+            questionType,
+            options: normalizedOptions.length > 0 ? normalizedOptions : null,
+            isRequired,
+            parentQuestionId: parentQuestionIntId,
+            showIfAnswer: showIfAnswerStr,
+            filledBy: sectionMeta?.filledBy || 'both',
+            orderIndex,
+          },
+        });
+
+        if (normalizedOptions.length > 0) {
+          const scopedOptions = normalizedOptions.map((opt, idx) => ({
+            ...opt,
+            id: String(question.id * 1000 + idx + 1),
+          }));
+          question = await tx.templateQuestion.update({
+            where: { id: question.id },
+            data: { options: scopedOptions },
+          });
+        }
+
+        await tx.templateQuestionMeta.create({
+          data: {
+            questionId: question.id,
+            placeholder: cleanPlaceholder ?? null,
+            helpText: cleanHelpText ?? null,
+            allowImage: allowImageStr,
+            parentQuestionId: parentQuestionCode,
+          },
+        });
+
+        return question;
       });
-
-      return question;
     });
 
     return {
@@ -977,6 +1092,7 @@ class TemplatesService {
   async updateQuestion(idOrCode, body = {}) {
     assertPlainObject(body);
     const question = await resolveQuestion(idOrCode);
+    await assertTemplateNotInUse(question.section.templateId);
     const existingMeta = await prisma.templateQuestionMeta.findUnique({
       where: { questionId: question.id },
     });
@@ -1062,12 +1178,41 @@ class TemplatesService {
 
     let finalOptions = formatStoredOptions(question.options);
     if (options !== undefined) {
+      const qType = String(question.questionType || '').toLowerCase();
+      const isChoiceType = CHOICE_QUESTION_TYPES.has(qType);
+
       if (options === null) {
+        if (isChoiceType) {
+          throw createSheetError('Câu hỏi lựa chọn phải có ít nhất một lựa chọn', 1004, 400);
+        }
         finalOptions = [];
         updateData.options = null;
       } else {
         if (!Array.isArray(options)) {
           throw createSheetError('options phải là một mảng', 1003, 400);
+        }
+        for (const opt of options) {
+          if (!opt || typeof opt !== 'object' || Array.isArray(opt)) {
+            throw createSheetError('Phần tử trong options không hợp lệ', 1003, 400);
+          }
+          if (opt.option_text !== undefined && opt.option_text !== null && typeof opt.option_text !== 'string') {
+            throw createSheetError('Kiểu dữ liệu options.option_text không hợp lệ', 1003, 400);
+          }
+          if (opt.option_value !== undefined && opt.option_value !== null && typeof opt.option_value !== 'string') {
+            throw createSheetError('Kiểu dữ liệu options.option_value không hợp lệ', 1003, 400);
+          }
+          if (opt.order !== undefined && opt.order !== null && typeof opt.order !== 'string') {
+            throw createSheetError('Kiểu dữ liệu options.order không hợp lệ', 1003, 400);
+          }
+        }
+        if (!isChoiceType) {
+          throw createSheetError('Câu hỏi không thuộc loại lựa chọn không thể có options', 1004, 400);
+        }
+        if (options.length === 0) {
+          throw createSheetError('Câu hỏi lựa chọn phải có ít nhất một lựa chọn', 1004, 400);
+        }
+        if (options.length > 50) {
+          throw createSheetError('Số lượng options không được vượt quá 50', 1004, 400);
         }
 
         const existingMap = new Map(finalOptions.map((o) => [String(o.id), o]));
@@ -1114,9 +1259,12 @@ class TemplatesService {
           }
 
           const existingOpt = existingMap.get(optId);
+          if (hasId && !existingOpt) {
+            throw createSheetError(`Không tìm thấy lựa chọn với id ${optId}`, 9992, 404);
+          }
           const optionText =
             opt.option_text !== undefined
-              ? validateOptionalText(opt.option_text, 'options.option_text', 255)
+              ? validateOptionalText(opt.option_text, 'options.option_text', 200)
               : existingOpt?.option_text;
           const optionValue =
             opt.option_value !== undefined
@@ -1220,6 +1368,7 @@ class TemplatesService {
    */
   async deleteQuestion(idOrCode) {
     const question = await resolveQuestion(idOrCode);
+    await assertTemplateNotInUse(question.section.templateId);
 
     const templateQuestions = await prisma.templateQuestion.findMany({
       where: { section: { templateId: question.section.templateId } },

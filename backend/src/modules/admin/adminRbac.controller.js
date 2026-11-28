@@ -42,7 +42,7 @@ class AdminRbacController {
   // 4. PUT /admin/users/:id
   async updateUser(req, res, next) {
     try {
-      const data = await adminRbacService.updateUser(req.params.id, req.body || {});
+      const data = await adminRbacService.updateUser(req.params.id, req.body || {}, req.user?.ma_tai_khoan);
       return sheetSuccess(res, data, 'Cập nhật thành công', 200);
     } catch (err) {
       return handleControllerError(err, res, next);
@@ -52,7 +52,7 @@ class AdminRbacController {
   // 5. DELETE /admin/users/:id
   async deleteUser(req, res, next) {
     try {
-      const data = await adminRbacService.deleteUser(req.params.id);
+      const data = await adminRbacService.deleteUser(req.params.id, req.user?.ma_tai_khoan);
       return sheetSuccess(res, data, 'Xoá người dùng thành công', 200);
     } catch (err) {
       return handleControllerError(err, res, next);

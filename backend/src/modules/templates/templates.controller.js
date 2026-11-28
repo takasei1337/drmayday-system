@@ -7,8 +7,11 @@ class TemplatesController {
    */
   async listTemplates(req, res, next) {
     try {
-      const data = await templatesService.listTemplates(req.query);
-      return sheetSuccess(res, data, 'OK', 200);
+      const result = await templatesService.listTemplates(req.query);
+      if (Array.isArray(result)) {
+        return sheetSuccess(res, result, 'OK', 200);
+      }
+      return sheetSuccess(res, result.items, 'OK', 200, { total: result.total });
     } catch (err) {
       return next(err);
     }
