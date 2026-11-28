@@ -7,7 +7,8 @@ class AuthController {
    */
   async signup(req, res, next) {
     try {
-      const data = await authService.signup(req.body);
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const data = await authService.signup(body);
       return sheetSuccess(res, data, 'Created successfully', 201, 1000);
     } catch (err) {
       return handleControllerError(res, next, err);
@@ -19,9 +20,14 @@ class AuthController {
    */
   async login(req, res, next) {
     try {
-      const { phone, password, ten_dang_nhap, mat_khau, so_dien_thoai } = req.body;
-      const usernameOrPhone = phone || ten_dang_nhap || so_dien_thoai;
-      const pass = password || mat_khau;
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const usernameOrPhone =
+        body.phone !== undefined
+          ? body.phone
+          : body.ten_dang_nhap !== undefined
+          ? body.ten_dang_nhap
+          : body.so_dien_thoai;
+      const pass = body.password !== undefined ? body.password : body.mat_khau;
 
       const data = await authService.login(usernameOrPhone, pass);
       return sheetSuccess(res, data, 'Đăng nhập thành công', 200, 1000);
@@ -47,8 +53,8 @@ class AuthController {
    */
   async forgotPassword(req, res, next) {
     try {
-      const { phone, so_dien_thoai } = req.body;
-      const targetPhone = phone || so_dien_thoai;
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const targetPhone = body.phone !== undefined ? body.phone : body.so_dien_thoai;
       const data = await authService.forgotPassword(targetPhone);
       return sheetSuccess(res, data, 'Đã gửi hướng dẫn khôi phục', 200, 1000);
     } catch (err) {
@@ -61,13 +67,18 @@ class AuthController {
    */
   async changePassword(req, res, next) {
     try {
-      const { old_password, new_password, confirm_password, mat_khau_cu, mat_khau_moi, xac_nhan_mat_khau } =
-        req.body;
-      const oldPass = old_password || mat_khau_cu;
-      const newPass = new_password || mat_khau_moi;
-      const confirmPass = confirm_password || xac_nhan_mat_khau;
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const oldPass = body.old_password !== undefined ? body.old_password : body.mat_khau_cu;
+      const newPass = body.new_password !== undefined ? body.new_password : body.mat_khau_moi;
+      const confirmPass = body.confirm_password !== undefined ? body.confirm_password : body.xac_nhan_mat_khau;
 
-      const data = await authService.changePassword(req.user.ma_tai_khoan, oldPass, newPass, confirmPass);
+      const data = await authService.changePassword(
+        req.user.ma_tai_khoan,
+        oldPass,
+        newPass,
+        confirmPass,
+        req.token
+      );
       return sheetSuccess(res, data, 'Đổi mật khẩu thành công', 200, 1000);
     } catch (err) {
       return handleControllerError(res, next, err);
@@ -79,7 +90,8 @@ class AuthController {
    */
   async createStaff(req, res, next) {
     try {
-      const data = await authService.createStaff(req.body);
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const data = await authService.createStaff(body);
       return sheetSuccess(res, data, 'Tạo tài khoản nhân viên y tế thành công', 201, 1000);
     } catch (err) {
       return handleControllerError(res, next, err);

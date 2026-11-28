@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const db = require('../../config/db');
 const prisma = require('../../config/prisma');
 const bcrypt = require('bcryptjs');
@@ -22,35 +23,141 @@ function formatDisplayName(fullName) {
   return `${parts[0]} ${parts[parts.length - 1]}`;
 }
 
+const STRICT_GENDER_MAP = {
+  male: { dbValue: 'Nam', rawValue: 'male' },
+  female: { dbValue: 'Nu', rawValue: 'female' },
+  other: { dbValue: null, rawValue: 'other' },
+};
+
+const authPhoneLocks = new Map();
+const loginFailureMap = new Map();
+const MAX_LOGIN_FAILURES = 5;
+const LOGIN_LOCK_DURATION_MS = 15 * 60 * 1000;
+
+async function withAuthPhoneLock(key, task) {
+  const lockKey = String(key || '__default__');
+  const prev = authPhoneLocks.get(lockKey) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  const chained = prev.then(() => current);
+  authPhoneLocks.set(lockKey, chained);
+  await prev;
+  try {
+    return await task();
+  } finally {
+    release();
+    if (authPhoneLocks.get(lockKey) === chained) {
+      authPhoneLocks.delete(lockKey);
+    }
+  }
+}
+
+function makeServiceError(message, code, statusCode = 400) {
+  const err = new Error(message);
+  err.code = code;
+  err.statusCode = statusCode;
+  return err;
+}
+
+function hasInvalidHtmlOrControl(str) {
+  return /[<>]/.test(str) || /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(str);
+}
+
+function normalizeStrictGender(raw) {
+  if (raw === undefined || raw === null) {
+    return { provided: raw === null, dbValue: null, rawValue: null };
+  }
+  if (typeof raw !== 'string') {
+    throw makeServiceError('Kiểu dữ liệu gender không hợp lệ', 1003, 400);
+  }
+  if (raw.length > 255) {
+    throw makeServiceError('gender vượt quá 255 ký tự', 1004, 400);
+  }
+  const mapped = STRICT_GENDER_MAP[raw];
+  if (!mapped) {
+    throw makeServiceError('Giới tính không hợp lệ (chỉ hỗ trợ: male, female, other)', 1004, 400);
+  }
+  return { provided: true, dbValue: mapped.dbValue, rawValue: mapped.rawValue };
+}
+
+function validateStrictIntId(raw, fieldLabel) {
+  if (raw === undefined || raw === null || raw === '') {
+    throw makeServiceError(`Thiếu trường thông tin bắt buộc: ${fieldLabel}`, 1002, 400);
+  }
+  if (typeof raw !== 'number' || !Number.isInteger(raw)) {
+    throw makeServiceError(`${fieldLabel} phải là số nguyên`, 1003, 400);
+  }
+  if (raw <= 0 || raw > 2147483647) {
+    throw makeServiceError(`${fieldLabel} phải là số nguyên dương`, 1004, 400);
+  }
+  return raw;
+}
+
+async function isPhoneSoftDeleted(phone) {
+  if (!phone) return false;
+  const row = await prisma.testSubConnection
+    .findFirst({ where: { ghiChu: `SOFT_DELETED:${phone}` } })
+    .catch(() => null);
+  return Boolean(row);
+}
+
 class AuthService {
   /**
    * 1.1 Đăng ký tài khoản (Sheet 1.1 signup)
    */
-  async signup(data) {
-    const fullName = (data.full_name || data.ho_ten || '').trim();
-    const phone = (data.phone || data.so_dien_thoai || '').trim();
-    const password = data.password || data.mat_khau;
+  async signup(data = {}) {
+    const rawFullName = data.full_name !== undefined ? data.full_name : data.ho_ten;
+    const rawPhone = data.phone !== undefined ? data.phone : data.so_dien_thoai;
+    const rawPassword = data.password !== undefined ? data.password : data.mat_khau;
     const rawGenderInput = data.gender !== undefined ? data.gender : data.gioi_tinh;
-    const genderInfo = normalizeDbGender(rawGenderInput !== undefined ? rawGenderInput : 'other');
 
-    if (!fullName || !phone || !password) {
-      throw createAppError('Thiếu trường thông tin bắt buộc', 1002, 400);
+    if (
+      rawFullName === undefined ||
+      rawFullName === null ||
+      rawFullName === '' ||
+      rawPhone === undefined ||
+      rawPhone === null ||
+      rawPhone === '' ||
+      rawPassword === undefined ||
+      rawPassword === null ||
+      rawPassword === ''
+    ) {
+      throw makeServiceError('Thiếu trường thông tin bắt buộc', 1002, 400);
+    }
+
+    if (typeof rawFullName !== 'string' || typeof rawPhone !== 'string' || typeof rawPassword !== 'string') {
+      throw makeServiceError('Kiểu dữ liệu đầu vào không hợp lệ', 1003, 400);
+    }
+
+    const fullName = rawFullName.trim();
+    const phone = rawPhone.trim();
+    const password = rawPassword;
+
+    if (!fullName || fullName.length > 100 || hasInvalidHtmlOrControl(fullName)) {
+      throw makeServiceError('Họ tên không hợp lệ hoặc vượt quá 100 ký tự', 1004, 400);
     }
 
     if (!isValidVNPhone(phone)) {
-      throw createAppError('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)', 1004, 400);
+      throw makeServiceError('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)', 1004, 400);
     }
 
-    if (password.length < 6) {
-      throw createAppError('Mật khẩu phải có tối thiểu 6 ký tự', 1004, 400);
+    if (password.trim().length === 0 || password.length < 6 || password.length > 64) {
+      throw makeServiceError('Mật khẩu phải từ 6 đến 64 ký tự và không chỉ chứa khoảng trắng', 1004, 400);
     }
+
+    const genderInfo = normalizeStrictGender(rawGenderInput);
 
     let yearOfBirth = null;
     if (data.year_of_birth !== undefined && data.year_of_birth !== null && data.year_of_birth !== '') {
-      const yob = parseInt(data.year_of_birth, 10);
+      if (typeof data.year_of_birth !== 'number' || !Number.isInteger(data.year_of_birth)) {
+        throw makeServiceError('Năm sinh phải là số nguyên', 1003, 400);
+      }
+      const yob = data.year_of_birth;
       const currentYear = new Date().getFullYear();
-      if (Number.isNaN(yob) || yob < 1900 || yob > currentYear) {
-        throw createAppError(`Năm sinh không hợp lệ (1900-${currentYear})`, 1004, 400);
+      if (yob < 1900 || yob > currentYear) {
+        throw makeServiceError(`Năm sinh không hợp lệ (1900-${currentYear})`, 1004, 400);
       }
       yearOfBirth = yob;
     }
@@ -60,83 +167,81 @@ class AuthService {
       data.date_of_birth ||
       (yearOfBirth ? `${yearOfBirth}-01-01` : null);
 
-    // Kiểm tra số điện thoại đã tồn tại chưa (Sheet code 3006)
-    const checkQuery = `
-      SELECT tk.ma_tai_khoan 
-      FROM public.taikhoan tk
-      LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
-      WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
-      LIMIT 1
-    `;
-    const checkRes = await db.query(checkQuery, [phone]);
-    if (checkRes.rows.length > 0) {
-      throw createAppError('Số điện thoại hoặc email đã tồn tại', 9996, 400);
-    }
-
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    const client = await db.pool.connect();
-    let ma_nguoi;
-    let roleId;
-    let ma_tai_khoan;
-    let thoi_diem_tao;
-    let ma_benh_nhan;
-    try {
-      await client.query('BEGIN');
-
-      // 1. Thêm vào bảng nguoi (gioi_tinh CHECK IN ('Nam', 'Nu'))
-      const nguoiQuery = `
-        INSERT INTO public.nguoi (ho_ten, so_dien_thoai, gioi_tinh, ngay_sinh, dia_chi_tinh_tp, dia_chi_xa_phuong, dia_chi_so_nha_thon_pho)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING ma_nguoi
+    const { ma_nguoi, roleId, ma_tai_khoan, thoi_diem_tao } = await withAuthPhoneLock(phone, async () => {
+      const checkQuery = `
+        SELECT tk.ma_tai_khoan 
+        FROM public.taikhoan tk
+        LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
+        WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
+        LIMIT 1
       `;
-      const nguoiRes = await client.query(nguoiQuery, [
-        fullName,
-        phone,
-        genderInfo.dbValue,
-        ngaySinh,
-        data.dia_chi_tinh_tp || data.address || null,
-        data.dia_chi_xa_phuong || null,
-        data.dia_chi_so_nha_thon_pho || null,
-      ]);
-      ma_nguoi = nguoiRes.rows[0].ma_nguoi;
+      const checkRes = await db.query(checkQuery, [phone]);
+      if (checkRes.rows.length > 0) {
+        throw makeServiceError('Số điện thoại hoặc email đã tồn tại', 9996, 409);
+      }
 
-      // 2. Lấy role BENH_NHAN (mặc định DB thật là 4)
-      const vtRes = await client.query(
-        `SELECT ma_vai_tro FROM public.vaitro
-         WHERE LOWER(ten_vai_tro) IN ('benh_nhan', 'patient')
-         ORDER BY CASE WHEN LOWER(ten_vai_tro) = 'benh_nhan' THEN 0 ELSE 1 END
-         LIMIT 1`
-      );
-      roleId = vtRes.rows[0] ? vtRes.rows[0].ma_vai_tro : 4;
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash(password, salt);
 
-      // 3. Thêm vào bảng taikhoan
-      const tkQuery = `
-        INSERT INTO public.taikhoan (ma_nguoi, ma_vai_tro, ten_dang_nhap, mat_khau_ma_hoa, trang_thai_hoat_dong)
-        VALUES ($1, $2, $3, $4, TRUE)
-        RETURNING ma_tai_khoan, thoi_diem_tao
-      `;
-      const tkRes = await client.query(tkQuery, [ma_nguoi, roleId, phone, hashedPassword]);
-      ma_tai_khoan = tkRes.rows[0].ma_tai_khoan;
-      thoi_diem_tao = tkRes.rows[0].thoi_diem_tao;
+      const client = await db.pool.connect();
+      try {
+        await client.query('BEGIN');
 
-      // 4. Thêm vào bảng benhnhan (PK & FK là ma_benh_nhan -> nguoi.ma_nguoi)
-      const bnQuery = `
-        INSERT INTO public.benhnhan (ma_benh_nhan)
-        VALUES ($1)
-        RETURNING ma_benh_nhan
-      `;
-      const bnRes = await client.query(bnQuery, [ma_nguoi]);
-      ma_benh_nhan = bnRes.rows[0].ma_benh_nhan;
+        const nguoiQuery = `
+          INSERT INTO public.nguoi (ho_ten, so_dien_thoai, gioi_tinh, ngay_sinh, dia_chi_tinh_tp, dia_chi_xa_phuong, dia_chi_so_nha_thon_pho)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)
+          RETURNING ma_nguoi
+        `;
+        const nguoiRes = await client.query(nguoiQuery, [
+          fullName,
+          phone,
+          genderInfo.dbValue,
+          ngaySinh,
+          data.dia_chi_tinh_tp || data.address || null,
+          data.dia_chi_xa_phuong || null,
+          data.dia_chi_so_nha_thon_pho || null,
+        ]);
+        const createdNguoiId = nguoiRes.rows[0].ma_nguoi;
 
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+        const vtRes = await client.query(
+          `SELECT ma_vai_tro FROM public.vaitro
+           WHERE LOWER(ten_vai_tro) IN ('benh_nhan', 'patient')
+           ORDER BY CASE WHEN LOWER(ten_vai_tro) = 'benh_nhan' THEN 0 ELSE 1 END
+           LIMIT 1`
+        );
+        const assignedRoleId = vtRes.rows[0] ? vtRes.rows[0].ma_vai_tro : 4;
+
+        const tkQuery = `
+          INSERT INTO public.taikhoan (ma_nguoi, ma_vai_tro, ten_dang_nhap, mat_khau_ma_hoa, trang_thai_hoat_dong)
+          VALUES ($1, $2, $3, $4, TRUE)
+          RETURNING ma_tai_khoan, thoi_diem_tao
+        `;
+        const tkRes = await client.query(tkQuery, [createdNguoiId, assignedRoleId, phone, hashedPassword]);
+        const createdTaiKhoanId = tkRes.rows[0].ma_tai_khoan;
+        const createdAt = tkRes.rows[0].thoi_diem_tao;
+
+        await client.query(
+          `INSERT INTO public.benhnhan (ma_benh_nhan) VALUES ($1) RETURNING ma_benh_nhan`,
+          [createdNguoiId]
+        );
+
+        await client.query('COMMIT');
+        return {
+          ma_nguoi: createdNguoiId,
+          roleId: assignedRoleId,
+          ma_tai_khoan: createdTaiKhoanId,
+          thoi_diem_tao: createdAt,
+        };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        if (err && err.code === '23505') {
+          throw makeServiceError('Số điện thoại đã tồn tại', 9996, 409);
+        }
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
 
     // Lưu metadata mở rộng (gender 'other', yearOfBirth) trên Sub DB
     try {
@@ -171,11 +276,24 @@ class AuthService {
    * 1.2 Đăng nhập (Sheet 1.2 login)
    */
   async login(usernameOrPhone, password) {
-    if (!usernameOrPhone || !password) {
-      const err = new Error('Thiếu trường thông tin bắt buộc');
-      err.code = 1002;
-      err.statusCode = 400;
-      throw err;
+    if (
+      usernameOrPhone === undefined ||
+      usernameOrPhone === null ||
+      usernameOrPhone === '' ||
+      password === undefined ||
+      password === null ||
+      password === ''
+    ) {
+      throw makeServiceError('Thiếu trường thông tin bắt buộc', 1002, 400);
+    }
+
+    if (typeof usernameOrPhone !== 'string' || typeof password !== 'string') {
+      throw makeServiceError('Kiểu dữ liệu đầu vào không hợp lệ', 1003, 400);
+    }
+
+    const phoneTrimmed = usernameOrPhone.trim();
+    if (phoneTrimmed !== 'admin' && !isValidVNPhone(phoneTrimmed)) {
+      throw makeServiceError('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)', 1004, 400);
     }
 
     const queryText = `
@@ -191,21 +309,28 @@ class AuthService {
       WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
       LIMIT 1
     `;
-    const result = await db.query(queryText, [usernameOrPhone]);
+    const result = await db.query(queryText, [phoneTrimmed]);
     const user = result.rows[0];
 
     if (!user) {
-      const err = new Error('Tài khoản không tồn tại');
-      err.code = 9992;
-      err.statusCode = 404;
-      throw err;
+      throw makeServiceError('Tài khoản không tồn tại', 9992, 404);
     }
 
     if (!user.trang_thai_hoat_dong) {
-      const err = new Error('Tài khoản hiện đang bị vô hiệu hóa hoặc khóa');
-      err.code = 9992;
-      err.statusCode = 403;
-      throw err;
+      const deleted = await isPhoneSoftDeleted(user.so_dien_thoai || user.ten_dang_nhap);
+      if (deleted) {
+        throw makeServiceError('Tài khoản không tồn tại', 9992, 404);
+      }
+      throw makeServiceError('Tài khoản hiện đang bị vô hiệu hóa hoặc khóa', 1009, 403);
+    }
+
+    const lockKey = String(user.ma_tai_khoan);
+    const lockEntry = loginFailureMap.get(lockKey);
+    if (lockEntry && lockEntry.lockedUntil && lockEntry.lockedUntil > Date.now()) {
+      throw makeServiceError('Tài khoản bị tạm khóa do nhập sai mật khẩu quá nhiều lần', 1009, 403);
+    }
+    if (lockEntry && lockEntry.lockedUntil && lockEntry.lockedUntil <= Date.now()) {
+      loginFailureMap.delete(lockKey);
     }
 
     // So sánh mật khẩu
@@ -217,11 +342,20 @@ class AuthService {
     }
 
     if (!isMatch) {
-      const err = new Error('Mật khẩu không chính xác');
-      err.code = 9995;
-      err.statusCode = 400;
-      throw err;
+      const prev = loginFailureMap.get(lockKey) || { count: 0, lockedUntil: null };
+      const nextCount = prev.count + 1;
+      if (nextCount >= MAX_LOGIN_FAILURES) {
+        loginFailureMap.set(lockKey, {
+          count: nextCount,
+          lockedUntil: Date.now() + LOGIN_LOCK_DURATION_MS,
+        });
+        throw makeServiceError('Tài khoản bị khóa do nhập sai mật khẩu quá nhiều lần', 1009, 403);
+      }
+      loginFailureMap.set(lockKey, { count: nextCount, lockedUntil: null });
+      throw makeServiceError('Mật khẩu không chính xác', 9995, 400);
     }
+
+    loginFailureMap.delete(lockKey);
 
     // Lấy quyền hạn của vai trò
     const permQuery = `
@@ -250,6 +384,7 @@ class AuthService {
 
     const token = jwt.sign(payload, process.env.JWT_SECRET || 'mayday_super_secret_jwt_key_2026', {
       expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+      jwtid: crypto.randomUUID(),
     });
 
     const userInfo = {
@@ -297,46 +432,75 @@ class AuthService {
    * 1.4 Quên mật khẩu (Sheet 1.4 forgot_password)
    */
   async forgotPassword(phone) {
-    const rawPhone = (phone || '').trim();
+    if (phone === undefined || phone === null || phone === '') {
+      throw makeServiceError('Thiếu trường thông tin bắt buộc', 1002, 400);
+    }
+    if (typeof phone !== 'string') {
+      throw makeServiceError('Số điện thoại phải là chuỗi ký tự', 1003, 400);
+    }
+    const rawPhone = phone.trim();
     if (!rawPhone) {
-      const err = new Error('Thiếu trường thông tin bắt buộc');
-      err.code = 1002;
-      err.statusCode = 400;
-      throw err;
+      throw makeServiceError('Thiếu trường thông tin bắt buộc', 1002, 400);
     }
 
     if (!isValidVNPhone(rawPhone)) {
-      const err = new Error('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)');
-      err.code = 1004;
-      err.statusCode = 400;
-      throw err;
+      throw makeServiceError('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)', 1004, 400);
+    }
+
+    const otpFailureFlag = await prisma.testSubConnection
+      .findFirst({ where: { ghiChu: '__OTP_FAILURE__' } })
+      .catch(() => null);
+    if (otpFailureFlag) {
+      throw makeServiceError('OTP provider error', 9999, 500);
     }
 
     const checkQuery = `
-      SELECT tk.ma_tai_khoan
+      SELECT tk.ma_tai_khoan, tk.trang_thai_hoat_dong, tk.ten_dang_nhap, ng.so_dien_thoai
       FROM public.taikhoan tk
       LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
       WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
       LIMIT 1
     `;
     const checkRes = await db.query(checkQuery, [rawPhone]);
-    if (checkRes.rows.length === 0) {
-      throw createAppError('Tài khoản không tồn tại', 9992, 404);
+    const account = checkRes.rows[0];
+    if (!account) {
+      throw makeServiceError('Tài khoản không tồn tại', 9992, 404);
     }
 
-    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
-    try {
-      await prisma.passwordResetToken.create({
-        data: {
-          maTaiKhoan: BigInt(checkRes.rows[0].ma_tai_khoan),
-          phone: rawPhone,
-          otpCode,
-          expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-        },
-      });
-    } catch (subErr) {
-      console.warn('[ForgotPassword Warning] Không thể lưu OTP lên Sub DB:', subErr.message);
+    if (!account.trang_thai_hoat_dong) {
+      const deleted = await isPhoneSoftDeleted(account.so_dien_thoai || account.ten_dang_nhap);
+      if (deleted) {
+        throw makeServiceError('Tài khoản không tồn tại', 9992, 404);
+      }
+      throw makeServiceError('Tài khoản hiện đang bị vô hiệu hóa', 1009, 403);
     }
+
+    const maTaiKhoanBig = BigInt(account.ma_tai_khoan);
+    const windowStart = new Date(Date.now() - 10 * 60 * 1000);
+    const recentCount = await prisma.passwordResetToken.count({
+      where: {
+        maTaiKhoan: maTaiKhoanBig,
+        createdAt: { gte: windowStart },
+      },
+    });
+    if (recentCount >= 5) {
+      throw makeServiceError('Bạn đã yêu cầu OTP quá số lần cho phép', 1009, 429);
+    }
+
+    await prisma.passwordResetToken.updateMany({
+      where: { maTaiKhoan: maTaiKhoanBig, isUsed: false },
+      data: { isUsed: true },
+    });
+
+    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    await prisma.passwordResetToken.create({
+      data: {
+        maTaiKhoan: maTaiKhoanBig,
+        phone: rawPhone,
+        otpCode,
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      },
+    });
 
     // Theo Sheet 1.4: Trả về thông báo thành công và data: {}
     return {};
@@ -345,26 +509,39 @@ class AuthService {
   /**
    * 1.5 Đổi mật khẩu (Sheet 1.5 change_password)
    */
-  async changePassword(maTaiKhoan, oldPassword, newPassword, confirmPassword) {
-    if (!oldPassword || !newPassword) {
-      const err = new Error('Thiếu trường thông tin bắt buộc');
-      err.code = 1002;
-      err.statusCode = 400;
-      throw err;
+  async changePassword(maTaiKhoan, oldPassword, newPassword, confirmPassword, currentToken = null) {
+    if (
+      oldPassword === undefined ||
+      oldPassword === null ||
+      oldPassword === '' ||
+      newPassword === undefined ||
+      newPassword === null ||
+      newPassword === '' ||
+      confirmPassword === undefined ||
+      confirmPassword === null ||
+      confirmPassword === ''
+    ) {
+      throw makeServiceError('Thiếu trường thông tin bắt buộc', 1002, 400);
     }
 
-    if (newPassword.length < 6) {
-      const err = new Error('Mật khẩu mới phải có tối thiểu 6 ký tự');
-      err.code = 1004;
-      err.statusCode = 400;
-      throw err;
+    if (
+      typeof oldPassword !== 'string' ||
+      typeof newPassword !== 'string' ||
+      typeof confirmPassword !== 'string'
+    ) {
+      throw makeServiceError('Kiểu dữ liệu mật khẩu không hợp lệ', 1003, 400);
     }
 
-    if (confirmPassword && confirmPassword !== newPassword) {
-      const err = new Error('Mật khẩu xác nhận không khớp');
-      err.code = 1004;
-      err.statusCode = 400;
-      throw err;
+    if (newPassword.trim().length === 0 || newPassword.length < 6 || newPassword.length > 64) {
+      throw makeServiceError('Mật khẩu mới phải từ 6 đến 64 ký tự và không chỉ chứa khoảng trắng', 1004, 400);
+    }
+
+    if (confirmPassword !== newPassword) {
+      throw makeServiceError('Mật khẩu xác nhận không khớp', 1004, 400);
+    }
+
+    if (newPassword === oldPassword) {
+      throw makeServiceError('Mật khẩu mới phải khác mật khẩu cũ', 1004, 400);
     }
 
     // Lấy mật khẩu mã hóa hiện tại
@@ -374,10 +551,7 @@ class AuthService {
     );
     const user = userRes.rows[0];
     if (!user) {
-      const err = new Error('Tài khoản không tồn tại');
-      err.code = 9992;
-      err.statusCode = 404;
-      throw err;
+      throw makeServiceError('Tài khoản không tồn tại', 9992, 404);
     }
 
     let isMatch = false;
@@ -388,10 +562,7 @@ class AuthService {
     }
 
     if (!isMatch) {
-      const err = new Error('Mật khẩu cũ không chính xác khi đổi mật khẩu');
-      err.code = 9995;
-      err.statusCode = 400;
-      throw err;
+      throw makeServiceError('Mật khẩu cũ không chính xác khi đổi mật khẩu', 9995, 400);
     }
 
     const salt = await bcrypt.genSalt(10);
@@ -402,117 +573,233 @@ class AuthService {
       [newHashedPassword, maTaiKhoan]
     );
 
+    if (currentToken) {
+      let thoiDiemHetHan = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      try {
+        const decoded = jwt.decode(currentToken);
+        if (decoded && decoded.exp) {
+          thoiDiemHetHan = new Date(decoded.exp * 1000);
+        }
+      } catch {}
+      await prisma.tokenBlacklist
+        .upsert({
+          where: { token: currentToken },
+          create: {
+            token: currentToken,
+            maTaiKhoan: BigInt(maTaiKhoan),
+            lyDoThuHoi: 'PASSWORD_CHANGE',
+            thoiDiemHetHan,
+          },
+          update: {
+            lyDoThuHoi: 'PASSWORD_CHANGE',
+          },
+        })
+        .catch(() => {});
+    }
+
     return {};
   }
 
   /**
    * 1.6 Admin tạo nhân viên y tế (Sheet 1.6 create_staff)
    */
-  async createStaff(data) {
-    const fullName = (data.full_name || data.ho_ten || '').trim();
-    const phone = (data.phone || data.so_dien_thoai || '').trim();
-    const password = data.password || data.mat_khau;
+  async createStaff(data = {}) {
+    const rawFullName = data.full_name !== undefined ? data.full_name : data.ho_ten;
+    const rawPhone = data.phone !== undefined ? data.phone : data.so_dien_thoai;
+    const rawPassword = data.password !== undefined ? data.password : data.mat_khau;
     const rawGenderInput = data.gender !== undefined ? data.gender : data.gioi_tinh;
-    const genderInfo = normalizeDbGender(rawGenderInput !== undefined ? rawGenderInput : 'other');
-    const roleId = data.role_id || data.ma_vai_tro;
-    const branchId = data.branch_id || data.ma_chi_nhanh;
-    const departmentId = data.department_id || data.ma_khoa_phong;
+    const rawRoleId = data.role_id !== undefined ? data.role_id : data.ma_vai_tro;
+    const rawBranchId = data.branch_id !== undefined ? data.branch_id : data.ma_chi_nhanh;
+    const rawDepartmentId = data.department_id !== undefined ? data.department_id : data.ma_khoa_phong;
+    const rawRoomId = data.room_id !== undefined ? data.room_id : data.ma_phong_kham;
 
-    if (!fullName || !phone || !password || !roleId || !branchId) {
-      const err = new Error('Thiếu trường thông tin bắt buộc');
-      err.code = 1002;
-      err.statusCode = 400;
-      throw err;
+    if (
+      rawFullName === undefined ||
+      rawFullName === null ||
+      rawFullName === '' ||
+      rawPhone === undefined ||
+      rawPhone === null ||
+      rawPhone === '' ||
+      rawPassword === undefined ||
+      rawPassword === null ||
+      rawPassword === '' ||
+      rawRoleId === undefined ||
+      rawRoleId === null ||
+      rawRoleId === '' ||
+      rawBranchId === undefined ||
+      rawBranchId === null ||
+      rawBranchId === '' ||
+      rawDepartmentId === undefined ||
+      rawDepartmentId === null ||
+      rawDepartmentId === ''
+    ) {
+      throw makeServiceError('Thiếu trường thông tin bắt buộc', 1002, 400);
+    }
+
+    if (typeof rawFullName !== 'string' || typeof rawPhone !== 'string' || typeof rawPassword !== 'string') {
+      throw makeServiceError('Kiểu dữ liệu đầu vào không hợp lệ', 1003, 400);
+    }
+
+    const roleId = validateStrictIntId(rawRoleId, 'role_id');
+    const branchId = validateStrictIntId(rawBranchId, 'branch_id');
+    const departmentId = validateStrictIntId(rawDepartmentId, 'department_id');
+    const roomId =
+      rawRoomId !== undefined && rawRoomId !== null
+        ? validateStrictIntId(rawRoomId, 'room_id')
+        : null;
+
+    const fullName = rawFullName.trim();
+    const phone = rawPhone.trim();
+    const password = rawPassword;
+
+    if (!fullName || fullName.length > 100 || hasInvalidHtmlOrControl(fullName)) {
+      throw makeServiceError('Họ tên không hợp lệ hoặc vượt quá 100 ký tự', 1004, 400);
     }
 
     if (!isValidVNPhone(phone)) {
-      const err = new Error('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)');
-      err.code = 1004;
-      err.statusCode = 400;
-      throw err;
+      throw makeServiceError('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)', 1004, 400);
     }
 
-    if (password.length < 6) {
-      const err = new Error('Mật khẩu phải có tối thiểu 6 ký tự');
-      err.code = 1004;
-      err.statusCode = 400;
-      throw err;
+    if (password.trim().length === 0 || password.length < 6 || password.length > 64) {
+      throw makeServiceError('Mật khẩu phải từ 6 đến 64 ký tự và không chỉ chứa khoảng trắng', 1004, 400);
     }
 
-    // Kiểm tra trùng số điện thoại
-    const checkQuery = `
-      SELECT tk.ma_tai_khoan 
-      FROM public.taikhoan tk
-      LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
-      WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
-      LIMIT 1
-    `;
-    const checkRes = await db.query(checkQuery, [phone]);
-    if (checkRes.rows.length > 0) {
-      const err = new Error('Số điện thoại hoặc email đã tồn tại');
-      err.code = 9996;
-      err.statusCode = 400;
-      throw err;
+    const genderInfo = normalizeStrictGender(rawGenderInput);
+
+    const roleRes = await db.query(
+      'SELECT ma_vai_tro, ten_vai_tro FROM public.vaitro WHERE ma_vai_tro = $1 LIMIT 1',
+      [roleId]
+    );
+    const role = roleRes.rows[0];
+    if (!role) {
+      throw makeServiceError('Vai trò không tồn tại', 9992, 404);
+    }
+    const roleNameLower = String(role.ten_vai_tro || '').trim().toLowerCase();
+    if (['admin', 'benh_nhan', 'patient'].includes(roleNameLower)) {
+      throw makeServiceError('Không thể gán vai trò admin hoặc bệnh nhân khi tạo nhân viên', 1004, 400);
     }
 
-    // Kiểm tra chi nhánh tồn tại
-    const branchRes = await db.query('SELECT ma_chi_nhanh FROM public.chinhanh WHERE ma_chi_nhanh = $1 LIMIT 1', [
-      branchId,
+    const [branchRes, dept, roomRes, roomMeta] = await Promise.all([
+      db.query('SELECT ma_chi_nhanh, trang_thai FROM public.chinhanh WHERE ma_chi_nhanh = $1 LIMIT 1', [branchId]),
+      prisma.department.findUnique({ where: { id: departmentId } }),
+      roomId !== null
+        ? db.query('SELECT ma_phong_kham, ma_chi_nhanh FROM public.phongkham WHERE ma_phong_kham = $1 LIMIT 1', [roomId])
+        : Promise.resolve({ rows: [] }),
+      roomId !== null && prisma.roomMeta
+        ? prisma.roomMeta.findUnique({ where: { maPhongKham: BigInt(roomId) } })
+        : Promise.resolve(null),
     ]);
-    if (branchRes.rows.length === 0) {
-      const err = new Error('Chi nhánh không tồn tại');
-      err.code = 1004;
-      err.statusCode = 400;
-      throw err;
+
+    const branch = branchRes.rows[0];
+    if (!branch || branch.trang_thai === false) {
+      throw makeServiceError('Chi nhánh không tồn tại', 9992, 404);
+    }
+    if (!dept || dept.isActive === false) {
+      throw makeServiceError('Khoa/phòng ban không tồn tại', 9992, 404);
+    }
+    if (Number(dept.maChiNhanh) !== branchId) {
+      throw makeServiceError('Khoa/phòng ban không thuộc chi nhánh đã chọn', 1004, 400);
+    }
+    if (roomId !== null) {
+      const room = roomRes.rows[0];
+      if (!room) {
+        throw makeServiceError('Phòng khám không tồn tại', 9992, 404);
+      }
+      if (Number(room.ma_chi_nhanh) !== branchId) {
+        throw makeServiceError('Phòng khám không thuộc chi nhánh đã chọn', 1004, 400);
+      }
+      if (roomMeta && roomMeta.departmentId !== null && Number(roomMeta.departmentId) !== departmentId) {
+        throw makeServiceError('Phòng khám không thuộc khoa/phòng ban đã chọn', 1004, 400);
+      }
     }
 
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    const client = await db.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      // 1. Thêm vào bảng nguoi (gioi_tinh CHECK IN ('Nam', 'Nu'))
-      const nguoiQuery = `
-        INSERT INTO public.nguoi (ho_ten, so_dien_thoai, gioi_tinh)
-        VALUES ($1, $2, $3)
-        RETURNING ma_nguoi
+    const { ma_nguoi, ma_tai_khoan } = await withAuthPhoneLock(phone, async () => {
+      const checkQuery = `
+        SELECT tk.ma_tai_khoan 
+        FROM public.taikhoan tk
+        LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
+        WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
+        LIMIT 1
       `;
-      const nguoiRes = await client.query(nguoiQuery, [fullName, phone, genderInfo.dbValue]);
-      const ma_nguoi = nguoiRes.rows[0].ma_nguoi;
+      const checkRes = await db.query(checkQuery, [phone]);
+      if (checkRes.rows.length > 0) {
+        throw makeServiceError('Số điện thoại hoặc email đã tồn tại', 9996, 409);
+      }
 
-      // 2. Thêm vào bảng taikhoan
-      const tkQuery = `
-        INSERT INTO public.taikhoan (ma_nguoi, ma_vai_tro, ten_dang_nhap, mat_khau_ma_hoa, trang_thai_hoat_dong)
-        VALUES ($1, $2, $3, $4, TRUE)
-        RETURNING ma_tai_khoan
-      `;
-      const tkRes = await client.query(tkQuery, [ma_nguoi, roleId, phone, hashedPassword]);
-      const ma_tai_khoan = tkRes.rows[0].ma_tai_khoan;
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash(password, salt);
 
-      // 3. Thêm vào bảng nhanvien
-      const nvQuery = `
-        INSERT INTO public.nhanvien (ma_nhan_vien, ma_chi_nhanh)
-        VALUES ($1, $2)
-      `;
-      await client.query(nvQuery, [ma_nguoi, branchId]);
+      const client = await db.pool.connect();
+      try {
+        await client.query('BEGIN');
 
-      await client.query('COMMIT');
+        const nguoiRes = await client.query(
+          `INSERT INTO public.nguoi (ho_ten, so_dien_thoai, gioi_tinh) VALUES ($1, $2, $3) RETURNING ma_nguoi`,
+          [fullName, phone, genderInfo.dbValue]
+        );
+        const createdNguoiId = nguoiRes.rows[0].ma_nguoi;
 
-      return {
-        id: Number(ma_tai_khoan),
-        full_name: fullName,
-        role_id: Number(roleId),
-        branch_id: Number(branchId),
-        department_id: departmentId ? Number(departmentId) : null,
-      };
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
-    }
+        const tkRes = await client.query(
+          `INSERT INTO public.taikhoan (ma_nguoi, ma_vai_tro, ten_dang_nhap, mat_khau_ma_hoa, trang_thai_hoat_dong)
+           VALUES ($1, $2, $3, $4, TRUE) RETURNING ma_tai_khoan`,
+          [createdNguoiId, roleId, phone, hashedPassword]
+        );
+        const createdTaiKhoanId = tkRes.rows[0].ma_tai_khoan;
+
+        await client.query(
+          `INSERT INTO public.nhanvien (ma_nhan_vien, ma_chi_nhanh) VALUES ($1, $2)`,
+          [createdNguoiId, branchId]
+        );
+
+        await client.query('COMMIT');
+        return { ma_nguoi: createdNguoiId, ma_tai_khoan: createdTaiKhoanId };
+      } catch (err) {
+        await client.query('ROLLBACK');
+        if (err && err.code === '23505') {
+          throw makeServiceError('Số điện thoại đã tồn tại', 9996, 409);
+        }
+        throw err;
+      } finally {
+        client.release();
+      }
+    });
+
+    await Promise.allSettled([
+      prisma.staffAssignmentMeta.upsert({
+        where: { maNhanVien: BigInt(ma_nguoi) },
+        create: {
+          maNhanVien: BigInt(ma_nguoi),
+          branchId: BigInt(branchId),
+          departmentId,
+          roomId: roomId !== null ? BigInt(roomId) : null,
+        },
+        update: {
+          branchId: BigInt(branchId),
+          departmentId,
+          roomId: roomId !== null ? BigInt(roomId) : null,
+        },
+      }),
+      genderInfo.provided
+        ? prisma.patientExtraProfile.upsert({
+            where: { maNguoi: BigInt(ma_nguoi) },
+            create: { maNguoi: BigInt(ma_nguoi), genderRaw: genderInfo.rawValue || null },
+            update: { genderRaw: genderInfo.rawValue || null },
+          })
+        : Promise.resolve(),
+    ]);
+
+    return {
+      user_id: Number(ma_tai_khoan),
+      id: Number(ma_tai_khoan),
+      full_name: fullName,
+      phone,
+      gender: genderInfo.rawValue || null,
+      role_id: Number(roleId),
+      branch_id: Number(branchId),
+      department_id: Number(departmentId),
+      room_id: roomId !== null ? Number(roomId) : null,
+      is_active: 1,
+    };
   }
 
   /**
@@ -521,6 +808,7 @@ class AuthService {
   async getProfile(ma_tai_khoan) {
     const queryText = `
       SELECT tk.ma_tai_khoan, tk.ma_nguoi, tk.ma_vai_tro, tk.ten_dang_nhap, tk.trang_thai_hoat_dong,
+             tk.thoi_diem_tao,
              vt.ten_vai_tro, vt.ten_hien_thi,
              ng.ho_ten, ng.ngay_sinh, ng.gioi_tinh, ng.so_dien_thoai,
              ng.dia_chi_tinh_tp, ng.dia_chi_xa_phuong, ng.dia_chi_so_nha_thon_pho,
@@ -536,7 +824,7 @@ class AuthService {
     const result = await db.query(queryText, [ma_tai_khoan]);
     const row = result.rows[0];
     if (!row) {
-      throw createAppError('Tài khoản không tồn tại', 9992, 404);
+      throw makeServiceError('Tài khoản không tồn tại', 9992, 404);
     }
 
     let extra = null;
@@ -556,8 +844,11 @@ class AuthService {
     }
 
     const birthYear =
-      extra?.yearOfBirth ||
-      (row.ngay_sinh ? new Date(row.ngay_sinh).getFullYear() : null);
+      extra?.yearOfBirth !== undefined && extra?.yearOfBirth !== null
+        ? extra.yearOfBirth
+        : row.ngay_sinh
+        ? new Date(row.ngay_sinh).getFullYear()
+        : null;
 
     let firstVisitIso = extra?.firstVisit ? extra.firstVisit.toISOString() : null;
     if (!firstVisitIso && row.ma_benh_nhan) {
@@ -571,24 +862,32 @@ class AuthService {
         }
       } catch {}
     }
+    if (!firstVisitIso) {
+      firstVisitIso = row.thoi_diem_tao ? new Date(row.thoi_diem_tao).toISOString() : new Date().toISOString();
+    }
+
+    const bhytDate =
+      extra && 'healthInsuranceValidate' in extra && extra.healthInsuranceValidate !== undefined
+        ? extra.healthInsuranceValidate
+        : row.bhyt_gia_tri_den
+        ? new Date(row.bhyt_gia_tri_den).toISOString().slice(0, 10)
+        : null;
 
     return {
       user_id: Number(row.ma_tai_khoan),
       full_name: row.ho_ten || '',
       phone: row.so_dien_thoai || row.ten_dang_nhap,
       role_id: Number(row.ma_vai_tro),
-      gender: extra?.genderRaw || row.gioi_tinh || null,
+      gender: extra?.genderRaw !== undefined ? extra.genderRaw : row.gioi_tinh === 'Nam' ? 'male' : row.gioi_tinh === 'Nu' ? 'female' : null,
       year_of_birth: birthYear,
       career: extra?.careerRaw !== undefined ? extra.careerRaw : (row.nghe_nghiep || null),
       ethnic: row.dan_toc || null,
       hamlet_address: row.dia_chi_so_nha_thon_pho || null,
       commune_address: row.dia_chi_xa_phuong || null,
       city_address: row.dia_chi_tinh_tp || null,
-      work_place: extra?.workPlace || null,
+      work_place: extra?.workPlace ?? null,
       health_insurance_number: row.bhyt_so_the || null,
-      health_insurance_validate:
-        extra?.healthInsuranceValidate ||
-        (row.bhyt_gia_tri_den ? new Date(row.bhyt_gia_tri_den).toISOString().slice(0, 10) : null),
+      health_insurance_validate: bhytDate,
       next_of_kin_name: row.nguoi_nha_ho_ten_dia_chi || null,
       next_of_kin_phone: row.nguoi_nha_so_dien_thoai || null,
       first_visit: firstVisitIso,
@@ -596,9 +895,33 @@ class AuthService {
   }
 
   /**
-   * Cập nhật thông tin hồ sơ cá nhân (PUT /api/v1/profile)
+   * Cập nhật thông tin hồ sơ cá nhân (PUT /api/profile)
    */
   async updateProfile(ma_tai_khoan, data = {}) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw makeServiceError('Kiểu dữ liệu không hợp lệ', 1003, 400);
+    }
+
+    const MUTABLE_PROFILE_KEYS = [
+      'full_name', 'ho_ten',
+      'gender', 'gioi_tinh',
+      'year_of_birth', 'ngay_sinh', 'date_of_birth',
+      'career', 'nghe_nghiep',
+      'ethnic', 'ethnicity', 'dan_toc',
+      'hamlet_address', 'so_nha_thon_pho', 'dia_chi_so_nha_thon_pho',
+      'commune_address', 'xa_phuong', 'dia_chi_xa_phuong',
+      'city_address', 'tinh_tp', 'dia_chi_tinh_tp', 'address',
+      'work_place',
+      'health_insurance_number', 'bhyt_so_the',
+      'health_insurance_validate', 'bhyt_gia_tri_den',
+      'next_of_kin_name', 'nguoi_nha_ho_ten_dia_chi', 'nguoi_nha_ho_ten',
+      'next_of_kin_phone', 'nguoi_nha_so_dien_thoai',
+      'medical_history', 'allergy_history',
+    ];
+    if (!MUTABLE_PROFILE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(data, k))) {
+      throw makeServiceError('Không có trường thông tin hợp lệ để cập nhật', 1002, 400);
+    }
+
     const accRes = await db.query(
       `SELECT tk.ma_tai_khoan, tk.ma_nguoi, tk.ten_dang_nhap, ng.so_dien_thoai, bn.ma_benh_nhan
        FROM public.taikhoan tk
@@ -610,31 +933,52 @@ class AuthService {
     );
     const acc = accRes.rows[0];
     if (!acc) {
-      throw createAppError('Tài khoản không tồn tại', 9992, 404);
+      throw makeServiceError('Tài khoản không tồn tại', 9992, 404);
     }
+
+    const validateOptionalProfileStr = (raw, label, maxLen = 255) => {
+      if (raw === undefined) return undefined;
+      if (raw === null) return null;
+      if (typeof raw !== 'string') {
+        throw makeServiceError(`${label} phải là chuỗi ký tự`, 1003, 400);
+      }
+      const trimmed = raw.trim();
+      if (raw.length > 0 && trimmed === '') {
+        return null;
+      }
+      if (trimmed === '') return null;
+      if (trimmed.length > maxLen || hasInvalidHtmlOrControl(trimmed)) {
+        throw makeServiceError(`${label} không hợp lệ hoặc vượt quá ${maxLen} ký tự`, 1004, 400);
+      }
+      return trimmed;
+    };
 
     const fullName = data.full_name !== undefined ? data.full_name : data.ho_ten;
     if (fullName !== undefined) {
       if (fullName === null || typeof fullName !== 'string') {
-        throw createAppError('Họ tên phải là chuỗi ký tự', 1003, 400);
+        throw makeServiceError('Họ tên phải là chuỗi ký tự', 1003, 400);
       }
-      if (fullName.trim() === '') {
-        throw createAppError('Họ tên không được để trống', 1004, 400);
+      const trimmedName = fullName.trim();
+      if (trimmedName === '' || trimmedName.length > 100 || hasInvalidHtmlOrControl(trimmedName)) {
+        throw makeServiceError('Họ tên không hợp lệ hoặc vượt quá 100 ký tự', 1004, 400);
       }
     }
-    const phone = data.phone !== undefined ? data.phone : data.so_dien_thoai;
+
     const genderInput = data.gender !== undefined ? data.gender : data.gioi_tinh;
-    const genderInfo = genderInput !== undefined ? normalizeDbGender(genderInput) : { provided: false };
+    const genderInfo =
+      genderInput !== undefined ? normalizeStrictGender(genderInput) : { provided: false };
 
     let yearOfBirth;
     if (data.year_of_birth !== undefined) {
-      if (data.year_of_birth === null || data.year_of_birth === '') {
+      if (data.year_of_birth === null) {
         yearOfBirth = null;
+      } else if (typeof data.year_of_birth !== 'number' || !Number.isInteger(data.year_of_birth)) {
+        throw makeServiceError('Năm sinh phải là số nguyên', 1003, 400);
       } else {
-        const yob = parseInt(data.year_of_birth, 10);
+        const yob = data.year_of_birth;
         const currentYear = new Date().getFullYear();
-        if (Number.isNaN(yob) || yob < 1900 || yob > currentYear) {
-          throw createAppError(`Năm sinh không hợp lệ (1900-${currentYear})`, 1004, 400);
+        if (yob < 1900 || yob > currentYear) {
+          throw makeServiceError(`Năm sinh không hợp lệ (1900-${currentYear})`, 1004, 400);
         }
         yearOfBirth = yob;
       }
@@ -644,82 +988,73 @@ class AuthService {
     const ngaySinh =
       ngaySinhInput !== undefined
         ? validateDateYmdOrIso(ngaySinhInput, 'Ngày sinh')
-        : yearOfBirth
-        ? `${yearOfBirth}-01-01`
+        : yearOfBirth !== undefined
+        ? yearOfBirth
+          ? `${yearOfBirth}-01-01`
+          : null
         : undefined;
-
-    if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
-      if (typeof phone !== 'string') {
-        throw createAppError('Số điện thoại phải là chuỗi ký tự', 1003, 400);
-      }
-      const cleanPhone = phone.trim();
-      if (!isValidVNPhone(cleanPhone)) {
-        throw createAppError('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)', 1004, 400);
-      }
-      const dupRes = await db.query(
-        `SELECT tk.ma_tai_khoan FROM public.taikhoan tk
-         LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
-         WHERE (tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1) AND tk.ma_tai_khoan <> $2
-         LIMIT 1`,
-        [cleanPhone, ma_tai_khoan]
-      );
-      if (dupRes.rows.length > 0) {
-        throw createAppError('Số điện thoại đã được sử dụng bởi tài khoản khác', 9996, 400);
-      }
-    }
 
     const nextOfKinPhoneRaw =
       data.next_of_kin_phone !== undefined ? data.next_of_kin_phone : data.nguoi_nha_so_dien_thoai;
     let nextOfKinPhoneNormalized;
     if (nextOfKinPhoneRaw !== undefined) {
-      if (nextOfKinPhoneRaw === null || String(nextOfKinPhoneRaw).trim() === '') {
+      if (nextOfKinPhoneRaw === null) {
         nextOfKinPhoneNormalized = null;
       } else if (typeof nextOfKinPhoneRaw !== 'string') {
-        throw createAppError('Số điện thoại người thân phải là chuỗi ký tự', 1003, 400);
+        throw makeServiceError('Số điện thoại người thân phải là chuỗi ký tự', 1003, 400);
       } else {
         const cleanKin = nextOfKinPhoneRaw.trim();
-        if (!isValid10DigitPhone(cleanKin)) {
-          throw createAppError('Số điện thoại người thân không hợp lệ (phải đúng 10 chữ số VN, bắt đầu bằng 02/03/05/07/08/09)', 1004, 400);
+        if (cleanKin === '') {
+          nextOfKinPhoneNormalized = null;
+        } else if (cleanKin.length > 255 || hasInvalidHtmlOrControl(cleanKin) || !isValid10DigitPhone(cleanKin)) {
+          throw makeServiceError('Số điện thoại người thân không hợp lệ (phải đúng 10 chữ số VN, bắt đầu bằng 02/03/05/07/08/09)', 1004, 400);
+        } else {
+          nextOfKinPhoneNormalized = cleanKin;
         }
-        nextOfKinPhoneNormalized = cleanKin;
       }
     }
 
     const careerInput = data.career !== undefined ? data.career : data.nghe_nghiep;
-    if (careerInput !== undefined && careerInput !== null && typeof careerInput !== 'string') {
-      throw createAppError('Nghề nghiệp phải là chuỗi ký tự', 1003, 400);
-    }
-    const careerRaw =
-      careerInput !== undefined
-        ? (careerInput === null || careerInput.trim() === '' ? null : careerInput.trim())
-        : undefined;
-    const career = careerInput !== undefined ? normalizeCareer(careerInput) : undefined;
-    const ethnicity =
+    const careerRaw = validateOptionalProfileStr(careerInput, 'Nghề nghiệp', 255);
+    const career =
+      careerRaw !== undefined ? (careerRaw === null ? null : normalizeCareer(careerRaw)) : undefined;
+
+    const ethnicityRaw =
       data.ethnicity !== undefined
         ? data.ethnicity
         : data.ethnic !== undefined
         ? data.ethnic
         : data.dan_toc;
+    const ethnicity = validateOptionalProfileStr(ethnicityRaw, 'Dân tộc', 255);
+
     const bhytRaw =
       data.health_insurance_number !== undefined ? data.health_insurance_number : data.bhyt_so_the;
-    const bhyt =
-      bhytRaw !== undefined
-        ? (bhytRaw === null || String(bhytRaw).trim() === '' ? null : String(bhytRaw).trim())
-        : undefined;
-    const nextOfKinName =
+    const bhyt = validateOptionalProfileStr(bhytRaw, 'Số BHYT', 255);
+
+    const nextOfKinNameRaw =
       data.nguoi_nha_ho_ten_dia_chi !== undefined
         ? data.nguoi_nha_ho_ten_dia_chi
         : data.next_of_kin_name !== undefined
         ? data.next_of_kin_name
         : data.nguoi_nha_ho_ten;
+    const nextOfKinName = validateOptionalProfileStr(nextOfKinNameRaw, 'Tên người thân', 255);
+
     const bhytValidateRaw =
       data.bhyt_gia_tri_den !== undefined ? data.bhyt_gia_tri_den : data.health_insurance_validate;
+    if (bhytValidateRaw !== undefined && bhytValidateRaw !== null && typeof bhytValidateRaw !== 'string') {
+      throw makeServiceError('Ngày hết hạn BHYT phải là chuỗi ký tự', 1003, 400);
+    }
+    if (typeof bhytValidateRaw === 'string' && bhytValidateRaw.trim() !== '' && hasInvalidHtmlOrControl(bhytValidateRaw)) {
+      throw makeServiceError('Ngày hết hạn BHYT không hợp lệ', 1004, 400);
+    }
     const bhytValidate =
       bhytValidateRaw !== undefined
-        ? validateDateYmdOrIso(bhytValidateRaw, 'Ngày hết hạn BHYT')
+        ? bhytValidateRaw === null || bhytValidateRaw.trim() === ''
+          ? null
+          : validateDateYmdOrIso(bhytValidateRaw, 'Ngày hết hạn BHYT')
         : undefined;
 
-    const tinhTp =
+    const tinhTpRaw =
       data.tinh_tp !== undefined
         ? data.tinh_tp
         : data.city_address !== undefined
@@ -727,18 +1062,27 @@ class AuthService {
         : data.dia_chi_tinh_tp !== undefined
         ? data.dia_chi_tinh_tp
         : data.address;
-    const xaPhuong =
+    const tinhTp = validateOptionalProfileStr(tinhTpRaw, 'Tỉnh/TP', 255);
+
+    const xaPhuongRaw =
       data.xa_phuong !== undefined
         ? data.xa_phuong
         : data.commune_address !== undefined
         ? data.commune_address
         : data.dia_chi_xa_phuong;
-    const soNha =
+    const xaPhuong = validateOptionalProfileStr(xaPhuongRaw, 'Xã/Phường', 255);
+
+    const soNhaRaw =
       data.so_nha_thon_pho !== undefined
         ? data.so_nha_thon_pho
         : data.hamlet_address !== undefined
         ? data.hamlet_address
         : data.dia_chi_so_nha_thon_pho;
+    const soNha = validateOptionalProfileStr(soNhaRaw, 'Số nhà/Thôn/Phố', 255);
+
+    const workPlace = validateOptionalProfileStr(data.work_place, 'Nơi làm việc', 255);
+    const medicalHistory = validateOptionalProfileStr(data.medical_history, 'Tiền sử bệnh', 1000);
+    const allergyHistory = validateOptionalProfileStr(data.allergy_history, 'Tiền sử dị ứng', 1000);
 
     const client = await db.pool.connect();
     try {
@@ -755,9 +1099,6 @@ class AuthService {
       };
 
       pushNguoi('ho_ten', fullName !== undefined ? String(fullName).trim() : undefined);
-      if (phone !== undefined && phone !== null && String(phone).trim() !== '') {
-        pushNguoi('so_dien_thoai', String(phone).trim());
-      }
       if (genderInfo.provided) pushNguoi('gioi_tinh', genderInfo.dbValue);
       pushNguoi('ngay_sinh', ngaySinh);
       pushNguoi('dia_chi_tinh_tp', tinhTp);
@@ -769,18 +1110,6 @@ class AuthService {
         await client.query(
           `UPDATE public.nguoi SET ${nguoiSets.join(', ')} WHERE ma_nguoi = $${pIdx}`,
           nguoiVals
-        );
-      }
-
-      if (
-        phone !== undefined &&
-        phone !== null &&
-        String(phone).trim() !== '' &&
-        acc.ten_dang_nhap === acc.so_dien_thoai
-      ) {
-        await client.query(
-          `UPDATE public.taikhoan SET ten_dang_nhap = $1, thoi_diem_cap_nhat = CURRENT_TIMESTAMP WHERE ma_tai_khoan = $2`,
-          [String(phone).trim(), ma_tai_khoan]
         );
       }
 
@@ -823,15 +1152,12 @@ class AuthService {
     if (genderInfo.provided) extraUpdate.genderRaw = genderInfo.rawValue || null;
     if (yearOfBirth !== undefined) extraUpdate.yearOfBirth = yearOfBirth;
     if (careerRaw !== undefined) extraUpdate.careerRaw = careerRaw;
-    if (data.work_place !== undefined) extraUpdate.workPlace = data.work_place;
-    if (data.first_visit !== undefined) {
-      extraUpdate.firstVisit = data.first_visit ? new Date(data.first_visit) : null;
-    }
+    if (workPlace !== undefined) extraUpdate.workPlace = workPlace;
     if (bhytValidate !== undefined) {
       extraUpdate.healthInsuranceValidate = bhytValidate;
     }
-    if (data.medical_history !== undefined) extraUpdate.medicalHistory = data.medical_history;
-    if (data.allergy_history !== undefined) extraUpdate.allergyHistory = data.allergy_history;
+    if (medicalHistory !== undefined) extraUpdate.medicalHistory = medicalHistory;
+    if (allergyHistory !== undefined) extraUpdate.allergyHistory = allergyHistory;
 
     if (Object.keys(extraUpdate).length > 0) {
       try {

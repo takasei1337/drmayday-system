@@ -20,6 +20,27 @@ const app = express();
 
 // Middlewares toàn cục
 app.use(cors());
+app.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH'].includes(req.method)) {
+    const contentLength = Number(req.headers['content-length'] || 0);
+    const hasChunkedBody = Boolean(req.headers['transfer-encoding']);
+    const hasBody = contentLength > 0 || hasChunkedBody;
+    const contentType = String(req.headers['content-type'] || '').trim().toLowerCase();
+    if (
+      hasBody &&
+      contentType &&
+      !contentType.includes('application/json') &&
+      !contentType.includes('multipart/form-data')
+    ) {
+      return res.status(400).json({
+        code: '1003',
+        message: 'Parameter type is invalid. (Content-Type must be application/json)',
+        data: null,
+      });
+    }
+  }
+  return next();
+});
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 if (process.env.NODE_ENV !== 'test') {

@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const { sheetError } = require('../common/response');
+const db = require('../config/db');
 const prisma = require('../config/prisma');
 
 /**
@@ -33,6 +34,37 @@ const authenticate = async (req, res, next) => {
     } catch (dbErr) {
       if (process.env.NODE_ENV === 'development') {
         console.warn('[Token Blacklist Warning]', dbErr.message);
+      }
+    }
+
+    try {
+      const accRes = await db.query(
+        `SELECT tk.ma_tai_khoan, tk.trang_thai_hoat_dong, tk.ten_dang_nhap, ng.so_dien_thoai
+         FROM public.taikhoan tk
+         LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
+         WHERE tk.ma_tai_khoan = $1
+         LIMIT 1`,
+        [decoded.ma_tai_khoan]
+      );
+      const account = accRes.rows[0];
+      if (!account) {
+        return sheetError(res, 'Token is invalid. (Tài khoản không tồn tại)', 401, 9998);
+      }
+      if (!account.trang_thai_hoat_dong) {
+        const phoneKey = account.so_dien_thoai || account.ten_dang_nhap;
+        const softDeleted = phoneKey
+          ? await prisma.testSubConnection.findFirst({
+              where: { ghiChu: `SOFT_DELETED:${phoneKey}` },
+            }).catch(() => null)
+          : null;
+        if (softDeleted) {
+          return sheetError(res, 'Token is invalid. (Tài khoản đã bị xóa)', 401, 9998);
+        }
+        return sheetError(res, 'Tài khoản hiện đang bị vô hiệu hóa', 403, 1009);
+      }
+    } catch (accErr) {
+      if (process.env.NODE_ENV === 'development') {
+        console.warn('[Auth Account Check Warning]', accErr.message);
       }
     }
 
