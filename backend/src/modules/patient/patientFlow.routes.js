@@ -4,6 +4,7 @@ const { authenticate, authorize } = require('../../middlewares/auth.middleware')
 const { errorResponse } = require('../../common/response');
 const authController = require('../auth/auth.controller');
 const patientController = require('./patient.controller');
+const docpat01Controller = require('../doctor/docpat01.controller');
 const flowController = require('./patientFlow.controller');
 const { decodeMulterFilename } = require('./patient.helpers');
 
@@ -85,6 +86,7 @@ function mountPatientFlowRoutes(app) {
   // 3. Bác sĩ quản lý bệnh nhân (docpat01, docpat02)
   const doctorPatientRouter = express.Router();
   doctorPatientRouter.use(authenticate);
+  doctorPatientRouter.get('/search', authorize(['ADMIN', 'BAC_SI']), docpat01Controller.searchPatients);
   doctorPatientRouter.get('/', authorize(['ADMIN', 'BAC_SI', 'DIEU_DUONG']), patientController.getDoctorPatients);
   doctorPatientRouter.get('/:id', authorize(['ADMIN', 'BAC_SI', 'DIEU_DUONG']), patientController.getDoctorPatientDetail);
   app.use('/api/v1/doctor/patients', doctorPatientRouter);
