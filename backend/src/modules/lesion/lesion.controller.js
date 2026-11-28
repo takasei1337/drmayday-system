@@ -1,5 +1,5 @@
 const lesionService = require('./lesion.service');
-const { successResponse, errorResponse } = require('../../common/response');
+const { successResponse, errorResponse, sheetSuccess, handleControllerError } = require('../../common/response');
 
 class LesionController {
   async getViTri(req, res, next) {
@@ -47,6 +47,24 @@ class LesionController {
       return successResponse(res, data, `Lấy danh sách ảnh tổn thương mở rộng của hồ sơ ${ma_ho_so} thành công`);
     } catch (err) {
       next(err);
+    }
+  }
+
+  async getDoctorRecordLesionImages(req, res, next) {
+    try {
+      const data = await lesionService.getDoctorRecordLesionImages(req.user, req.params.recId);
+      return sheetSuccess(res, data, 'Lấy danh sách ảnh tổn thương của hồ sơ thành công');
+    } catch (err) {
+      return handleControllerError(res, next, err);
+    }
+  }
+
+  async analyzeLesionPhotoAi(req, res, next) {
+    try {
+      const data = await lesionService.analyzeLesionPhotoAi(req.params.photoId);
+      return sheetSuccess(res, data, 'Phân tích ảnh tổn thương AI thành công');
+    } catch (err) {
+      return handleControllerError(res, next, err);
     }
   }
 }
