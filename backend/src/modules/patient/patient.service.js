@@ -474,20 +474,33 @@ class PatientService {
       throw createAppError('loai_benh_an phải là CAP hoặc MAN', 1004, 400);
     }
 
-    const pid = parsePositiveIntId(maBenhNhan, 'Mã bệnh nhân');
+    let pid = parsePositiveIntId(maBenhNhan, 'Mã bệnh nhân');
 
-    // Kiểm tra bệnh nhân tồn tại
-    const patCheck = await db.query('SELECT ma_benh_nhan FROM public.benhnhan WHERE ma_benh_nhan = $1 LIMIT 1', [pid]);
+    // Kiểm tra bệnh nhân tồn tại (hỗ trợ truyền ma_benh_nhan hoặc ma_tai_khoan)
+    let patCheck = await db.query('SELECT ma_benh_nhan FROM public.benhnhan WHERE ma_benh_nhan = $1 LIMIT 1', [pid]);
+    if (patCheck.rows.length === 0) {
+      patCheck = await db.query(
+        `SELECT bn.ma_benh_nhan
+         FROM public.taikhoan tk
+         JOIN public.benhnhan bn ON tk.ma_nguoi = bn.ma_benh_nhan
+         WHERE tk.ma_tai_khoan = $1
+         LIMIT 1`,
+        [pid]
+      );
+    }
     if (patCheck.rows.length === 0) {
       throw createAppError(`Không tìm thấy bệnh nhân #${pid}`, 9992, 404);
     }
+    pid = Number(patCheck.rows[0].ma_benh_nhan);
 
     const allowedStatus = ['draft', 'pending', 'in_progress', 'completed', 'cancelled'];
     const rawStatus = data.status !== undefined ? data.status : data.trang_thai;
     if (rawStatus !== undefined && rawStatus !== null && String(rawStatus).trim() !== '' && !allowedStatus.includes(String(rawStatus).trim())) {
       throw createAppError('Trạng thái bệnh án không hợp lệ', 1004, 400);
     }
-    const trangThai = rawStatus && allowedStatus.includes(String(rawStatus).trim()) ? String(rawStatus).trim() : 'draft';
+    const actorRole = String(actorUser?.vai_tro || '').toUpperCase().trim();
+    const defaultStatus = actorRole === 'BAC_SI' ? 'in_progress' : 'pending';
+    const trangThai = rawStatus && allowedStatus.includes(String(rawStatus).trim()) ? String(rawStatus).trim() : defaultStatus;
 
     let thoiGianKhoiPhatTuan = null;
     if (data.thoi_gian_khoi_phat_tuan !== undefined && data.thoi_gian_khoi_phat_tuan !== null && data.thoi_gian_khoi_phat_tuan !== '') {
@@ -664,9 +677,18 @@ class PatientService {
 
     // Xác định mã bác sĩ hợp lệ trong public.nhanvien
     let maBacSi = data.ma_bac_si || actorUser?.ma_nguoi;
-    const nvCheck = maBacSi
+    let nvCheck = maBacSi
       ? await db.query('SELECT ma_nhan_vien FROM public.nhanvien WHERE ma_nhan_vien = $1 LIMIT 1', [maBacSi])
       : { rows: [] };
+    if (nvCheck.rows.length === 0 && maBacSi && isStaffRole(actorUser)) {
+      const brRes = await db.query('SELECT ma_chi_nhanh FROM public.chinhanh ORDER BY ma_chi_nhanh ASC LIMIT 1');
+      const branchId = brRes.rows[0]?.ma_chi_nhanh || null;
+      await db.query(
+        'INSERT INTO public.nhanvien (ma_nhan_vien, ma_chi_nhanh) VALUES ($1, $2) ON CONFLICT (ma_nhan_vien) DO NOTHING',
+        [maBacSi, branchId]
+      );
+      nvCheck = await db.query('SELECT ma_nhan_vien FROM public.nhanvien WHERE ma_nhan_vien = $1 LIMIT 1', [maBacSi]);
+    }
     if (nvCheck.rows.length === 0) {
       const fallbackNv = await db.query('SELECT ma_nhan_vien FROM public.nhanvien ORDER BY ma_nhan_vien ASC LIMIT 1');
       if (fallbackNv.rows.length === 0) {

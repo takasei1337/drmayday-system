@@ -21,13 +21,16 @@ function isValid10DigitPhone(phone) {
 }
 
 function parsePositiveIntId(raw, fieldLabel = 'ID') {
-  if (raw === undefined || raw === null || String(raw).trim() === '') {
+  if (raw === undefined || raw === null) {
     throw createAppError(`Thiếu ${fieldLabel}`, 1002, 400);
   }
   if (typeof raw === 'object' || typeof raw === 'boolean') {
     throw createAppError(`${fieldLabel} phải là số nguyên`, 1003, 400);
   }
   const str = String(raw).trim();
+  if (str === '') {
+    throw createAppError(`Thiếu ${fieldLabel}`, 1002, 400);
+  }
   if (!/^-?\d+$/.test(str)) {
     throw createAppError(`${fieldLabel} phải là số nguyên`, 1003, 400);
   }

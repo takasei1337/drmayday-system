@@ -97,8 +97,13 @@ class PatientFlowController {
 
   async listRecords(req, res, next) {
     try {
-      const data = await patientFlowService.listMedicalRecords(req.user, req.query);
-      return sheetSuccess(res, data, 'Lấy danh sách hồ sơ bệnh án thành công');
+      const result = await patientFlowService.listMedicalRecords(req.user, req.query);
+      if (Array.isArray(result)) {
+        return sheetSuccess(res, result, 'Lấy danh sách hồ sơ bệnh án thành công');
+      }
+      return sheetSuccess(res, result.items, 'Lấy danh sách hồ sơ bệnh án thành công', 200, {
+        total: result.total,
+      });
     } catch (err) {
       return handleErr(res, next, err);
     }
@@ -435,7 +440,8 @@ class PatientFlowController {
 
   async uploadAttachment(req, res, next) {
     try {
-      const data = await patientFlowService.uploadAttachmentToSupabase(req.user, req.file, req.body);
+      const isMultipart = Boolean(req.is('multipart/form-data'));
+      const data = await patientFlowService.uploadAttachmentToSupabase(req.user, req.file, req.body, isMultipart);
       return sheetSuccess(res, data, 'Upload thành công', 201);
     } catch (err) {
       return handleErr(res, next, err);
@@ -444,8 +450,9 @@ class PatientFlowController {
 
   async uploadMultipleAttachments(req, res, next) {
     try {
+      const isMultipart = Boolean(req.is('multipart/form-data'));
       const files = req.files || [];
-      const result = await patientFlowService.uploadMultipleAttachments(req.user, files, req.body);
+      const result = await patientFlowService.uploadMultipleAttachments(req.user, files, req.body, isMultipart);
       return sheetRawSuccess(
         res,
         { code: 1000, message: 'Created successfully', total: result.total, data: result.data },
@@ -469,7 +476,7 @@ class PatientFlowController {
 
   async viewAttachmentBinary(req, res, next) {
     try {
-      const { buffer, mimeType } = await patientFlowService.viewAttachmentBinary(req.params.id);
+      const { buffer, mimeType } = await patientFlowService.viewAttachmentBinary(req.user, req.params.id);
       res.setHeader('Content-Type', mimeType || 'image/jpeg');
       return res.status(200).send(buffer);
     } catch (err) {
@@ -538,7 +545,7 @@ class PatientFlowController {
       const result = await patientFlowService.attachAnswerImagesBulk(req.user, req.body);
       return sheetRawSuccess(
         res,
-        { code: 1000, message: 'Created successfully', total: result.total, data: result.data },
+        { code: 1000, message: 'Created successfully', data: { total: result.total, items: result.data } },
         201
       );
     } catch (err) {

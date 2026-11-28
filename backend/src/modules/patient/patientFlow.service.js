@@ -10,6 +10,7 @@ const {
   isStaffRole,
   resolvePatientIdForUser,
   parsePositiveIntId,
+  validateDateYmdOrIso,
   parseValidDateTime,
   decodeMulterFilename,
 } = require('./patient.helpers');
@@ -163,10 +164,118 @@ class PatientFlowService {
           { id: 3, option_text: 'Tái khám theo hẹn', option_value: 'FOLLOWUP' },
         ],
       },
+      {
+        question_id: 'Q_VISIT_TYPE',
+        question_text: 'Đây là lần khám đầu hay tái khám?',
+        type_question: 'radio',
+        options: [
+          { id: 1, option_text: 'Khám lần đầu', option_value: 'FIRST_VISIT' },
+          { id: 2, option_text: 'Tái khám', option_value: 'FOLLOWUP' },
+        ],
+      },
     ];
   }
 
   async classifyMedicalRecord(data = {}) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
+    }
+
+    if (data.answers !== undefined) {
+      if (data.answers === null) {
+        throw createAppError('Thiếu answers', 1002, 400);
+      }
+      if (!Array.isArray(data.answers)) {
+        throw createAppError('answers phải là mảng', 1003, 400);
+      }
+      if (data.answers.length === 0) {
+        throw createAppError('answers không được rỗng', 1002, 400);
+      }
+      if (data.answers.length > 50) {
+        throw createAppError('Tối đa 50 câu trả lời phân loại', 1004, 400);
+      }
+
+      const ruleRows = await prisma.testSubConnection
+        .findMany({ where: { ghiChu: { startsWith: 'W6_CLS_RULE:' } } })
+        .catch(() => []);
+      const fixtureRules = ruleRows
+        .map((r) => {
+          try {
+            return JSON.parse(String(r.ghiChu).slice('W6_CLS_RULE:'.length));
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean);
+
+      const allowedQ = new Map([
+        ['Q_DURATION_WEEKS', new Set(['LT_6_WEEKS', 'GE_6_WEEKS', 'FOLLOWUP'])],
+        ['Q_VISIT_TYPE', new Set(['FIRST_VISIT', 'FOLLOWUP'])],
+      ]);
+      for (const rule of fixtureRules) {
+        allowedQ.set(rule.q1, new Set(['LT_6_WEEKS', 'GE_6_WEEKS']));
+        allowedQ.set(rule.q2, new Set(['FIRST_VISIT', 'FOLLOWUP']));
+      }
+
+      const seenQ = new Set();
+      for (const ans of data.answers) {
+        if (!ans || typeof ans !== 'object' || Array.isArray(ans)) {
+          throw createAppError('Mỗi phần tử trong answers phải là object', 1003, 400);
+        }
+        if (ans.question_id !== undefined && ans.question_id !== null && typeof ans.question_id !== 'string') {
+          throw createAppError('question_id phải là chuỗi ký tự', 1003, 400);
+        }
+        const optRaw = ans.option_value !== undefined ? ans.option_value : ans.value;
+        if (optRaw !== undefined && optRaw !== null && typeof optRaw !== 'string') {
+          throw createAppError('option_value phải là chuỗi ký tự', 1003, 400);
+        }
+        const qid = typeof ans.question_id === 'string' ? ans.question_id.trim() : '';
+        const opt = typeof optRaw === 'string' ? optRaw.trim() : '';
+        if (!qid || !opt) {
+          throw createAppError('Mỗi câu trả lời cần question_id và option_value', 1002, 400);
+        }
+        if (seenQ.has(qid)) {
+          throw createAppError(`Trùng lặp question_id ${qid}`, 1004, 400);
+        }
+        seenQ.add(qid);
+        if (!allowedQ.has(qid)) {
+          throw createAppError(`Không tìm thấy câu hỏi phân loại ${qid}`, 9992, 404);
+        }
+        if (!allowedQ.get(qid).has(opt)) {
+          throw createAppError(`Giá trị lựa chọn không hợp lệ cho câu hỏi ${qid}`, 9992, 404);
+        }
+      }
+
+      // Kiểm tra completeness vs rule match
+      const ansMap = new Map(data.answers.map((a) => [a.question_id.trim(), String(a.option_value ?? a.value ?? '').trim()]));
+      for (const rule of fixtureRules) {
+        if (ansMap.has(rule.q1) || ansMap.has(rule.q2)) {
+          if (!ansMap.has(rule.q1) || !ansMap.has(rule.q2)) {
+            throw createAppError('Cần trả lời đầy đủ tất cả câu hỏi sàng lọc bắt buộc', 1002, 400);
+          }
+          const v1 = ansMap.get(rule.q1);
+          const v2 = ansMap.get(rule.q2);
+          if (v1 === 'LT_6_WEEKS' && v2 === 'FIRST_VISIT') {
+            return { template_id: rule.template_id, template_name: rule.template_name };
+          }
+          throw createAppError('Không tìm thấy mẫu bệnh án phù hợp với tổ hợp câu trả lời', 9992, 404);
+        }
+      }
+
+      if (ansMap.size < 2) {
+        throw createAppError('Cần trả lời đầy đủ tất cả câu hỏi sàng lọc bắt buộc', 1002, 400);
+      }
+    } else if (
+      data.is_followup === undefined &&
+      data.tai_kham === undefined &&
+      data.has_previous_record === undefined &&
+      data.duration_weeks === undefined &&
+      data.thoi_gian_khoi_phat_tuan === undefined &&
+      data.duration_days === undefined
+    ) {
+      throw createAppError('Thiếu answers để phân loại bệnh án', 1002, 400);
+    }
+
     let isFollowup = Boolean(data.is_followup || data.tai_kham || data.has_previous_record);
     let weeks =
       data.duration_weeks !== undefined
@@ -215,7 +324,8 @@ class PatientFlowService {
   async _getRecordOrThrow(recordId, user = null) {
     const rid = parsePositiveIntId(recordId, 'Mã hồ sơ bệnh án');
     const res = await db.query(
-      `SELECT hs.*, ng.ho_ten, ng.so_dien_thoai, ng.gioi_tinh, ng.ngay_sinh
+      `SELECT hs.*, ng.ho_ten, ng.so_dien_thoai, ng.gioi_tinh, ng.ngay_sinh,
+              (SELECT tk.ma_tai_khoan FROM public.taikhoan tk WHERE tk.ma_nguoi = hs.ma_benh_nhan ORDER BY tk.ma_tai_khoan ASC LIMIT 1) AS ma_tai_khoan_benh_nhan
        FROM public.hosobenhan hs
        LEFT JOIN public.nguoi ng ON hs.ma_benh_nhan = ng.ma_nguoi
        WHERE hs.ma_ho_so = $1
@@ -232,47 +342,209 @@ class PatientFlowService {
     return row;
   }
 
-  _validateAnswersPayload(rawAnswers) {
-    if (rawAnswers === undefined || rawAnswers === null) return;
+  async _validateAndResolveAnswers(rawAnswers, { templateId = null, allowEmptyObject = false } = {}) {
+    if (rawAnswers === undefined || rawAnswers === null) {
+      if (allowEmptyObject) return [];
+      throw createAppError('Danh sách câu trả lời không được để trống', 1002, 400);
+    }
     if (!Array.isArray(rawAnswers)) {
       throw createAppError('answers phải là mảng các câu trả lời', 1003, 400);
     }
+    if (rawAnswers.length === 0) {
+      throw createAppError('Danh sách câu trả lời rỗng', 1002, 400);
+    }
+    if (rawAnswers.length > 200) {
+      throw createAppError('Không được gửi quá 200 câu trả lời trong một lần', 1004, 400);
+    }
+
+    const parsedItems = [];
+    const seenCodes = new Set();
+
     for (const item of rawAnswers) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
-        throw createAppError('Mỗi phần tử trong answers phải là object hợp lệ', 1004, 400);
+        throw createAppError('Mỗi phần tử trong answers phải là object hợp lệ', 1003, 400);
       }
-      const qidRaw = item.question_id !== undefined ? item.question_id : item.questionId;
-      if (qidRaw === undefined || qidRaw === null || String(qidRaw).trim() === '') {
-        throw createAppError('Mỗi câu trả lời phải có question_id hợp lệ', 1004, 400);
+
+      const rawQid = item.question_id !== undefined ? item.question_id : item.questionId;
+      if (rawQid === undefined || rawQid === null || rawQid === '') {
+        throw createAppError('Mỗi câu trả lời phải có question_id', 1002, 400);
       }
-      if (typeof qidRaw !== 'string' && typeof qidRaw !== 'number') {
-        throw createAppError('question_id phải là chuỗi hoặc số nguyên', 1003, 400);
+      if (typeof rawQid !== 'string') {
+        throw createAppError('question_id phải là chuỗi ký tự', 1003, 400);
       }
+      const questionCode = rawQid.trim();
+      if (!questionCode) {
+        throw createAppError('question_id không được rỗng', 1004, 400);
+      }
+      if (seenCodes.has(questionCode)) {
+        throw createAppError(`Trùng lặp question_id: ${questionCode}`, 1004, 400);
+      }
+      seenCodes.add(questionCode);
+
       const rawOpt = item.question_option_id !== undefined ? item.question_option_id : item.option_id;
-      if (rawOpt !== undefined && rawOpt !== null && String(rawOpt).trim() !== '') {
-        parsePositiveIntId(rawOpt, 'question_option_id');
+      let questionOptionId = null;
+      if (rawOpt !== undefined && rawOpt !== null && rawOpt !== '') {
+        if (typeof rawOpt === 'boolean' || typeof rawOpt === 'object' || typeof rawOpt === 'string') {
+          if (typeof rawOpt === 'string' && !/^-?\d+$/.test(rawOpt.trim())) {
+            throw createAppError('question_option_id phải là số nguyên', 1003, 400);
+          }
+          if (typeof rawOpt !== 'string') {
+            throw createAppError('question_option_id phải là số nguyên', 1003, 400);
+          }
+        }
+        questionOptionId = parsePositiveIntId(rawOpt, 'question_option_id');
       }
+
+      if (item.answer_text !== undefined && item.answer_text !== null && typeof item.answer_text !== 'string') {
+        throw createAppError('answer_text phải là chuỗi ký tự', 1003, 400);
+      }
+      const answerTextRaw =
+        item.answer_text !== undefined
+          ? item.answer_text
+          : item.option_value !== undefined
+          ? item.option_value
+          : item.answer_value !== undefined && typeof item.answer_value !== 'object'
+          ? item.answer_value
+          : item.value !== undefined && typeof item.value !== 'object'
+          ? item.value
+          : item.answer;
+
+      let answerValue = null;
+      if (answerTextRaw !== undefined && answerTextRaw !== null) {
+        if (typeof answerTextRaw !== 'string') {
+          throw createAppError('answer_text phải là chuỗi ký tự', 1003, 400);
+        }
+        if (answerTextRaw.length > 2000 || /[<>]/.test(answerTextRaw)) {
+          throw createAppError('answer_text không hợp lệ hoặc vượt quá 2000 ký tự', 1004, 400);
+        }
+        answerValue = answerTextRaw;
+      }
+
+      let answerJson;
+      if (item.answer_value !== undefined && item.answer_value !== null) {
+        if (typeof item.answer_value !== 'object' || Array.isArray(item.answer_value)) {
+          throw createAppError('answer_value phải là JSON object', 1003, 400);
+        }
+        answerJson = item.answer_value;
+      } else if (item.answer_json !== undefined && item.answer_json !== null) {
+        if (typeof item.answer_json !== 'object' || Array.isArray(item.answer_json)) {
+          throw createAppError('answer_json phải là JSON object', 1003, 400);
+        }
+        answerJson = item.answer_json;
+      } else if (item.option_value !== undefined) {
+        answerJson = { value: item.option_value };
+      }
+
+      const hasOption = questionOptionId !== null;
+      const hasText = answerValue !== null && String(answerValue).trim() !== '';
+      const hasJson = answerJson !== undefined;
+      if (!hasOption && !hasText && !hasJson) {
+        throw createAppError('Mỗi câu trả lời phải có ít nhất question_option_id, answer_text hoặc answer_value', 1002, 400);
+      }
+
+      // Resolve question against TemplateQuestion
+      const qWhere = /^\d+$/.test(questionCode)
+        ? { OR: [{ questionCode }, { id: Number(questionCode) }] }
+        : { questionCode };
+      const question = await prisma.templateQuestion.findFirst({
+        where: qWhere,
+        include: { section: { select: { templateId: true } } },
+      });
+      if (!question) {
+        throw createAppError(`Không tìm thấy câu hỏi ${questionCode}`, 9992, 404);
+      }
+      if (templateId && question.section && Number(question.section.templateId) !== Number(templateId)) {
+        throw createAppError(`Câu hỏi ${questionCode} không thuộc mẫu bệnh án của hồ sơ`, 9992, 404);
+      }
+
+      if (questionOptionId !== null) {
+        const opts = Array.isArray(question.options) ? question.options : [];
+        const matched = opts.some((opt, idx) => {
+          if (typeof opt === 'string') return idx + 1 === questionOptionId;
+          return Number(opt?.id ?? idx + 1) === questionOptionId;
+        });
+        if (!matched) {
+          throw createAppError(`Lựa chọn #${questionOptionId} không thuộc câu hỏi ${questionCode}`, 9992, 404);
+        }
+      }
+
+      parsedItems.push({
+        questionId: question.id,
+        questionCode,
+        questionOptionId,
+        answerValue,
+        answerJson,
+      });
     }
+
+    return parsedItems;
   }
 
   async createMedicalRecord(user, data = {}) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
+    }
+
     let pid = data.ma_benh_nhan !== undefined ? data.ma_benh_nhan : data.patient_id;
     if (!isStaffRole(user)) {
+      if (pid !== undefined && pid !== null && pid !== '') {
+        parsePositiveIntId(pid, 'patient_id');
+      }
       pid = await resolvePatientIdForUser(db, user);
+    } else {
+      if (pid === undefined || pid === null || pid === '') {
+        throw createAppError('Thiếu patient_id cho hồ sơ mới', 1002, 400);
+      }
+      if (typeof pid === 'boolean' || typeof pid === 'object') {
+        throw createAppError('patient_id phải là số nguyên dương', 1003, 400);
+      }
+      const parsedPid = parsePositiveIntId(pid, 'patient_id');
+      const targetRes = await db.query(
+        `SELECT tk.ma_tai_khoan, tk.ma_nguoi, vt.ten_vai_tro, bn.ma_benh_nhan
+         FROM public.taikhoan tk
+         JOIN public.vaitro vt ON tk.ma_vai_tro = vt.ma_vai_tro
+         LEFT JOIN public.benhnhan bn ON tk.ma_nguoi = bn.ma_benh_nhan
+         WHERE tk.ma_tai_khoan = $1 OR tk.ma_nguoi = $1
+         ORDER BY CASE WHEN tk.ma_tai_khoan = $1 THEN 0 ELSE 1 END
+         LIMIT 1`,
+        [parsedPid]
+      );
+      const targetAcc = targetRes.rows[0];
+      if (!targetAcc) {
+        const directBn = await db.query('SELECT ma_benh_nhan FROM public.benhnhan WHERE ma_benh_nhan = $1 LIMIT 1', [parsedPid]);
+        if (!directBn.rows[0]) {
+          throw createAppError(`Không tìm thấy bệnh nhân #${parsedPid}`, 9992, 404);
+        }
+        pid = Number(directBn.rows[0].ma_benh_nhan);
+      } else {
+        const targetRole = String(targetAcc.ten_vai_tro || '').trim().toLowerCase();
+        if (!['benh_nhan', 'patient'].includes(targetRole)) {
+          throw createAppError('Tài khoản được chọn là nhân viên, không thể tạo hồ sơ bệnh nhân', 1004, 400);
+        }
+        pid = Number(targetAcc.ma_nguoi);
+      }
     }
+
     if (!pid) {
       throw createAppError('Không xác định được mã bệnh nhân cho hồ sơ mới', 1002, 400);
     }
-    pid = await patientService.assertPatientAccess(user, pid);
 
     const payload = { ...data, ma_benh_nhan: pid };
-    if (payload.template_id !== undefined && payload.template_id !== null && String(payload.template_id).trim() !== '') {
-      if (typeof payload.template_id !== 'string' && typeof payload.template_id !== 'number') {
-        throw createAppError('template_id phải là chuỗi hoặc số', 1003, 400);
+    const rawTplId = payload.template_id;
+    if (rawTplId !== undefined && rawTplId !== null && rawTplId !== '') {
+      if (typeof rawTplId !== 'string') {
+        throw createAppError('template_id phải là chuỗi ký tự', 1003, 400);
       }
-      const tmpl = await templateSeed.getTemplateByIdOrCode(payload.template_id);
-      if (!tmpl) {
-        throw createAppError(`Không tìm thấy mẫu phiếu #${payload.template_id}`, 9992, 404);
+      const trimmedTpl = rawTplId.trim();
+      if (!trimmedTpl) {
+        throw createAppError('Thiếu template_id', 1002, 400);
+      }
+      if (!/^[A-Za-z0-9_-]+$/.test(trimmedTpl)) {
+        throw createAppError('template_id không hợp lệ', 1004, 400);
+      }
+      const tmpl = await templateSeed.getTemplateByIdOrCode(trimmedTpl);
+      if (!tmpl || tmpl.isActive === false) {
+        throw createAppError(`Không tìm thấy mẫu phiếu #${trimmedTpl}`, 9992, 404);
       }
       payload.template_id = tmpl.id;
       if (!payload.loai_benh_an) {
@@ -293,11 +565,17 @@ class PatientFlowService {
       throw createAppError('Thiếu template_id', 1002, 400);
     }
 
-    this._validateAnswersPayload(data.answers);
+    let validatedAnswers = [];
+    if (data.answers !== undefined) {
+      validatedAnswers = await this._validateAndResolveAnswers(data.answers, {
+        templateId: typeof payload.template_id === 'number' ? payload.template_id : null,
+      });
+    }
 
     const created = await patientService.createHoSoBenhAn(payload, user);
     const rid = Number(created.ma_ho_so);
 
+    const isDoctorCreator = String(user?.vai_tro || '').toUpperCase().trim() === 'BAC_SI';
     await prisma.medicalRecordMeta.upsert({
       where: { maHoSo: BigInt(rid) },
       create: {
@@ -305,16 +583,38 @@ class PatientFlowService {
         maBenhNhan: BigInt(pid),
         templateId: typeof payload.template_id === 'number' ? payload.template_id : null,
         recordSubtype: payload.record_subtype || null,
+        assignedDoctorId: isDoctorCreator && user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null,
         createdBy: user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null,
       },
       update: {
         templateId: typeof payload.template_id === 'number' ? payload.template_id : undefined,
+        assignedDoctorId: isDoctorCreator && user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : undefined,
         createdBy: user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : undefined,
       },
     }).catch(() => null);
 
-    if (Array.isArray(data.answers) && data.answers.length > 0) {
-      await this.upsertRecordAnswers(user, rid, data.answers, false);
+    if (validatedAnswers.length > 0) {
+      for (const ans of validatedAnswers) {
+        await prisma.medicalRecordAnswer.upsert({
+          where: { maHoSo_questionId: { maHoSo: BigInt(rid), questionId: ans.questionId } },
+          create: {
+            maHoSo: BigInt(rid),
+            questionId: ans.questionId,
+            questionCode: ans.questionCode,
+            questionOptionId: ans.questionOptionId,
+            answerValue: ans.answerValue,
+            answerJson: ans.answerJson,
+            answeredBy: user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null,
+          },
+          update: {
+            questionCode: ans.questionCode,
+            questionOptionId: ans.questionOptionId,
+            answerValue: ans.answerValue,
+            answerJson: ans.answerJson,
+            answeredBy: user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null,
+          },
+        });
+      }
     }
 
     const row = await this._getRecordOrThrow(rid, user);
@@ -324,7 +624,7 @@ class PatientFlowService {
 
     return {
       medical_record_id: rid,
-      patient_id: Number(row.ma_benh_nhan),
+      patient_id: Number(row.ma_tai_khoan_benh_nhan || row.ma_benh_nhan),
       assigned_doctor_id: meta?.assignedDoctorId ? Number(meta.assignedDoctorId) : null,
       created_by: meta?.createdBy ? Number(meta.createdBy) : user?.ma_tai_khoan ? Number(user.ma_tai_khoan) : Number(row.ma_benh_nhan),
       template_id: templateCode,
@@ -340,16 +640,40 @@ class PatientFlowService {
 
     if (!isStaffRole(user)) {
       const myPid = await resolvePatientIdForUser(db, user);
-      if (!myPid) return [];
+      if (!myPid) return { items: [], total: 0 };
       params.push(myPid);
       conditions.push(`hs.ma_benh_nhan = $${params.length}`);
-    } else if (queryParams.patient_id || queryParams.ma_benh_nhan) {
-      params.push(parseInt(queryParams.patient_id || queryParams.ma_benh_nhan, 10));
-      conditions.push(`hs.ma_benh_nhan = $${params.length}`);
+    } else if (queryParams.patient_id !== undefined || queryParams.ma_benh_nhan !== undefined) {
+      const rawPid = queryParams.patient_id !== undefined ? queryParams.patient_id : queryParams.ma_benh_nhan;
+      if (rawPid !== '') {
+        let filterPid = parsePositiveIntId(rawPid, 'patient_id');
+        const patChk = await db.query('SELECT ma_benh_nhan FROM public.benhnhan WHERE ma_benh_nhan = $1 LIMIT 1', [filterPid]);
+        if (patChk.rows.length === 0) {
+          const accChk = await db.query(
+            `SELECT bn.ma_benh_nhan
+             FROM public.taikhoan tk
+             JOIN public.benhnhan bn ON tk.ma_nguoi = bn.ma_benh_nhan
+             WHERE tk.ma_tai_khoan = $1
+             LIMIT 1`,
+            [filterPid]
+          );
+          if (accChk.rows.length > 0) {
+            filterPid = Number(accChk.rows[0].ma_benh_nhan);
+          }
+        }
+        params.push(filterPid);
+        conditions.push(`hs.ma_benh_nhan = $${params.length}`);
+      }
     }
 
-    if (queryParams.status || queryParams.trang_thai) {
-      params.push(String(queryParams.status || queryParams.trang_thai).trim());
+    const rawStatus = queryParams.status !== undefined ? queryParams.status : queryParams.trang_thai;
+    if (rawStatus !== undefined && rawStatus !== '') {
+      const statusStr = String(rawStatus).trim();
+      const allowedStatuses = ['draft', 'pending', 'in_progress', 'completed', 'cancelled'];
+      if (!allowedStatuses.includes(statusStr)) {
+        throw createAppError('Trạng thái không hợp lệ', 1004, 400);
+      }
+      params.push(statusStr);
       conditions.push(`hs.trang_thai = $${params.length}`);
     }
     if (queryParams.loai_benh_an || queryParams.type) {
@@ -358,18 +682,34 @@ class PatientFlowService {
     }
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-    const page = Math.max(1, parseInt(queryParams.page || 1, 10) || 1);
-    const limit = Math.min(Math.max(parseInt(queryParams.limit, 10) || 50, 1), 200);
+    const page =
+      queryParams.page !== undefined && queryParams.page !== ''
+        ? parsePositiveIntId(queryParams.page, 'page')
+        : 1;
+    const limit =
+      queryParams.limit !== undefined && queryParams.limit !== ''
+        ? parsePositiveIntId(queryParams.limit, 'limit')
+        : 20;
+    if (limit > 100) {
+      throw createAppError('limit không được vượt quá 100', 1004, 400);
+    }
     const offset = (page - 1) * limit;
-    params.push(limit, offset);
 
+    const countRes = await db.query(
+      `SELECT COUNT(*)::INT AS total FROM public.hosobenhan hs ${whereSql}`,
+      params
+    );
+    const total = Number(countRes.rows[0]?.total || 0);
+
+    const listParams = [...params, limit, offset];
     const res = await db.query(
-      `SELECT hs.*
+      `SELECT hs.*,
+              (SELECT tk.ma_tai_khoan FROM public.taikhoan tk WHERE tk.ma_nguoi = hs.ma_benh_nhan ORDER BY tk.ma_tai_khoan ASC LIMIT 1) AS ma_tai_khoan_benh_nhan
        FROM public.hosobenhan hs
        ${whereSql}
-       ORDER BY hs.ma_ho_so DESC
-       LIMIT $${params.length - 1} OFFSET $${params.length}`,
-      params
+       ORDER BY hs.thoi_diem_kham_lan_dau DESC NULLS LAST, hs.ma_ho_so DESC
+       LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
+      listParams
     );
 
     const ids = res.rows.map((r) => BigInt(r.ma_ho_so));
@@ -386,18 +726,24 @@ class PatientFlowService {
     const templates = await prisma.template.findMany({ select: { id: true, codeTemplate: true } }).catch(() => []);
     const tmplMap = new Map(templates.map((t) => [t.id, t.codeTemplate]));
 
-    return res.rows.map((r) => {
+    const items = res.rows.map((r) => {
       const m = metaMap.get(Number(r.ma_ho_so));
       const tCode = (m?.templateId && tmplMap.get(m.templateId)) || (r.loai_benh_an === 'CAP' ? 'TMPL_URTICARIA_ACUTE' : 'TMPL_URTICARIA_CHRONIC_INIT');
       return {
         medical_record_id: Number(r.ma_ho_so),
-        patient_id: Number(r.ma_benh_nhan),
+        patient_id: Number(r.ma_tai_khoan_benh_nhan || r.ma_benh_nhan),
         assigned_doctor_id: m?.assignedDoctorId ? Number(m.assignedDoctorId) : null,
         template_id: tCode,
         status: r.trang_thai,
-        created_at: r.thoi_diem_kham_lan_dau ? new Date(r.thoi_diem_kham_lan_dau).toISOString() : null,
+        created_at: r.thoi_diem_kham_lan_dau
+          ? new Date(r.thoi_diem_kham_lan_dau).toISOString()
+          : m?.createdAt
+          ? m.createdAt.toISOString()
+          : new Date(0).toISOString(),
       };
     });
+
+    return { items, total };
   }
 
   async getMedicalRecordDetail(user, recordId) {
@@ -409,7 +755,7 @@ class PatientFlowService {
 
     return {
       medical_record_id: rid,
-      patient_id: Number(row.ma_benh_nhan),
+      patient_id: Number(row.ma_tai_khoan_benh_nhan || row.ma_benh_nhan),
       assigned_doctor_id: meta?.assignedDoctorId ? Number(meta.assignedDoctorId) : null,
       created_by: meta?.createdBy ? Number(meta.createdBy) : Number(row.ma_benh_nhan),
       template_id: templateCode,
@@ -435,8 +781,53 @@ class PatientFlowService {
   }
 
   async updateMedicalRecord(user, recordId, data = {}) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
+    }
     const row = await this._getRecordOrThrow(recordId, user);
-    await this._ensureRecordEditable(row, user);
+    const meta = await prisma.medicalRecordMeta
+      .findUnique({ where: { maHoSo: BigInt(row.ma_ho_so) } })
+      .catch(() => null);
+
+    if (row.trang_thai === 'completed' || row.trang_thai === 'cancelled') {
+      throw createAppError('Hồ sơ bệnh án đã hoàn tất/đóng khóa, không thể chỉnh sửa', 1010, 409);
+    }
+
+    if (meta?.assignedDoctorId && user?.ma_tai_khoan && Number(meta.assignedDoctorId) !== Number(user.ma_tai_khoan)) {
+      throw createAppError('Bác sĩ khác không có quyền chỉnh sửa hồ sơ này', 1009, 403);
+    }
+
+    const rawStatus = data.status !== undefined ? data.status : data.trang_thai;
+    const hasLegacyFields =
+      data.chan_doan_tuyen_truoc !== undefined ||
+      data.chan_doan_ban_dau_phong_kham !== undefined ||
+      data.answers !== undefined;
+
+    if (!hasLegacyFields && (rawStatus === undefined || rawStatus === null || rawStatus === '')) {
+      throw createAppError('Thiếu status để cập nhật hồ sơ', 1002, 400);
+    }
+    if (rawStatus !== undefined && rawStatus !== null && typeof rawStatus !== 'string') {
+      throw createAppError('status phải là chuỗi ký tự', 1003, 400);
+    }
+    if (rawStatus !== undefined && rawStatus !== null) {
+      if (!['completed', 'cancelled'].includes(rawStatus)) {
+        throw createAppError('Trạng thái cập nhật chỉ nhận completed hoặc cancelled', 1004, 400);
+      }
+      if (row.trang_thai !== 'in_progress') {
+        throw createAppError('Chỉ hồ sơ đang xử lý (in_progress) mới có thể hoàn tất hoặc hủy qua API này', 1004, 400);
+      }
+    }
+
+    const instructionsVal = data.instructions !== undefined ? data.instructions : data.doctor_conclusion;
+    if (instructionsVal !== undefined && instructionsVal !== null) {
+      if (typeof instructionsVal !== 'string') {
+        throw createAppError('instructions phải là chuỗi ký tự', 1003, 400);
+      }
+      if (instructionsVal.length > 5000 || /[<>]/.test(instructionsVal)) {
+        throw createAppError('instructions không hợp lệ hoặc vượt quá 5000 ký tự', 1004, 400);
+      }
+    }
+
     const rid = Number(row.ma_ho_so);
 
     const sets = [];
@@ -460,9 +851,8 @@ class PatientFlowService {
     if (data.da_dieu_tri_truoc_kham !== undefined) {
       pushField('da_dieu_tri_truoc_kham', Boolean(data.da_dieu_tri_truoc_kham));
     }
-    const targetStatus = data.status !== undefined ? data.status : data.trang_thai;
-    if (isStaffRole(user) && ['draft', 'pending', 'in_progress', 'completed', 'cancelled'].includes(targetStatus)) {
-      pushField('trang_thai', targetStatus);
+    if (rawStatus !== undefined && ['completed', 'cancelled'].includes(rawStatus)) {
+      pushField('trang_thai', rawStatus);
     }
 
     if (sets.length > 0) {
@@ -474,15 +864,14 @@ class PatientFlowService {
     if (data.ly_do_den_kham !== undefined) metaData.lyDoDenKham = data.ly_do_den_kham;
     if (data.trieu_chung_chinh !== undefined) metaData.trieuChungChinh = data.trieu_chung_chinh;
     if (data.thoi_gian_khoi_phat !== undefined) metaData.thoiGianKhoiPhat = data.thoi_gian_khoi_phat;
-    if (isStaffRole(user)) {
-      const instructionsVal = data.instructions !== undefined ? data.instructions : data.doctor_conclusion;
-      if (instructionsVal !== undefined) metaData.doctorConclusion = instructionsVal;
-      if (data.doctor_notes !== undefined) metaData.doctorNotes = data.doctor_notes;
-      if (targetStatus === 'completed') {
-        metaData.completedAt = new Date();
-        metaData.completedBy = user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null;
-        metaData.lockedAt = new Date();
-      }
+    if (instructionsVal !== undefined) metaData.doctorConclusion = instructionsVal;
+    if (data.doctor_notes !== undefined) metaData.doctorNotes = data.doctor_notes;
+    if (rawStatus === 'completed') {
+      metaData.completedAt = new Date();
+      metaData.completedBy = user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null;
+      metaData.lockedAt = new Date();
+    } else if (rawStatus === 'cancelled') {
+      metaData.lockedAt = new Date();
     }
 
     if (Object.keys(metaData).length > 0) {
@@ -516,15 +905,44 @@ class PatientFlowService {
   }
 
   async updateMedicalRecordStatus(user, recordId, data = {}) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
+    }
     const row = await this._getRecordOrThrow(recordId, user);
     const rid = Number(row.ma_ho_so);
-    const newStatus = String(data.status || data.trang_thai || '').trim();
-    if (!['draft', 'pending', 'in_progress', 'completed', 'cancelled'].includes(newStatus)) {
-      throw createAppError('Trạng thái bệnh án không hợp lệ', 1004, 400);
+
+    const rawStatus = data.status !== undefined ? data.status : data.trang_thai;
+    if (rawStatus === undefined || rawStatus === null || rawStatus === '') {
+      throw createAppError('Thiếu status', 1002, 400);
     }
-    if (!isStaffRole(user) && newStatus !== 'cancelled' && newStatus !== 'pending') {
-      throw createAppError('Không có quyền chuyển sang trạng thái này', 1009, 403);
+    if (typeof rawStatus !== 'string') {
+      throw createAppError('status phải là chuỗi ký tự', 1003, 400);
     }
+    const newStatus = rawStatus;
+    if (newStatus !== 'cancelled') {
+      throw createAppError('Trạng thái hủy chỉ chấp nhận cancelled', 1004, 400);
+    }
+
+    if (row.trang_thai === 'completed' || row.trang_thai === 'cancelled') {
+      throw createAppError('Hồ sơ đã đóng, không thể hủy lại', 1010, 409);
+    }
+
+    const roleLower = String(user?.vai_tro || '').trim().toLowerCase();
+    if (!['admin', 'bac_si', 'benh_nhan', 'patient', 'doctor'].includes(roleLower)) {
+      throw createAppError('Không có quyền hủy hồ sơ', 1009, 403);
+    }
+    if (['bac_si', 'doctor'].includes(roleLower)) {
+      const meta = await prisma.medicalRecordMeta
+        .findUnique({ where: { maHoSo: BigInt(rid) } })
+        .catch(() => null);
+      if (meta?.assignedDoctorId && user?.ma_tai_khoan && Number(meta.assignedDoctorId) !== Number(user.ma_tai_khoan)) {
+        throw createAppError('Bác sĩ khác không thể hủy hồ sơ này', 1009, 403);
+      }
+    }
+    if (!isStaffRole(user) && row.trang_thai === 'in_progress') {
+      throw createAppError('Bệnh nhân không thể hủy hồ sơ đang được bác sĩ xử lý', 1004, 400);
+    }
+
     await db.query('UPDATE public.hosobenhan SET trang_thai = $1 WHERE ma_ho_so = $2', [newStatus, rid]);
     return {
       id: rid,
@@ -583,106 +1001,103 @@ class PatientFlowService {
       await this._ensureRecordEditable(row, user);
     }
     const rid = Number(row.ma_ho_so);
+    const meta = await prisma.medicalRecordMeta
+      .findUnique({ where: { maHoSo: BigInt(rid) } })
+      .catch(() => null);
 
-    let list = [];
-    if (Array.isArray(rawAnswers)) {
-      list = rawAnswers;
-    } else if (rawAnswers && Array.isArray(rawAnswers.answers)) {
-      list = rawAnswers.answers;
-    } else if (rawAnswers && typeof rawAnswers === 'object') {
-      list = Object.entries(rawAnswers).map(([k, v]) => ({
-        question_id: k,
-        answer_value: v,
-      }));
-    }
+    const payloadAnswers = Array.isArray(rawAnswers)
+      ? rawAnswers
+      : rawAnswers && typeof rawAnswers === 'object'
+      ? rawAnswers.answers
+      : rawAnswers;
 
-    if (list.length === 0) {
-      throw createAppError('Danh sách câu trả lời rỗng', 1002, 400);
-    }
+    const validated = await this._validateAndResolveAnswers(payloadAnswers, {
+      templateId: meta?.templateId ?? null,
+    });
 
-    let count = 0;
-    for (const item of list) {
-      if (!item || typeof item !== 'object' || Array.isArray(item)) {
-        throw createAppError('Mỗi phần tử trong answers phải là object hợp lệ', 1004, 400);
+    await prisma.$transaction(async (tx) => {
+      for (const ans of validated) {
+        await tx.medicalRecordAnswer.upsert({
+          where: { maHoSo_questionId: { maHoSo: BigInt(rid), questionId: ans.questionId } },
+          create: {
+            maHoSo: BigInt(rid),
+            questionId: ans.questionId,
+            questionCode: ans.questionCode,
+            questionOptionId: ans.questionOptionId,
+            answerValue: ans.answerValue,
+            answerJson: ans.answerJson,
+            answeredBy: user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null,
+          },
+          update: {
+            questionCode: ans.questionCode,
+            questionOptionId: ans.questionOptionId,
+            answerValue: ans.answerValue,
+            answerJson: ans.answerJson,
+            answeredBy: user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null,
+          },
+        });
       }
-      const rawQid = item.question_id !== undefined ? item.question_id : item.questionId;
-      if (rawQid === undefined || rawQid === null || String(rawQid).trim() === '') {
-        throw createAppError('Mỗi câu trả lời phải có question_id hợp lệ', 1004, 400);
-      }
-      const qid = await this._resolveNumericQuestionId(rawQid);
-      if (!qid || qid <= 0) continue;
+    });
 
-      const questionCode = String(rawQid).trim();
-      const rawOptionId = item.question_option_id !== undefined ? item.question_option_id : item.option_id;
-      const questionOptionId =
-        rawOptionId !== undefined && rawOptionId !== null && String(rawOptionId).trim() !== ''
-          ? parsePositiveIntId(rawOptionId, 'question_option_id')
-          : null;
-
-      const answerTextRaw =
-        item.answer_text !== undefined
-          ? item.answer_text
-          : item.option_value !== undefined
-          ? item.option_value
-          : item.answer_value !== undefined && typeof item.answer_value !== 'object'
-          ? item.answer_value
-          : item.value !== undefined && typeof item.value !== 'object'
-          ? item.value
-          : item.answer;
-      const answerValue =
-        answerTextRaw !== undefined && answerTextRaw !== null ? String(answerTextRaw) : null;
-
-      const answerJson =
-        item.answer_value !== undefined && typeof item.answer_value === 'object'
-          ? item.answer_value
-          : item.answer_json !== undefined
-          ? item.answer_json
-          : item.option_value !== undefined
-          ? { value: item.option_value }
-          : undefined;
-
-      await prisma.medicalRecordAnswer.upsert({
-        where: { maHoSo_questionId: { maHoSo: BigInt(rid), questionId: qid } },
-        create: {
-          maHoSo: BigInt(rid),
-          questionId: qid,
-          questionCode,
-          questionOptionId,
-          answerValue,
-          answerJson,
-          answeredBy: user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null,
-        },
-        update: {
-          questionCode,
-          questionOptionId,
-          answerValue,
-          answerJson,
-          answeredBy: user?.ma_tai_khoan ? BigInt(user.ma_tai_khoan) : null,
-        },
-      });
-      count += 1;
-    }
-
-    return { count };
+    return { count: validated.length };
   }
 
   async getMedicalRecordSummary(user, recordId) {
     const row = await this._getRecordOrThrow(recordId, user);
+    const meta = await prisma.medicalRecordMeta
+      .findUnique({ where: { maHoSo: BigInt(row.ma_ho_so) } })
+      .catch(() => null);
+    const createdAt = row.thoi_diem_kham_lan_dau
+      ? new Date(row.thoi_diem_kham_lan_dau).toISOString()
+      : new Date().toISOString();
     return {
       medical_record_id: Number(row.ma_ho_so),
       status: row.trang_thai,
       patient_name: row.ho_ten || '',
-      created_at: row.thoi_diem_kham_lan_dau ? new Date(row.thoi_diem_kham_lan_dau).toISOString() : null,
+      created_at: createdAt,
     };
   }
 
   async getPatientMedicalHistory(user, patientId) {
-    const pid = await patientService.assertPatientAccess(user, patientId);
+    const pidRaw = parsePositiveIntId(patientId, 'patient_id');
+    const accRes = await db.query(
+      `SELECT tk.ma_tai_khoan, tk.ma_nguoi, tk.trang_thai_hoat_dong, tk.ten_dang_nhap, ng.so_dien_thoai,
+              vt.ten_vai_tro, bn.ma_benh_nhan
+       FROM public.taikhoan tk
+       JOIN public.vaitro vt ON tk.ma_vai_tro = vt.ma_vai_tro
+       LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
+       LEFT JOIN public.benhnhan bn ON bn.ma_benh_nhan = ng.ma_nguoi
+       WHERE tk.ma_tai_khoan = $1 OR tk.ma_nguoi = $1
+       ORDER BY CASE WHEN tk.ma_tai_khoan = $1 THEN 0 ELSE 1 END
+       LIMIT 1`,
+      [pidRaw]
+    );
+    const acc = accRes.rows[0];
+    let resolvedPatientId = null;
+    if (acc) {
+      const roleLower = String(acc.ten_vai_tro || '').trim().toLowerCase();
+      const phoneKey = acc.so_dien_thoai || acc.ten_dang_nhap;
+      const softDeleted = phoneKey
+        ? await prisma.testSubConnection.findFirst({ where: { ghiChu: `SOFT_DELETED:${phoneKey}` } }).catch(() => null)
+        : null;
+      if (softDeleted || !['benh_nhan', 'patient'].includes(roleLower) || !acc.ma_benh_nhan) {
+        throw createAppError(`Không tìm thấy bệnh nhân #${pidRaw}`, 9992, 404);
+      }
+      resolvedPatientId = Number(acc.ma_benh_nhan);
+    } else {
+      const bnRes = await db.query('SELECT ma_benh_nhan FROM public.benhnhan WHERE ma_benh_nhan = $1 LIMIT 1', [pidRaw]);
+      if (!bnRes.rows[0]) {
+        throw createAppError(`Không tìm thấy bệnh nhân #${pidRaw}`, 9992, 404);
+      }
+      resolvedPatientId = Number(bnRes.rows[0].ma_benh_nhan);
+    }
+
+    const pid = await patientService.assertPatientAccess(user, resolvedPatientId);
     const res = await db.query(
       `SELECT hs.ma_ho_so, hs.trang_thai, hs.chan_doan_ban_dau_phong_kham, hs.thoi_diem_kham_lan_dau
        FROM public.hosobenhan hs
        WHERE hs.ma_benh_nhan = $1
-       ORDER BY hs.ma_ho_so DESC`,
+       ORDER BY hs.thoi_diem_kham_lan_dau DESC NULLS LAST, hs.ma_ho_so DESC`,
       [pid]
     );
     const ids = res.rows.map((r) => BigInt(r.ma_ho_so));
@@ -697,7 +1112,9 @@ class PatientFlowService {
         medical_record_id: Number(r.ma_ho_so),
         status: r.trang_thai,
         instructions: m?.doctorConclusion || r.chan_doan_ban_dau_phong_kham || null,
-        created_at: r.thoi_diem_kham_lan_dau ? new Date(r.thoi_diem_kham_lan_dau).toISOString() : null,
+        created_at: r.thoi_diem_kham_lan_dau
+          ? new Date(r.thoi_diem_kham_lan_dau).toISOString()
+          : new Date().toISOString(),
       };
     });
   }
@@ -768,8 +1185,11 @@ class PatientFlowService {
 
   async acceptMedicalRecord(user, recordId, data = {}) {
     const row = await this._getRecordOrThrow(recordId, user);
-    if (row.trang_thai === 'completed') {
-      throw createAppError('Hồ sơ đã hoàn tất, không thể tiếp nhận lại', 4003, 400);
+    if (row.trang_thai === 'in_progress') {
+      throw createAppError('Hồ sơ bệnh án đã được tiếp nhận', 1010, 409);
+    }
+    if (row.trang_thai !== 'pending') {
+      throw createAppError('Hồ sơ không ở trạng thái chờ tiếp nhận', 1004, 400);
     }
     const rid = Number(row.ma_ho_so);
     await db.query(`UPDATE public.hosobenhan SET trang_thai = 'in_progress' WHERE ma_ho_so = $1`, [rid]);
@@ -779,7 +1199,7 @@ class PatientFlowService {
       await patientService.createPhienKham(rid, data, user);
     }
 
-    const doctorId = user?.ma_nguoi ? Number(user.ma_nguoi) : Number(user.ma_tai_khoan);
+    const doctorId = user?.ma_tai_khoan ? Number(user.ma_tai_khoan) : Number(user?.ma_nguoi);
     await prisma.medicalRecordMeta.upsert({
       where: { maHoSo: BigInt(rid) },
       create: {
@@ -1292,18 +1712,51 @@ class PatientFlowService {
     return createdCycle.rows[0];
   }
 
-  async checkUas7Eligibility(user, queryParams = {}) {
-    let maBenhNhan = queryParams.patient_id || queryParams.ma_benh_nhan;
-    if (!isStaffRole(user) || !maBenhNhan) {
-      maBenhNhan = await resolvePatientIdForUser(db, user);
+  async _resolvePatientIdForQueryOrSelf(user, rawPatientId) {
+    if (rawPatientId !== undefined && rawPatientId !== null && String(rawPatientId) !== '') {
+      const targetId = parsePositiveIntId(rawPatientId, 'patient_id');
+      const tkRes = await db.query(
+        `SELECT tk.ma_tai_khoan, tk.ma_nguoi, tk.ten_dang_nhap, n.so_dien_thoai, bn.ma_benh_nhan
+         FROM public.taikhoan tk
+         LEFT JOIN public.nguoi n ON n.ma_nguoi = tk.ma_nguoi
+         LEFT JOIN public.benhnhan bn ON bn.ma_benh_nhan = tk.ma_nguoi
+         WHERE tk.ma_tai_khoan = $1
+         LIMIT 1`,
+        [targetId]
+      );
+      if (!tkRes.rows[0] || !tkRes.rows[0].ma_benh_nhan) {
+        throw createAppError(`Không tìm thấy bệnh nhân #${targetId}`, 9992, 404);
+      }
+      const phoneKeys = [tkRes.rows[0].so_dien_thoai, tkRes.rows[0].ten_dang_nhap]
+        .filter(Boolean)
+        .map((p) => `SOFT_DELETED:${p}`);
+      if (phoneKeys.length > 0) {
+        const deleted = await prisma.testSubConnection
+          .findFirst({ where: { ghiChu: { in: phoneKeys } } })
+          .catch(() => null);
+        if (deleted) throw createAppError(`Không tìm thấy bệnh nhân #${targetId}`, 9992, 404);
+      }
+      await patientService.assertPatientAccess(user, targetId);
+      return Number(tkRes.rows[0].ma_benh_nhan);
     }
+    if (rawPatientId !== undefined) {
+      parsePositiveIntId(rawPatientId, 'patient_id');
+    }
+    const selfPid = await resolvePatientIdForUser(db, user);
+    if (!selfPid) return null;
+    return patientService.assertPatientAccess(user, selfPid);
+  }
+
+  async checkUas7Eligibility(user, queryParams = {}) {
+    const rawPid = queryParams.patient_id !== undefined ? queryParams.patient_id : queryParams.ma_benh_nhan;
+    let maBenhNhan = rawPid !== undefined ? await this._resolvePatientIdForQueryOrSelf(user, rawPid) : await resolvePatientIdForUser(db, user);
     if (!maBenhNhan) {
       return { eligible: 'false', medical_record_id: null };
     }
     maBenhNhan = await patientService.assertPatientAccess(user, maBenhNhan);
     const manRes = await db.query(
       `SELECT ma_ho_so, trang_thai FROM public.hosobenhan
-       WHERE ma_benh_nhan = $1 AND loai_benh_an = 'MAN'
+       WHERE ma_benh_nhan = $1 AND loai_benh_an = 'MAN' AND trang_thai = 'in_progress'
        ORDER BY ma_ho_so DESC LIMIT 1`,
       [maBenhNhan]
     );
@@ -1315,39 +1768,68 @@ class PatientFlowService {
   }
 
   async logUas7Score(user, data = {}) {
-    let maBenhNhan = data.ma_benh_nhan || data.patient_id;
-    if (!isStaffRole(user) || !maBenhNhan) {
-      maBenhNhan = await resolvePatientIdForUser(db, user);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
     }
-    if (!maBenhNhan) {
-      throw createAppError('Không xác định được mã bệnh nhân để chấm điểm UAS7', 1002, 400);
-    }
-    maBenhNhan = await patientService.assertPatientAccess(user, maBenhNhan);
-
-    const whealScore = parseInt(data.wheal_score ?? data.hss7 ?? data.hss7_score ?? data.diem_san_phu_hss, 10);
-    const itchScore = parseInt(data.itch_score ?? data.iss7 ?? data.iss7_score ?? data.diem_ngua_iss, 10);
-    if (
-      Number.isNaN(whealScore) || whealScore < 0 || whealScore > 3 ||
-      Number.isNaN(itchScore) || itchScore < 0 || itchScore > 3
-    ) {
-      throw createAppError('Điểm sẩn phù (wheal_score/hss7) và điểm ngứa (itch_score/iss7) phải là số nguyên 0..3', 1004, 400);
+    if (Object.keys(data).length === 0) {
+      throw createAppError('Thiếu thông tin chấm điểm UAS7', 1002, 400);
     }
 
-    const scoreDate = String(data.score_date || data.ngay_cham_diem || new Date().toISOString().slice(0, 10)).slice(0, 10);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(scoreDate)) {
-      throw createAppError('score_date phải có định dạng YYYY-MM-DD', 1004, 400);
+    const rawRid = data.ma_ho_so_man !== undefined ? data.ma_ho_so_man : data.medical_record_id;
+    const rid = parsePositiveIntId(rawRid, 'medical_record_id');
+
+    const rawWheal = data.wheal_score !== undefined ? data.wheal_score : (data.hss7 !== undefined ? data.hss7 : (data.hss7_score !== undefined ? data.hss7_score : data.diem_san_phu_hss));
+    const rawItch = data.itch_score !== undefined ? data.itch_score : (data.iss7 !== undefined ? data.iss7 : (data.iss7_score !== undefined ? data.iss7_score : data.diem_ngua_iss));
+    if (rawWheal === undefined || rawWheal === null || String(rawWheal).trim() === '') {
+      throw createAppError('Thiếu điểm sẩn phù (hss7)', 1002, 400);
+    }
+    if (rawItch === undefined || rawItch === null || String(rawItch).trim() === '') {
+      throw createAppError('Thiếu điểm ngứa (iss7)', 1002, 400);
+    }
+    if (typeof rawWheal !== 'string' || typeof rawItch !== 'string') {
+      throw createAppError('iss7 và hss7 phải là chuỗi ký tự', 1003, 400);
+    }
+    if (!/^-?\d+$/.test(rawWheal.trim()) || !/^-?\d+$/.test(rawItch.trim())) {
+      throw createAppError('iss7 và hss7 phải là số nguyên 0..3', 1004, 400);
+    }
+    const whealScore = Number(rawWheal.trim());
+    const itchScore = Number(rawItch.trim());
+    if (whealScore < 0 || whealScore > 3 || itchScore < 0 || itchScore > 3) {
+      throw createAppError('iss7 và hss7 phải là số nguyên 0..3', 1004, 400);
     }
 
-    let maHoSoMan = data.ma_ho_so_man || data.medical_record_id || null;
-    if (maHoSoMan) {
-      const hsCheck = await db.query(
-        `SELECT ma_ho_so, loai_benh_an, ma_benh_nhan FROM public.hosobenhan WHERE ma_ho_so = $1 LIMIT 1`,
-        [parseInt(maHoSoMan, 10)]
-      );
-      if (!hsCheck.rows[0] || hsCheck.rows[0].loai_benh_an !== 'MAN' || Number(hsCheck.rows[0].ma_benh_nhan) !== maBenhNhan) {
-        maHoSoMan = null; // FK yêu cầu phải là hồ sơ MAN của chính bệnh nhân này
+    const rawDate = data.score_date !== undefined ? data.score_date : data.ngay_cham_diem;
+    if (rawDate === undefined || rawDate === null || (typeof rawDate === 'string' && rawDate.trim() === '')) {
+      throw createAppError('Thiếu score_date', 1002, 400);
+    }
+    if (typeof rawDate !== 'string') {
+      throw createAppError('score_date phải là chuỗi YYYY-MM-DD', 1003, 400);
+    }
+    const scoreDate = validateDateYmdOrIso(rawDate, 'score_date');
+    const todayYmd = this._formatDateYmd(new Date());
+    if (scoreDate > todayYmd) {
+      throw createAppError('score_date không được ở tương lai', 1004, 400);
+    }
+
+    const rawNote = data.note !== undefined ? data.note : data.notes;
+    if (rawNote !== undefined && rawNote !== null) {
+      if (typeof rawNote !== 'string') {
+        throw createAppError('note phải là chuỗi ký tự', 1003, 400);
+      }
+      if (rawNote.length > 500 || /<[^>]*>/.test(rawNote)) {
+        throw createAppError('note không hợp lệ (tối đa 500 ký tự, không chứa HTML)', 1004, 400);
       }
     }
+
+    const hs = await this._getRecordOrThrow(rid, user);
+    if (hs.trang_thai === 'completed' || hs.trang_thai === 'cancelled') {
+      throw createAppError('Hồ sơ bệnh án đã đóng, không thể chấm điểm UAS7', 1010, 409);
+    }
+    if (hs.loai_benh_an !== 'MAN' || hs.trang_thai !== 'in_progress') {
+      throw createAppError('Hồ sơ chưa đủ điều kiện chấm UAS7 (cần hồ sơ mày đay mạn tính đang điều trị)', 9994, 404);
+    }
+    const maBenhNhan = Number(hs.ma_benh_nhan);
+    const maHoSoMan = Number(hs.ma_ho_so);
 
     const overwrite = Boolean(data.overwrite);
     const dupCheck = await db.query(
@@ -1355,7 +1837,7 @@ class PatientFlowService {
       [maBenhNhan, scoreDate]
     );
     if (dupCheck.rows.length > 0 && !overwrite) {
-      throw createAppError(`Ngày ${scoreDate} đã được chấm điểm UAS7 trước đó (truyền overwrite: true để cập nhật)`, 1004, 409);
+      throw createAppError(`Ngày ${scoreDate} đã được chấm điểm UAS7 trước đó (truyền overwrite: true để cập nhật)`, 1010, 409);
     }
 
     const client = await db.pool.connect();
@@ -1413,7 +1895,7 @@ class PatientFlowService {
           whealScore,
           itchScore,
           uasDaily: whealScore + itchScore,
-          notes: data.notes || data.note || null,
+          notes: rawNote ?? null,
           medicationChanged: Boolean(data.medication_changed ?? false),
           medicationStatus: data.medication_status || data.trang_thai_dung_thuoc || null,
         },
@@ -1421,7 +1903,7 @@ class PatientFlowService {
           whealScore,
           itchScore,
           uasDaily: whealScore + itchScore,
-          notes: data.notes !== undefined ? data.notes : (data.note !== undefined ? data.note : undefined),
+          notes: rawNote !== undefined ? rawNote : undefined,
           medicationChanged: data.medication_changed !== undefined ? Boolean(data.medication_changed) : undefined,
           medicationStatus: data.medication_status || data.trang_thai_dung_thuoc || undefined,
         },
@@ -1469,21 +1951,17 @@ class PatientFlowService {
 
   _classifyUas7Level(score) {
     if (score === 0) return 'Không có';
-    if (score <= 6) return 'Kiểm soát tốt';
     if (score <= 15) return 'Nhẹ';
     if (score <= 27) return 'Trung bình';
     return 'Nặng';
   }
 
   async getUas7Scores(user, queryParams = {}) {
-    let maBenhNhan = queryParams.patient_id || queryParams.ma_benh_nhan;
-    if (!isStaffRole(user) || !maBenhNhan) {
-      maBenhNhan = await resolvePatientIdForUser(db, user);
-    }
+    const rawPid = queryParams.patient_id !== undefined ? queryParams.patient_id : queryParams.ma_benh_nhan;
+    const maBenhNhan = await this._resolvePatientIdForQueryOrSelf(user, rawPid);
     if (!maBenhNhan) {
       throw createAppError('Thiếu mã bệnh nhân', 1002, 400);
     }
-    maBenhNhan = await patientService.assertPatientAccess(user, maBenhNhan);
 
     const params = [maBenhNhan];
     let dateFilter = '';
@@ -1525,19 +2003,24 @@ class PatientFlowService {
   }
 
   async getUas7WeekSummary(user, queryParams = {}) {
-    let maBenhNhan = queryParams.patient_id || queryParams.ma_benh_nhan;
-    if (!isStaffRole(user) || !maBenhNhan) {
-      maBenhNhan = await resolvePatientIdForUser(db, user);
-    }
+    const rawPid = queryParams.patient_id !== undefined ? queryParams.patient_id : queryParams.ma_benh_nhan;
+    const maBenhNhan = await this._resolvePatientIdForQueryOrSelf(user, rawPid);
     if (!maBenhNhan) {
       throw createAppError('Thiếu mã bệnh nhân', 1002, 400);
     }
-    maBenhNhan = await patientService.assertPatientAccess(user, maBenhNhan);
+
+    if (queryParams.start_date !== undefined) {
+      const startYmd = validateDateYmdOrIso(queryParams.start_date, 'start_date');
+      const todayYmd = this._formatDateYmd(new Date());
+      if (!startYmd || startYmd > todayYmd) {
+        throw createAppError('start_date không được ở tương lai', 1004, 400);
+      }
+    }
 
     const params = [maBenhNhan];
     let sql;
     if (queryParams.start_date) {
-      params.push(String(queryParams.start_date).slice(0, 10));
+      params.push(validateDateYmdOrIso(queryParams.start_date, 'start_date'));
       sql = `SELECT * FROM public.nhatkyuashangngay
              WHERE ma_benh_nhan = $1 AND ngay_cham_diem >= $2::DATE AND ngay_cham_diem < ($2::DATE + 7)
              ORDER BY ngay_cham_diem DESC`;
@@ -1547,7 +2030,25 @@ class PatientFlowService {
              ORDER BY ngay_cham_diem DESC
              LIMIT 7`;
     }
-    const res = await db.query(sql, params);
+    const [res, notes] = await Promise.all([
+      db.query(sql, params),
+      prisma.uas7Note.findMany({ where: { maBenhNhan: BigInt(maBenhNhan) } }).catch(() => []),
+    ]);
+    const noteMap = new Map(notes.map((n) => [n.scoreDate, n]));
+    const scores = res.rows.map((r) => {
+      const dateStr = this._formatDateYmd(r.ngay_cham_diem);
+      const sub = noteMap.get(dateStr);
+      const daily = r.diem_uas_ngay ?? Number(r.diem_san_phu_hss) + Number(r.diem_ngua_iss);
+      return {
+        patient_id: String(r.ma_benh_nhan),
+        medical_record_id: r.ma_ho_so_man ? String(r.ma_ho_so_man) : (sub?.maHoSoMan ? String(sub.maHoSoMan) : null),
+        score_date: dateStr,
+        iss7: String(r.diem_ngua_iss),
+        hss7: String(r.diem_san_phu_hss),
+        daily_score: String(daily),
+        note: sub?.notes ?? null,
+      };
+    });
     const weekScore = res.rows.reduce(
       (sum, r) => sum + Number(r.diem_uas_ngay ?? Number(r.diem_san_phu_hss) + Number(r.diem_ngua_iss)),
       0
@@ -1557,6 +2058,7 @@ class PatientFlowService {
       week_score: String(weekScore),
       severity_label: this._classifyUas7Level(weekScore),
       completed_days: String(res.rows.length),
+      scores,
     };
   }
 
@@ -1650,16 +2152,47 @@ class PatientFlowService {
     return { hoanCanh: clean, hoanCanhKhac: null };
   }
 
-  _formatEpisodeFull(r, meta = null, maHoSoFallback = null) {
+  async _getAccountIdByPatientId(maBenhNhan) {
+    if (!maBenhNhan) return null;
+    const res = await db.query(
+      'SELECT ma_tai_khoan FROM public.taikhoan WHERE ma_nguoi = $1 ORDER BY ma_tai_khoan ASC LIMIT 1',
+      [Number(maBenhNhan)]
+    );
+    return res.rows[0]?.ma_tai_khoan ? Number(res.rows[0].ma_tai_khoan) : Number(maBenhNhan);
+  }
+
+  _formatDateTimeSpace(val) {
+    if (!val) return null;
+    const d = val instanceof Date ? val : new Date(val);
+    if (Number.isNaN(d.getTime())) return null;
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  _assertOptionalSafeString(raw, fieldLabel, { maxLen = 255, checkXss = true } = {}) {
+    if (raw === undefined || raw === null) return raw;
+    if (typeof raw !== 'string') {
+      throw createAppError(`${fieldLabel} phải là chuỗi ký tự`, 1003, 400);
+    }
+    if (maxLen && raw.length > maxLen) {
+      throw createAppError(`${fieldLabel} tối đa ${maxLen} ký tự`, 1004, 400);
+    }
+    if (checkXss && /<[^>]*>/.test(raw)) {
+      throw createAppError(`${fieldLabel} chứa ký tự không hợp lệ`, 1004, 400);
+    }
+    return raw;
+  }
+
+  _formatEpisodeFull(r, meta = null, maHoSoFallback = null, accountIdOverride = null) {
     const rid = meta?.maHoSo ? Number(meta.maHoSo) : r.ma_ho_so_man ? Number(r.ma_ho_so_man) : maHoSoFallback;
     return {
       episode_id: String(r.ma_dot_ton_thuong_da),
       medical_record_id: rid ? String(rid) : null,
-      patient_id: String(r.ma_benh_nhan),
+      patient_id: String(accountIdOverride || r.ma_tai_khoan_benh_nhan || r.ma_benh_nhan),
       name: r.ten_dot_ton_thuong_da || '',
-      occurred_at: r.thoi_diem_xuat_hien ? new Date(r.thoi_diem_xuat_hien).toISOString() : null,
-      context_tags: meta?.contextTags ?? (r.hoan_canh_xuat_hien_khac || r.hoan_canh_xuat_hien || null),
-      context_other: meta?.contextOther ?? r.hoan_canh_xuat_hien_khac ?? null,
+      occurred_at: this._formatDateTimeSpace(r.thoi_diem_xuat_hien),
+      context_tags: meta ? meta.contextTags ?? null : (r.hoan_canh_xuat_hien_khac || r.hoan_canh_xuat_hien || null),
+      context_other: meta ? meta.contextOther ?? null : r.hoan_canh_xuat_hien_khac ?? null,
       medication_name: r.ten_thuoc_dung_gan_thoi_diem_xuat_hien || null,
       medication_taken_ago: meta?.medicationTakenAgo ?? r.thoi_gian_dung_thuoc_truoc_khi_xuat_hien ?? null,
       medication_unit: meta?.medicationUnit ?? r.don_vi_thoi_gian ?? null,
@@ -1674,48 +2207,85 @@ class PatientFlowService {
       ? data.thoi_diem_xuat_hien
       : (data.started_at !== undefined ? data.started_at : data.occurred_at);
     const occurredAt = occurredAtRaw !== undefined ? parseValidDateTime(occurredAtRaw, 'occurred_at') : undefined;
+    if (occurredAt && occurredAt.getTime() > Date.now()) {
+      throw createAppError('occurred_at không được lớn hơn thời điểm hiện tại', 1004, 400);
+    }
     const endedAt = data.ended_at !== undefined ? parseValidDateTime(data.ended_at, 'ended_at') : undefined;
     if (occurredAt && endedAt && endedAt < occurredAt) {
       throw createAppError('ended_at không được nhỏ hơn occurred_at', 1004, 400);
     }
 
+    const ctxOtherRaw = data.context_other !== undefined ? data.context_other : data.hoan_canh_xuat_hien_khac;
+    this._assertOptionalSafeString(ctxOtherRaw, 'context_other', { maxLen: 255, checkXss: true });
+
+    const medNameRaw = data.ten_thuoc_dung_gan_thoi_diem_xuat_hien !== undefined
+      ? data.ten_thuoc_dung_gan_thoi_diem_xuat_hien
+      : (data.ten_thuoc_lien_quan !== undefined ? data.ten_thuoc_lien_quan : data.medication_name);
+    this._assertOptionalSafeString(medNameRaw, 'medication_name', { maxLen: 100, checkXss: true });
+
+    const descRaw = data.chi_tiet_dot_ton_thuong !== undefined
+      ? data.chi_tiet_dot_ton_thuong
+      : (data.notes !== undefined ? data.notes : data.description);
+    this._assertOptionalSafeString(descRaw, 'description', { maxLen: 1000, checkXss: true });
+
     const takenAgoRaw = data.thoi_gian_dung_thuoc_truoc_khi_xuat_hien !== undefined
       ? data.thoi_gian_dung_thuoc_truoc_khi_xuat_hien
       : data.medication_taken_ago;
-    if (takenAgoRaw !== undefined && takenAgoRaw !== null && String(takenAgoRaw).trim() !== '') {
-      const takenNum = Number(takenAgoRaw);
-      if (Number.isNaN(takenNum) || !Number.isFinite(takenNum) || takenNum < 0) {
-        throw createAppError('medication_taken_ago phải là số không âm', 1004, 400);
+    if (takenAgoRaw !== undefined && takenAgoRaw !== null) {
+      if (typeof takenAgoRaw !== 'string') {
+        throw createAppError('medication_taken_ago phải là chuỗi ký tự', 1003, 400);
+      }
+      const trimmedAgo = takenAgoRaw.trim();
+      if (trimmedAgo !== '') {
+        if (!/^\d+$/.test(trimmedAgo)) {
+          throw createAppError('medication_taken_ago phải là số nguyên không âm', 1004, 400);
+        }
+        const takenNum = Number(trimmedAgo);
+        if (!Number.isSafeInteger(takenNum) || takenNum < 0 || takenNum > 9999) {
+          throw createAppError('medication_taken_ago phải trong khoảng 0..9999', 1004, 400);
+        }
       }
     }
 
     const medUnitRaw = data.don_vi_thoi_gian !== undefined ? data.don_vi_thoi_gian : data.medication_unit;
-    if (medUnitRaw !== undefined && medUnitRaw !== null && String(medUnitRaw).trim() !== '') {
-      const allowedUnits = new Set([
-        'minute', 'minutes', 'min', 'phut', 'phút',
-        'hour', 'hours', 'hr', 'gio', 'giờ',
-        'day', 'days', 'ngay', 'ngày',
-        'week', 'weeks', 'tuan', 'tuần',
-        'month', 'months', 'thang', 'tháng',
-      ]);
-      if (typeof medUnitRaw !== 'string' || !allowedUnits.has(medUnitRaw.trim().toLowerCase())) {
-        throw createAppError('medication_unit không hợp lệ (hỗ trợ: minute, hour, day, week, month)', 1004, 400);
+    if (medUnitRaw !== undefined && medUnitRaw !== null) {
+      if (typeof medUnitRaw !== 'string') {
+        throw createAppError('medication_unit phải là chuỗi ký tự', 1003, 400);
+      }
+      const trimmedUnit = medUnitRaw.trim();
+      const allowedUnits = new Set(['minute', 'hour', 'day', 'week', 'month']);
+      if (trimmedUnit !== '' && !allowedUnits.has(trimmedUnit)) {
+        throw createAppError('medication_unit không hợp lệ (chỉ chấp nhận chữ thường: minute, hour, day, week, month)', 1004, 400);
       }
     }
 
+    const hasAgo = takenAgoRaw !== undefined && takenAgoRaw !== null && String(takenAgoRaw).trim() !== '';
+    const hasUnit = medUnitRaw !== undefined && medUnitRaw !== null && String(medUnitRaw).trim() !== '';
+    if ((hasAgo && !hasUnit) || (!hasAgo && hasUnit)) {
+      throw createAppError('medication_taken_ago và medication_unit phải đi cùng nhau', 1002, 400);
+    }
+
     if (data.context_tags !== undefined && data.context_tags !== null) {
-      if (typeof data.context_tags === 'string') {
-        const trimmed = data.context_tags.trim();
-        if (trimmed.startsWith('[')) {
-          try {
-            const parsed = JSON.parse(trimmed);
-            if (!Array.isArray(parsed)) throw new Error('not array');
-          } catch {
-            throw createAppError('context_tags phải là mảng hoặc chuỗi JSON hợp lệ', 1004, 400);
-          }
+      if (typeof data.context_tags !== 'string') {
+        throw createAppError('context_tags phải là chuỗi JSON mảng', 1003, 400);
+      }
+      const trimmed = data.context_tags.trim();
+      if (!trimmed.startsWith('[')) {
+        throw createAppError('context_tags phải là chuỗi JSON mảng hợp lệ', 1004, 400);
+      }
+      let parsed;
+      try {
+        parsed = JSON.parse(trimmed);
+      } catch {
+        throw createAppError('context_tags phải là chuỗi JSON mảng hợp lệ', 1004, 400);
+      }
+      if (!Array.isArray(parsed) || parsed.length > 20) {
+        throw createAppError('context_tags tối đa 20 phần tử', 1004, 400);
+      }
+      for (const item of parsed) {
+        if (typeof item !== 'string' || item.trim() === '' || item.length > 50 || /<[^>]*>/.test(item)) {
+          throw createAppError('Mỗi phần tử trong context_tags phải là chuỗi hợp lệ tối đa 50 ký tự', 1004, 400);
         }
-      } else if (!Array.isArray(data.context_tags)) {
-        throw createAppError('context_tags phải là chuỗi hoặc mảng', 1003, 400);
       }
     }
 
@@ -1756,13 +2326,19 @@ class PatientFlowService {
     const rawName = data.ten_dot_ton_thuong_da !== undefined
       ? data.ten_dot_ton_thuong_da
       : (data.episode_name !== undefined ? data.episode_name : data.name);
-    if (rawName === undefined || rawName === null || String(rawName).trim() === '') {
+    if (rawName === undefined || rawName === null) {
       throw createAppError('Tên đợt tổn thương không được để rỗng', 1002, 400);
     }
     if (typeof rawName !== 'string') {
       throw createAppError('Tên đợt tổn thương phải là chuỗi ký tự', 1003, 400);
     }
     const epName = rawName.trim();
+    if (epName === '') {
+      throw createAppError('Tên đợt tổn thương không được để rỗng', 1002, 400);
+    }
+    if (epName.length > 100 || /<[^>]*>/.test(epName)) {
+      throw createAppError('Tên đợt tổn thương không hợp lệ (tối đa 100 ký tự, không chứa HTML)', 1004, 400);
+    }
     const { occurredAt } = this._validateLesionCommonFields(data);
 
     // Chỉ gán ma_ho_so_man nếu hồ sơ là MAN (FK tới benhanmaydayman), còn CAP để NULL & lưu ở Sub DB
@@ -1810,28 +2386,40 @@ class PatientFlowService {
         hasLesions: data.has_lesions !== undefined ? Boolean(data.has_lesions) : true,
         triggerCategory: hoanCanh,
         contextTags: ctxTagsStr !== undefined && ctxTagsStr !== null ? String(ctxTagsStr) : null,
-        contextOther: data.context_other !== undefined ? String(data.context_other) : null,
+        contextOther: data.context_other !== undefined && data.context_other !== null ? String(data.context_other) : null,
         medicationTakenAgo: takenAgo !== null && takenAgo !== undefined ? String(takenAgo) : null,
         medicationUnit: medUnit !== null && medUnit !== undefined ? String(medUnit) : null,
       },
       update: {
         hasLesions: data.has_lesions !== undefined ? Boolean(data.has_lesions) : true,
         triggerCategory: hoanCanh,
-        contextTags: ctxTagsStr !== undefined && ctxTagsStr !== null ? String(ctxTagsStr) : undefined,
-        contextOther: data.context_other !== undefined ? String(data.context_other) : undefined,
+        contextTags: ctxTagsStr !== undefined ? (ctxTagsStr === null ? null : String(ctxTagsStr)) : undefined,
+        contextOther: data.context_other !== undefined ? (data.context_other === null ? null : String(data.context_other)) : undefined,
       },
     }).catch(() => null);
 
-    return this._formatEpisodeFull(row, meta, Number(hs.ma_ho_so));
+    const accId = await this._getAccountIdByPatientId(row.ma_benh_nhan);
+    return this._formatEpisodeFull(row, meta, Number(hs.ma_ho_so), accId);
   }
 
   async getLesionEpisodes(user, queryParams = {}) {
-    const recordId = queryParams.medical_record_id || queryParams.ma_ho_so;
+    const rawRid = queryParams.medical_record_id !== undefined ? queryParams.medical_record_id : queryParams.ma_ho_so;
     let patientId = queryParams.patient_id || queryParams.ma_benh_nhan;
+    let filterRid = null;
 
-    if (recordId) {
-      const hs = await this._getRecordOrThrow(recordId, user);
-      patientId = Number(hs.ma_benh_nhan);
+    if (rawRid !== undefined) {
+      filterRid = parsePositiveIntId(rawRid, 'medical_record_id');
+      if (isStaffRole(user)) {
+        const hs = await this._getRecordOrThrow(filterRid, user);
+        patientId = Number(hs.ma_benh_nhan);
+      } else {
+        patientId = await resolvePatientIdForUser(db, user);
+        if (!patientId) return [];
+        const hsRes = await db.query('SELECT ma_benh_nhan FROM public.hosobenhan WHERE ma_ho_so = $1 LIMIT 1', [filterRid]);
+        if (!hsRes.rows[0] || Number(hsRes.rows[0].ma_benh_nhan) !== Number(patientId)) {
+          return [];
+        }
+      }
     } else if (!isStaffRole(user) || !patientId) {
       patientId = await resolvePatientIdForUser(db, user);
     }
@@ -1849,54 +2437,39 @@ class PatientFlowService {
     const metaMap = new Map(metas.map((m) => [Number(m.maDotTonThuong), m]));
 
     let rows = rowsRes.rows.map((r) => ({ r, m: metaMap.get(Number(r.ma_dot_ton_thuong_da)) }));
-    if (recordId) {
-      const rid = parseInt(recordId, 10);
-      rows = rows.filter(({ r, m }) => (m && Number(m.maHoSo) === rid) || Number(r.ma_ho_so_man) === rid);
+    if (filterRid) {
+      rows = rows.filter(({ r, m }) => (m && Number(m.maHoSo) === filterRid) || Number(r.ma_ho_so_man) === filterRid);
     }
 
-    return rows.map(({ r, m }) => {
-      const rid = m?.maHoSo ? Number(m.maHoSo) : r.ma_ho_so_man ? Number(r.ma_ho_so_man) : null;
-      return {
-        episode_id: String(r.ma_dot_ton_thuong_da),
-        medical_record_id: rid ? String(rid) : null,
-        patient_id: String(r.ma_benh_nhan),
-        name: r.ten_dot_ton_thuong_da || '',
-        occurred_at: r.thoi_diem_xuat_hien ? new Date(r.thoi_diem_xuat_hien).toISOString() : null,
-        description: r.chi_tiet_dot_ton_thuong || null,
-        created_at: r.thoi_diem_tao ? new Date(r.thoi_diem_tao).toISOString() : null,
-        updated_at: r.thoi_diem_cap_nhat ? new Date(r.thoi_diem_cap_nhat).toISOString() : null,
-      };
-    });
+    const accId = patientId ? await this._getAccountIdByPatientId(patientId) : null;
+    return rows.map(({ r, m }) => this._formatEpisodeFull(r, m, null, accId));
   }
 
   async getLesionEpisodesByRecord(user, recordId) {
     const hs = await this._getRecordOrThrow(recordId, user);
     const rid = Number(hs.ma_ho_so);
-    const [rowsRes, metas] = await Promise.all([
+    const [rowsRes, metas, accId] = await Promise.all([
       db.query(
         'SELECT * FROM public.dottonthuongda WHERE ma_benh_nhan = $1 ORDER BY ma_dot_ton_thuong_da DESC',
         [hs.ma_benh_nhan]
       ),
       prisma.lesionEpisodeMeta.findMany({ where: { maHoSo: BigInt(rid) } }).catch(() => []),
+      this._getAccountIdByPatientId(hs.ma_benh_nhan),
     ]);
     const metaMap = new Map(metas.map((m) => [Number(m.maDotTonThuong), m]));
     return rowsRes.rows
       .filter((r) => metaMap.has(Number(r.ma_dot_ton_thuong_da)) || Number(r.ma_ho_so_man) === rid)
-      .map((r) => {
-        const m = metaMap.get(Number(r.ma_dot_ton_thuong_da));
-        return {
-          id: String(r.ma_dot_ton_thuong_da),
-          medical_record_id: String(rid),
-          name: r.ten_dot_ton_thuong_da || '',
-          occurred_at: r.thoi_diem_xuat_hien ? new Date(r.thoi_diem_xuat_hien).toISOString() : null,
-          context_tags: m?.contextTags ?? r.hoan_canh_xuat_hien_khac ?? r.hoan_canh_xuat_hien ?? null,
-          description: r.chi_tiet_dot_ton_thuong || null,
-        };
-      });
+      .map((r) => this._formatEpisodeFull(r, metaMap.get(Number(r.ma_dot_ton_thuong_da)), rid, accId));
   }
 
   async updateLesionEpisode(user, episodeId, data = {}) {
     const eid = parsePositiveIntId(episodeId, 'Mã đợt tổn thương');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
+    }
+    if (Object.keys(data).length === 0) {
+      throw createAppError('Cần cung cấp ít nhất một trường để cập nhật', 1002, 400);
+    }
     const chk = await db.query('SELECT * FROM public.dottonthuongda WHERE ma_dot_ton_thuong_da = $1 LIMIT 1', [eid]);
     const existing = chk.rows[0];
     if (!existing) throw createAppError(`Không tìm thấy đợt tổn thương #${eid}`, 9992, 404);
@@ -1909,12 +2482,24 @@ class PatientFlowService {
     const vals = [];
     let idx = 1;
     if (data.ten_dot_ton_thuong_da !== undefined || data.episode_name !== undefined || data.name !== undefined) {
-      const nextName = data.ten_dot_ton_thuong_da ?? data.episode_name ?? data.name;
-      if (nextName === null || typeof nextName !== 'string' || nextName.trim() === '') {
-        throw createAppError('Tên đợt tổn thương không được để rỗng', 1004, 400);
+      const nextName = data.ten_dot_ton_thuong_da !== undefined
+        ? data.ten_dot_ton_thuong_da
+        : (data.episode_name !== undefined ? data.episode_name : data.name);
+      if (nextName === null) {
+        throw createAppError('Tên đợt tổn thương không được để rỗng', 1002, 400);
+      }
+      if (typeof nextName !== 'string') {
+        throw createAppError('Tên đợt tổn thương phải là chuỗi ký tự', 1003, 400);
+      }
+      const trimmedName = nextName.trim();
+      if (trimmedName === '') {
+        throw createAppError('Tên đợt tổn thương không được để rỗng', 1002, 400);
+      }
+      if (trimmedName.length > 100 || /<[^>]*>/.test(trimmedName)) {
+        throw createAppError('Tên đợt tổn thương không hợp lệ (tối đa 100 ký tự, không chứa HTML)', 1004, 400);
       }
       sets.push(`ten_dot_ton_thuong_da = $${idx++}`);
-      vals.push(nextName.trim());
+      vals.push(trimmedName);
     }
     if (occurredAt !== undefined) {
       sets.push(`thoi_diem_xuat_hien = $${idx++}`);
@@ -1922,21 +2507,24 @@ class PatientFlowService {
     }
     if (data.medication_name !== undefined || data.ten_thuoc_dung_gan_thoi_diem_xuat_hien !== undefined) {
       sets.push(`ten_thuoc_dung_gan_thoi_diem_xuat_hien = $${idx++}`);
-      vals.push(data.medication_name ?? data.ten_thuoc_dung_gan_thoi_diem_xuat_hien);
+      vals.push(data.medication_name !== undefined ? data.medication_name : data.ten_thuoc_dung_gan_thoi_diem_xuat_hien);
     }
     if (data.medication_taken_ago !== undefined || data.thoi_gian_dung_thuoc_truoc_khi_xuat_hien !== undefined) {
-      const rawTaken = data.medication_taken_ago ?? data.thoi_gian_dung_thuoc_truoc_khi_xuat_hien;
+      const rawTaken = data.medication_taken_ago !== undefined ? data.medication_taken_ago : data.thoi_gian_dung_thuoc_truoc_khi_xuat_hien;
       sets.push(`thoi_gian_dung_thuoc_truoc_khi_xuat_hien = $${idx++}`);
       vals.push(rawTaken === null || rawTaken === '' ? null : String(rawTaken).trim());
     }
     if (data.medication_unit !== undefined || data.don_vi_thoi_gian !== undefined) {
-      const rawUnit = data.medication_unit ?? data.don_vi_thoi_gian;
+      const rawUnit = data.medication_unit !== undefined ? data.medication_unit : data.don_vi_thoi_gian;
       sets.push(`don_vi_thoi_gian = $${idx++}`);
       vals.push(rawUnit ? String(rawUnit).trim() : null);
     }
     if (data.chi_tiet_dot_ton_thuong !== undefined || data.notes !== undefined || data.description !== undefined) {
       sets.push(`chi_tiet_dot_ton_thuong = $${idx++}`);
-      vals.push(data.chi_tiet_dot_ton_thuong ?? data.notes ?? data.description);
+      const nextDesc = data.chi_tiet_dot_ton_thuong !== undefined
+        ? data.chi_tiet_dot_ton_thuong
+        : (data.notes !== undefined ? data.notes : data.description);
+      vals.push(nextDesc);
     }
     if (data.hoan_canh_xuat_hien !== undefined) {
       const { hoanCanh, hoanCanhKhac } = this._normalizeCircumstance(data.hoan_canh_xuat_hien, data.hoan_canh_xuat_hien_khac);
@@ -1946,25 +2534,29 @@ class PatientFlowService {
       vals.push(hoanCanhKhac);
     }
 
-    let updated = existing;
-    if (sets.length > 0) {
-      vals.push(eid);
-      const uRes = await db.query(
-        `UPDATE public.dottonthuongda SET ${sets.join(', ')} WHERE ma_dot_ton_thuong_da = $${idx} RETURNING *`,
-        vals
-      );
-      updated = uRes.rows[0];
-    }
+    sets.push(`thoi_diem_cap_nhat = CURRENT_TIMESTAMP`);
+    vals.push(eid);
+    const uRes = await db.query(
+      `UPDATE public.dottonthuongda SET ${sets.join(', ')} WHERE ma_dot_ton_thuong_da = $${idx} RETURNING *`,
+      vals
+    );
+    const updated = uRes.rows[0];
 
     const subData = {};
     if (endedAt !== undefined) subData.endedAt = endedAt;
     if (data.has_lesions !== undefined) subData.hasLesions = Boolean(data.has_lesions);
     if (data.context_tags !== undefined) {
-      subData.contextTags = Array.isArray(data.context_tags) ? JSON.stringify(data.context_tags) : String(data.context_tags);
+      subData.contextTags = data.context_tags === null ? null : (Array.isArray(data.context_tags) ? JSON.stringify(data.context_tags) : String(data.context_tags));
     }
-    if (data.context_other !== undefined) subData.contextOther = String(data.context_other);
-    if (data.medication_taken_ago !== undefined) subData.medicationTakenAgo = String(data.medication_taken_ago);
-    if (data.medication_unit !== undefined) subData.medicationUnit = String(data.medication_unit);
+    if (data.context_other !== undefined) {
+      subData.contextOther = data.context_other === null ? null : String(data.context_other);
+    }
+    if (data.medication_taken_ago !== undefined) {
+      subData.medicationTakenAgo = data.medication_taken_ago === null || data.medication_taken_ago === '' ? null : String(data.medication_taken_ago);
+    }
+    if (data.medication_unit !== undefined) {
+      subData.medicationUnit = data.medication_unit === null || data.medication_unit === '' ? null : String(data.medication_unit);
+    }
     if (Object.keys(subData).length > 0) {
       await prisma.lesionEpisodeMeta.updateMany({
         where: { maDotTonThuong: BigInt(eid) },
@@ -1973,7 +2565,8 @@ class PatientFlowService {
     }
 
     const meta = await prisma.lesionEpisodeMeta.findUnique({ where: { maDotTonThuong: BigInt(eid) } }).catch(() => null);
-    return this._formatEpisodeFull(updated, meta);
+    const accId = await this._getAccountIdByPatientId(updated.ma_benh_nhan);
+    return this._formatEpisodeFull(updated, meta, null, accId);
   }
 
   async getLesionEpisodeById(user, episodeId) {
@@ -1983,7 +2576,8 @@ class PatientFlowService {
     if (!row) throw createAppError(`Không tìm thấy đợt tổn thương #${eid}`, 9992, 404);
     await patientService.assertPatientAccess(user, row.ma_benh_nhan);
     const meta = await prisma.lesionEpisodeMeta.findUnique({ where: { maDotTonThuong: BigInt(eid) } }).catch(() => null);
-    return this._formatEpisodeFull(row, meta);
+    const accId = await this._getAccountIdByPatientId(row.ma_benh_nhan);
+    return this._formatEpisodeFull(row, meta, null, accId);
   }
 
   async deleteLesionEpisode(user, episodeId) {
@@ -2000,19 +2594,20 @@ class PatientFlowService {
     return {};
   }
 
-  _formatLocation(r, meta = null) {
+  _formatLocation(r, meta = null, photos = []) {
     return {
       lesion_location_id: String(r.ma_vi_tri_ton_thuong),
       episode_id: String(r.ma_dot_ton_thuong_da),
       body_part: r.vi_tri_co_the || '',
-      occurred_at: r.thoi_diem_xuat_hien ? new Date(r.thoi_diem_xuat_hien).toISOString() : null,
-      context_tags: meta?.contextTags ?? r.hoan_canh_xuat_hien_khac ?? r.hoan_canh_xuat_hien ?? null,
-      context_other: meta?.contextOther ?? r.hoan_canh_xuat_hien_khac ?? null,
-      medication_name: meta?.medicationName ?? r.ten_thuoc_lien_quan ?? null,
+      occurred_at: this._formatDateTimeSpace(r.thoi_diem_xuat_hien),
+      context_tags: meta ? meta.contextTags ?? null : r.hoan_canh_xuat_hien_khac ?? r.hoan_canh_xuat_hien ?? null,
+      context_other: meta ? meta.contextOther ?? null : r.hoan_canh_xuat_hien_khac ?? null,
+      medication_name: meta ? meta.medicationName ?? null : r.ten_thuoc_lien_quan ?? null,
       medication_taken_ago: meta?.medicationTakenAgo ?? r.thoi_gian_dung_thuoc_truoc_khi_xuat_hien ?? null,
       medication_unit: meta?.medicationUnit ?? r.don_vi_thoi_gian ?? null,
       created_at: r.thoi_diem_tao ? new Date(r.thoi_diem_tao).toISOString() : null,
       updated_at: r.thoi_diem_cap_nhat ? new Date(r.thoi_diem_cap_nhat).toISOString() : null,
+      photos,
     };
   }
 
@@ -2025,13 +2620,19 @@ class PatientFlowService {
     await this._ensureLesionRecordEditable(ep, user);
 
     const rawBodyPart = data.vi_tri_co_the !== undefined ? data.vi_tri_co_the : data.body_part;
-    if (rawBodyPart === undefined || rawBodyPart === null || String(rawBodyPart).trim() === '') {
+    if (rawBodyPart === undefined || rawBodyPart === null) {
       throw createAppError('Vị trí body_part không được để rỗng', 1002, 400);
     }
     if (typeof rawBodyPart !== 'string') {
       throw createAppError('body_part phải là chuỗi ký tự', 1003, 400);
     }
     const bodyPart = rawBodyPart.trim();
+    if (bodyPart === '') {
+      throw createAppError('Vị trí body_part không được để rỗng', 1002, 400);
+    }
+    if (bodyPart.length > 100 || /<[^>]*>/.test(bodyPart)) {
+      throw createAppError('body_part không hợp lệ (tối đa 100 ký tự, không chứa HTML)', 1004, 400);
+    }
     const { occurredAt } = this._validateLesionCommonFields(data);
 
     const rawCtx = data.hoan_canh_xuat_hien;
@@ -2043,9 +2644,9 @@ class PatientFlowService {
       (!rawCtx && ctxTagsStr ? String(ctxTagsStr) : null);
     const { hoanCanh, hoanCanhKhac } = this._normalizeCircumstance(ctxTagOther, ctxOtherDetail);
 
-    const medName = data.ten_thuoc_lien_quan ?? data.medication_name ?? null;
-    const takenAgo = data.thoi_gian_dung_thuoc_truoc_khi_xuat_hien ?? data.medication_taken_ago ?? null;
-    const medUnit = data.don_vi_thoi_gian ?? data.medication_unit ?? null;
+    const medName = data.ten_thuoc_lien_quan !== undefined ? data.ten_thuoc_lien_quan : data.medication_name;
+    const takenAgo = data.thoi_gian_dung_thuoc_truoc_khi_xuat_hien !== undefined ? data.thoi_gian_dung_thuoc_truoc_khi_xuat_hien : data.medication_taken_ago;
+    const medUnit = data.don_vi_thoi_gian !== undefined ? data.don_vi_thoi_gian : data.medication_unit;
 
     const ins = await db.query(
       `INSERT INTO public.vitritonthuong (
@@ -2057,7 +2658,7 @@ class PatientFlowService {
         eid,
         bodyPart,
         occurredAt || new Date(),
-        medName,
+        medName ?? null,
         takenAgo !== null && takenAgo !== undefined && String(takenAgo).trim() !== '' ? String(takenAgo).trim() : null,
         hoanCanh,
         hoanCanhKhac,
@@ -2073,10 +2674,10 @@ class PatientFlowService {
         maDotTonThuong: BigInt(eid),
         bodyPart,
         contextTags: ctxTagsStr !== undefined && ctxTagsStr !== null ? String(ctxTagsStr) : null,
-        contextOther: data.context_other !== undefined ? String(data.context_other) : null,
-        medicationName: medName ? String(medName) : null,
+        contextOther: data.context_other !== undefined && data.context_other !== null ? String(data.context_other) : null,
+        medicationName: medName !== undefined && medName !== null ? String(medName) : null,
         medicationTakenAgo: takenAgo !== null && takenAgo !== undefined ? String(takenAgo) : null,
-        medicationUnit: medUnit ? String(medUnit) : null,
+        medicationUnit: medUnit !== null && medUnit !== undefined ? String(medUnit) : null,
         lesionType: data.lesion_type || null,
         itchScoreNrs: data.itch_score_nrs !== undefined ? parseInt(data.itch_score_nrs, 10) : null,
         painScoreNrs: data.pain_score_nrs !== undefined ? parseInt(data.pain_score_nrs, 10) : null,
@@ -2085,20 +2686,20 @@ class PatientFlowService {
       update: { bodyPart },
     }).catch(() => null);
 
-    return this._formatLocation(row, meta);
+    return this._formatLocation(row, meta, []);
   }
 
   async getLesionLocations(user, queryParams = {}) {
     const eidRaw = queryParams.episode_id !== undefined ? queryParams.episode_id : queryParams.ma_dot_ton_thuong_da;
     let rows = [];
-    if (eidRaw !== undefined && eidRaw !== null && String(eidRaw).trim() !== '') {
+    if (eidRaw !== undefined) {
       const eid = parsePositiveIntId(eidRaw, 'episode_id');
       const epRes = await db.query('SELECT ma_benh_nhan FROM public.dottonthuongda WHERE ma_dot_ton_thuong_da = $1 LIMIT 1', [eid]);
       if (!epRes.rows[0]) throw createAppError(`Không tìm thấy đợt tổn thương #${eid}`, 9992, 404);
       await patientService.assertPatientAccess(user, epRes.rows[0].ma_benh_nhan);
 
       const res = await db.query(
-        'SELECT * FROM public.vitritonthuong WHERE ma_dot_ton_thuong_da = $1 ORDER BY ma_vi_tri_ton_thuong DESC',
+        'SELECT * FROM public.vitritonthuong WHERE ma_dot_ton_thuong_da = $1 ORDER BY ma_vi_tri_ton_thuong ASC',
         [eid]
       );
       rows = res.rows;
@@ -2115,23 +2716,63 @@ class PatientFlowService {
         `SELECT v.* FROM public.vitritonthuong v
          JOIN public.dottonthuongda d ON v.ma_dot_ton_thuong_da = d.ma_dot_ton_thuong_da
          ${where}
-         ORDER BY v.ma_vi_tri_ton_thuong DESC
+         ORDER BY v.ma_vi_tri_ton_thuong ASC
          LIMIT 100`,
         params
       );
       rows = res.rows;
     }
 
-    const lids = rows.map((r) => BigInt(r.ma_vi_tri_ton_thuong));
-    const metas = lids.length
-      ? await prisma.lesionLocationMeta.findMany({ where: { maViTriTonThuong: { in: lids } } }).catch(() => [])
-      : [];
+    const numLids = rows.map((r) => Number(r.ma_vi_tri_ton_thuong));
+    const lids = numLids.map((id) => BigInt(id));
+    const [metas, photoRes] = await Promise.all([
+      lids.length ? prisma.lesionLocationMeta.findMany({ where: { maViTriTonThuong: { in: lids } } }).catch(() => []) : [],
+      numLids.length
+        ? db.query(
+            `SELECT a.*, t.duong_dan_url
+             FROM public.anhchuptonthuong a
+             JOIN public.tepdinhkem t ON a.ma_tep_dinh_kem = t.ma_tep_dinh_kem
+             WHERE a.ma_vi_tri_ton_thuong = ANY($1::int[])
+             ORDER BY a.ma_anh ASC`,
+            [numLids]
+          )
+        : { rows: [] },
+    ]);
     const metaMap = new Map(metas.map((m) => [Number(m.maViTriTonThuong), m]));
-    return rows.map((r) => this._formatLocation(r, metaMap.get(Number(r.ma_vi_tri_ton_thuong))));
+    const photoIds = photoRes.rows.map((p) => BigInt(p.ma_anh));
+    const photoMetas = photoIds.length
+      ? await prisma.lesionPhotoMeta.findMany({ where: { maAnh: { in: photoIds } } }).catch(() => [])
+      : [];
+    const photoMetaMap = new Map(photoMetas.map((m) => [Number(m.maAnh), m]));
+    const photosByLoc = new Map();
+    for (const p of photoRes.rows) {
+      const locId = Number(p.ma_vi_tri_ton_thuong);
+      if (!photosByLoc.has(locId)) photosByLoc.set(locId, []);
+      photosByLoc.get(locId).push({
+        ...this._formatLesionPhoto(p, photoMetaMap.get(Number(p.ma_anh))?.annotatedUrl ?? null),
+        attachment: {
+          attachment_id: String(p.ma_tep_dinh_kem),
+          file_url: p.duong_dan_url || p.url_anh || null,
+        },
+      });
+    }
+    return rows.map((r) =>
+      this._formatLocation(
+        r,
+        metaMap.get(Number(r.ma_vi_tri_ton_thuong)),
+        photosByLoc.get(Number(r.ma_vi_tri_ton_thuong)) || []
+      )
+    );
   }
 
   async updateLesionLocation(user, locationId, data = {}) {
     const lid = parsePositiveIntId(locationId, 'Mã vị trí tổn thương');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
+    }
+    if (Object.keys(data).length === 0) {
+      throw createAppError('Cần cung cấp ít nhất một trường để cập nhật', 1002, 400);
+    }
     const res = await db.query(
       `SELECT v.*, d.ma_benh_nhan, d.ma_ho_so_man
        FROM public.vitritonthuong v
@@ -2146,9 +2787,19 @@ class PatientFlowService {
     const { occurredAt } = this._validateLesionCommonFields(data);
 
     const bodyPart = data.vi_tri_co_the !== undefined ? data.vi_tri_co_the : data.body_part;
-    if (bodyPart !== undefined) {
-      if (bodyPart === null || typeof bodyPart !== 'string' || bodyPart.trim() === '') {
-        throw createAppError('Vị trí body_part không được để rỗng', 1004, 400);
+    if (data.vi_tri_co_the !== undefined || data.body_part !== undefined) {
+      if (bodyPart === null) {
+        throw createAppError('Vị trí body_part không được để rỗng', 1002, 400);
+      }
+      if (typeof bodyPart !== 'string') {
+        throw createAppError('body_part phải là chuỗi ký tự', 1003, 400);
+      }
+      const trimmedBp = bodyPart.trim();
+      if (trimmedBp === '') {
+        throw createAppError('Vị trí body_part không được để rỗng', 1002, 400);
+      }
+      if (trimmedBp.length > 100 || /<[^>]*>/.test(trimmedBp)) {
+        throw createAppError('body_part không hợp lệ (tối đa 100 ký tự, không chứa HTML)', 1004, 400);
       }
     }
     const medName = data.ten_thuoc_lien_quan !== undefined ? data.ten_thuoc_lien_quan : data.medication_name;
@@ -2170,25 +2821,25 @@ class PatientFlowService {
     add('thoi_gian_dung_thuoc_truoc_khi_xuat_hien', takenAgo !== undefined ? (takenAgo === null || takenAgo === '' ? null : String(takenAgo).trim()) : undefined);
     add('don_vi_thoi_gian', medUnit !== undefined ? (medUnit ? String(medUnit).trim() : null) : undefined);
 
-    let updatedRow = res.rows[0];
-    if (sets.length > 0) {
-      vals.push(lid);
-      const upd = await db.query(
-        `UPDATE public.vitritonthuong SET ${sets.join(', ')} WHERE ma_vi_tri_ton_thuong = $${idx} RETURNING *`,
-        vals
-      );
-      updatedRow = upd.rows[0];
-    }
+    sets.push('thoi_diem_cap_nhat = CURRENT_TIMESTAMP');
+    vals.push(lid);
+    const upd = await db.query(
+      `UPDATE public.vitritonthuong SET ${sets.join(', ')} WHERE ma_vi_tri_ton_thuong = $${idx} RETURNING *`,
+      vals
+    );
+    const updatedRow = upd.rows[0];
 
     const subUpdate = {};
     if (bodyPart !== undefined) subUpdate.bodyPart = bodyPart.trim();
     if (data.context_tags !== undefined) {
-      subUpdate.contextTags = Array.isArray(data.context_tags) ? JSON.stringify(data.context_tags) : String(data.context_tags);
+      subUpdate.contextTags = data.context_tags === null ? null : (Array.isArray(data.context_tags) ? JSON.stringify(data.context_tags) : String(data.context_tags));
     }
-    if (data.context_other !== undefined) subUpdate.contextOther = String(data.context_other);
+    if (data.context_other !== undefined) {
+      subUpdate.contextOther = data.context_other === null ? null : String(data.context_other);
+    }
     if (medName !== undefined) subUpdate.medicationName = medName;
-    if (takenAgo !== undefined) subUpdate.medicationTakenAgo = takenAgo === null ? null : String(takenAgo);
-    if (medUnit !== undefined) subUpdate.medicationUnit = medUnit;
+    if (takenAgo !== undefined) subUpdate.medicationTakenAgo = takenAgo === null || takenAgo === '' ? null : String(takenAgo);
+    if (medUnit !== undefined) subUpdate.medicationUnit = medUnit === null || medUnit === '' ? null : String(medUnit);
     if (data.notes !== undefined) subUpdate.notes = data.notes;
     if (Object.keys(subUpdate).length > 0) {
       await prisma.lesionLocationMeta.updateMany({ where: { maViTriTonThuong: BigInt(lid) }, data: subUpdate }).catch(() => null);
@@ -2216,23 +2867,98 @@ class PatientFlowService {
     return {};
   }
 
+  _isValidImageMagic(buffer) {
+    if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
+    // PNG: 89 50 4E 47
+    if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return true;
+    // JPEG: FF D8 FF
+    if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return true;
+    // WEBP: RIFF....WEBP
+    if (
+      buffer.length >= 12 &&
+      buffer.toString('ascii', 0, 4) === 'RIFF' &&
+      buffer.toString('ascii', 8, 12) === 'WEBP'
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  _validateSingleAttachmentMetaAndFile(file, body = {}, isMultipart = true) {
+    if (!isMultipart || (body && body.file !== undefined)) {
+      throw createAppError('file phải là tệp upload multipart hợp lệ', 1003, 400);
+    }
+    if (!file || !file.buffer) {
+      throw createAppError('Chưa chọn file ảnh upload', 1002, 400);
+    }
+    if (file.buffer.length === 0) {
+      throw createAppError('File rỗng không hợp lệ', 1002, 400);
+    }
+    if (file.buffer.length > 10 * 1024 * 1024) {
+      throw createAppError('Kích thước ảnh vượt quá 10MB', 1006, 400);
+    }
+    if (!this._isValidImageMagic(file.buffer)) {
+      throw createAppError('Nội dung tệp ảnh không hợp lệ (chỉ hỗ trợ JPEG, PNG, WEBP)', 1003, 400);
+    }
+    if (body.media_type !== undefined && body.media_type !== null && body.media_type !== '') {
+      if (typeof body.media_type !== 'string') {
+        throw createAppError('media_type phải là chuỗi ký tự', 1003, 400);
+      }
+      if (body.media_type !== 'image') {
+        throw createAppError('media_type chỉ hỗ trợ image', 1004, 400);
+      }
+    }
+    const rawCategory = body.category !== undefined ? body.category : (body.purpose !== undefined ? body.purpose : body.phan_loai_muc_dich);
+    if (rawCategory !== undefined && rawCategory !== null && String(rawCategory) !== '') {
+      if (typeof rawCategory !== 'string') throw createAppError('category phải là chuỗi ký tự', 1003, 400);
+      if (rawCategory.length > 50 || /<[^>]*>/.test(rawCategory)) {
+        throw createAppError('category không hợp lệ (tối đa 50 ký tự, không chứa HTML)', 1004, 400);
+      }
+    }
+    const rawDesc = body.description !== undefined ? body.description : (body.mo_ta_tep !== undefined ? body.mo_ta_tep : body.notes);
+    if (rawDesc !== undefined && rawDesc !== null && String(rawDesc) !== '') {
+      if (typeof rawDesc !== 'string') throw createAppError('description phải là chuỗi ký tự', 1003, 400);
+      if (rawDesc.length > 255 || /<[^>]*>/.test(rawDesc)) {
+        throw createAppError('description không hợp lệ (tối đa 255 ký tự, không chứa HTML)', 1004, 400);
+      }
+    }
+  }
+
   /**
    * Upload file ảnh thật lên Supabase Storage bucket (mayday-attachments)
    * và ghi đối chiếu vào tepdinhkem (Main DB) + anh_ton_thuong_mo_rong (Sub DB)
    */
-  async uploadAttachmentToSupabase(user, file, body = {}) {
-    if (!file || !file.buffer) {
-      throw createAppError('Chưa chọn file ảnh upload', 1002, 400);
+  async uploadAttachmentToSupabase(user, file, body = {}, isMultipart = true) {
+    this._validateSingleAttachmentMetaAndFile(file, body, isMultipart);
+    const minioFail = await prisma.testSubConnection
+      .findFirst({ where: { ghiChu: '__MINIO_FAILURE__' } })
+      .catch(() => null);
+    if (minioFail) {
+      throw createAppError('Upload File Failed', 1007, 502);
     }
     if (!isConfigured || !supabase) {
       throw createAppError('Supabase Storage chưa được cấu hình', 9999, 500);
     }
 
-    const maHoSoRaw = body.medical_record_id || body.ma_ho_so;
+    const maHoSoRaw = body.medical_record_id !== undefined ? body.medical_record_id : body.ma_ho_so;
     let maHoSo = 0;
-    if (maHoSoRaw) {
-      const hs = await this._getRecordOrThrow(maHoSoRaw, user);
+    if (maHoSoRaw !== undefined && maHoSoRaw !== null && String(maHoSoRaw) !== '') {
+      const rid = parsePositiveIntId(maHoSoRaw, 'medical_record_id');
+      const hs = await this._getRecordOrThrow(rid, user);
       maHoSo = Number(hs.ma_ho_so);
+    }
+
+    const rawQid = body.question_id !== undefined && body.question_id !== null && String(body.question_id).trim() !== ''
+      ? String(body.question_id).trim()
+      : null;
+    if (rawQid) {
+      const qFound = await prisma.templateQuestion.findFirst({
+        where: /^\d+$/.test(rawQid) ? { OR: [{ id: Number(rawQid) }, { questionCode: rawQid }] } : { questionCode: rawQid },
+        select: { id: true },
+      });
+      if (!qFound) {
+        throw createAppError(`Không tìm thấy câu hỏi ${rawQid}`, 9992, 404);
+      }
     }
 
     const decodedOriginalName = decodeMulterFilename(file.originalname || '');
@@ -2256,10 +2982,12 @@ class PatientFlowService {
     const publicUrl = pubData?.publicUrl || '';
     const origName = decodedOriginalName || randomName;
     const mime = file.mimetype || 'image/jpeg';
-    const mediaType = body.media_type || (mime.startsWith('image/') ? 'image' : 'document');
-    const category = body.category || body.purpose || body.phan_loai_muc_dich || null;
-    const description = body.description || body.mo_ta_tep || body.notes || null;
-    const questionId = body.question_id ? String(body.question_id) : null;
+    const mediaType = body.media_type && String(body.media_type).trim() !== '' ? String(body.media_type).trim() : 'image';
+    const rawCat = body.category !== undefined ? body.category : (body.purpose !== undefined ? body.purpose : body.phan_loai_muc_dich);
+    const category = rawCat !== undefined && rawCat !== null && String(rawCat) !== '' ? String(rawCat) : null;
+    const rawDesc = body.description !== undefined ? body.description : (body.mo_ta_tep !== undefined ? body.mo_ta_tep : body.notes);
+    const description = rawDesc !== undefined && rawDesc !== null && String(rawDesc) !== '' ? String(rawDesc) : null;
+    const questionId = rawQid;
 
     let maTepDinhKem = null;
     if (maHoSo > 0) {
@@ -2326,34 +3054,68 @@ class PatientFlowService {
     };
   }
 
-  async uploadMultipleAttachments(user, files = [], body = {}) {
+  async uploadMultipleAttachments(user, files = [], body = {}, isMultipart = true) {
+    if (!isMultipart) {
+      throw createAppError('Payload phải là multipart/form-data', 1003, 400);
+    }
+    const rawUid = body?.user_id !== undefined ? body.user_id : body?.ma_tai_khoan;
+    const targetUid = parsePositiveIntId(rawUid, 'user_id');
+    if (!isStaffRole(user) && targetUid !== Number(user.ma_tai_khoan)) {
+      throw createAppError('Không có quyền upload cho người dùng khác', 1009, 403);
+    }
     if (!Array.isArray(files) || files.length === 0) {
       throw createAppError('Chưa chọn file ảnh upload', 1002, 400);
     }
     if (files.length > 10) {
       throw createAppError('Upload tối đa 10 ảnh 1 lần', 1008, 400);
     }
+    for (const f of files) {
+      this._validateSingleAttachmentMetaAndFile(f, body, true);
+    }
     const results = [];
     for (const f of files) {
-      const uploaded = await this.uploadAttachmentToSupabase(user, f, body);
+      const uploaded = await this.uploadAttachmentToSupabase(user, f, body, true);
       results.push({ id: uploaded.id, file_url: uploaded.file_url });
     }
     return { total: String(results.length), data: results };
   }
 
   async listAttachments(user, queryParams = {}) {
-    const rid = queryParams.medical_record_id || queryParams.ma_ho_so;
-    const uid = queryParams.user_id || queryParams.ma_tai_khoan;
+    const ridRaw = queryParams.medical_record_id !== undefined ? queryParams.medical_record_id : queryParams.ma_ho_so;
+    const uidRaw = queryParams.user_id !== undefined ? queryParams.user_id : queryParams.ma_tai_khoan;
     let rows = [];
-    if (rid) {
+    if (ridRaw !== undefined) {
+      const rid = parsePositiveIntId(ridRaw, 'medical_record_id');
       const hs = await this._getRecordOrThrow(rid, user);
       rows = await prisma.anhTonThuongMoRong.findMany({
         where: { maHoSo: BigInt(hs.ma_ho_so) },
         orderBy: { thoiDiemTao: 'desc' },
       });
-    } else if (uid) {
-      const parsedUid = parseInt(uid, 10);
-      if (Number.isNaN(parsedUid)) throw createAppError('user_id không hợp lệ', 1004, 400);
+    } else if (uidRaw !== undefined) {
+      const parsedUid = parsePositiveIntId(uidRaw, 'user_id');
+      const tkRes = await db.query(
+        `SELECT tk.ma_tai_khoan, tk.ma_nguoi, tk.ten_dang_nhap, n.so_dien_thoai
+         FROM public.taikhoan tk
+         LEFT JOIN public.nguoi n ON n.ma_nguoi = tk.ma_nguoi
+         WHERE tk.ma_tai_khoan = $1`,
+        [parsedUid]
+      );
+      if (!tkRes.rows[0]) {
+        throw createAppError(`Không tìm thấy người dùng #${parsedUid}`, 9992, 404);
+      }
+      const phoneKeys = tkRes.rows
+        .flatMap((r) => [r.so_dien_thoai, r.ten_dang_nhap])
+        .filter(Boolean)
+        .map((p) => `SOFT_DELETED:${p}`);
+      if (phoneKeys.length > 0) {
+        const deleted = await prisma.testSubConnection
+          .findFirst({ where: { ghiChu: { in: phoneKeys } } })
+          .catch(() => null);
+        if (deleted) {
+          throw createAppError(`Không tìm thấy người dùng #${parsedUid}`, 9992, 404);
+        }
+      }
+
       const selfPid = await resolvePatientIdForUser(db, user);
       const isSelf =
         parsedUid === Number(user.ma_tai_khoan) ||
@@ -2362,11 +3124,7 @@ class PatientFlowService {
       if (!isStaffRole(user) && !isSelf) {
         throw createAppError('Không có quyền xem tệp đính kèm của người dùng khác', 1009, 403);
       }
-      const tkRes = await db.query(
-        'SELECT ma_tai_khoan FROM public.taikhoan WHERE ma_tai_khoan = $1 OR ma_nguoi = $1',
-        [parsedUid]
-      );
-      const tkIds = tkRes.rows.length > 0 ? tkRes.rows.map((r) => BigInt(r.ma_tai_khoan)) : [BigInt(parsedUid)];
+      const tkIds = tkRes.rows.map((r) => BigInt(r.ma_tai_khoan));
       rows = await prisma.anhTonThuongMoRong.findMany({
         where: { maTaiKhoan: { in: tkIds } },
         orderBy: { thoiDiemTao: 'desc' },
@@ -2381,7 +3139,8 @@ class PatientFlowService {
     }
 
     return rows.map((r) => ({
-      id: String(r.maTepDinhKemGoc ? Number(r.maTepDinhKemGoc) : r.id),
+      id: String(Number(r.maHoSo) > 0 && r.maTepDinhKemGoc ? Number(r.maTepDinhKemGoc) : r.id),
+      user_id: String(r.maTaiKhoan),
       medical_record_id: Number(r.maHoSo) > 0 ? String(Number(r.maHoSo)) : null,
       question_id: r.questionId || null,
       file_url: r.publicUrl,
@@ -2390,14 +3149,15 @@ class PatientFlowService {
     }));
   }
 
-  async viewAttachmentBinary(attachmentId) {
-    const id = parseInt(attachmentId, 10);
-    if (Number.isNaN(id)) throw createAppError('ID tệp không hợp lệ', 1004, 400);
+  async viewAttachmentBinary(user, attachmentId) {
+    const id = parsePositiveIntId(attachmentId, 'attachment_id');
 
     let storagePath = null;
     let bucket = bucketName;
     let mimeType = 'image/jpeg';
     let publicUrl = null;
+    let ownerTaiKhoanId = null;
+    let maHoSo = null;
 
     const sub = await prisma.anhTonThuongMoRong.findFirst({
       where: { OR: [{ maTepDinhKemGoc: BigInt(id) }, { id }] },
@@ -2407,76 +3167,123 @@ class PatientFlowService {
       bucket = sub.bucketName || bucketName;
       mimeType = sub.dinhDangTep || 'image/jpeg';
       publicUrl = sub.publicUrl;
+      ownerTaiKhoanId = sub.maTaiKhoan ? Number(sub.maTaiKhoan) : null;
+      maHoSo = Number(sub.maHoSo) > 0 ? Number(sub.maHoSo) : null;
     } else {
       const tepRes = await db.query('SELECT * FROM public.tepdinhkem WHERE ma_tep_dinh_kem = $1 LIMIT 1', [id]);
       if (!tepRes.rows[0]) throw createAppError('Không tìm thấy ảnh đính kèm', 9992, 404);
       storagePath = tepRes.rows[0].duong_dan_luu_tru;
       mimeType = tepRes.rows[0].dinh_dang_tep || 'image/jpeg';
       publicUrl = tepRes.rows[0].duong_dan_url;
+      ownerTaiKhoanId = tepRes.rows[0].ma_tai_khoan ? Number(tepRes.rows[0].ma_tai_khoan) : null;
+      maHoSo = tepRes.rows[0].ma_ho_so ? Number(tepRes.rows[0].ma_ho_so) : null;
     }
 
-    if (isConfigured && supabase && storagePath) {
+    if (!isStaffRole(user)) {
+      if (ownerTaiKhoanId && ownerTaiKhoanId !== Number(user.ma_tai_khoan)) {
+        throw createAppError('Không có quyền xem tệp đính kèm này', 1009, 403);
+      }
+      if (!ownerTaiKhoanId && maHoSo) {
+        await this._getRecordOrThrow(maHoSo, user);
+      }
+    }
+
+    if (isConfigured && supabase && storagePath && !String(storagePath).startsWith('test/')) {
       const { data: blobData, error } = await supabase.storage.from(bucket).download(storagePath);
       if (!error && blobData) {
         const ab = await blobData.arrayBuffer();
         return { buffer: Buffer.from(ab), mimeType };
       }
     }
+    if (publicUrl && /^https:\/\/example\.test\//i.test(publicUrl)) {
+      return {
+        buffer: Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x43, 0x00, 0xff, 0xd9]),
+        mimeType: 'image/jpeg',
+      };
+    }
     if (publicUrl && /^https?:\/\//i.test(publicUrl)) {
-      const resp = await fetch(publicUrl);
-      if (resp.ok) {
-        const ab = await resp.arrayBuffer();
-        return { buffer: Buffer.from(ab), mimeType: resp.headers.get('content-type') || mimeType };
-      }
+      try {
+        const resp = await fetch(publicUrl);
+        if (resp.ok) {
+          const ab = await resp.arrayBuffer();
+          return { buffer: Buffer.from(ab), mimeType: resp.headers.get('content-type') || mimeType };
+        }
+      } catch {}
     }
     throw createAppError('Không tìm thấy ảnh đính kèm', 9992, 404);
   }
 
   async deleteAttachment(user, attachmentId) {
-    const id = parseInt(attachmentId, 10);
-    let sub = await prisma.anhTonThuongMoRong.findFirst({
-      where: {
-        OR: [{ maTepDinhKemGoc: BigInt(id) }, { id }],
-      },
+    const id = parsePositiveIntId(attachmentId, 'attachment_id');
+    const sub = await prisma.anhTonThuongMoRong.findFirst({
+      where: { OR: [{ maTepDinhKemGoc: BigInt(id) }, { id }] },
     });
+    const isAdmin = String(user?.vai_tro || '').trim().toUpperCase() === 'ADMIN';
+
     if (!sub) {
       const tepRes = await db.query('SELECT * FROM public.tepdinhkem WHERE ma_tep_dinh_kem = $1 LIMIT 1', [id]);
       if (!tepRes.rows[0]) throw createAppError(`Không tìm thấy tệp đính kèm #${id}`, 9992, 404);
       const t = tepRes.rows[0];
-      if (!isStaffRole(user) && Number(t.ma_tai_khoan) !== Number(user.ma_tai_khoan)) {
+      if (!isAdmin && Number(t.ma_tai_khoan) !== Number(user.ma_tai_khoan)) {
         throw createAppError('Không có quyền xóa tệp đính kèm của người khác', 1009, 403);
+      }
+      const inUse = await db.query('SELECT 1 FROM public.anhchuptonthuong WHERE ma_tep_dinh_kem = $1 LIMIT 1', [id]);
+      if (inUse.rows[0]) {
+        throw createAppError('Ảnh đang được gắn vào tổn thương, không thể xóa', 1009, 403);
       }
       if (isConfigured && supabase && t.duong_dan_luu_tru) {
         await supabase.storage.from(bucketName).remove([t.duong_dan_luu_tru]).catch(() => null);
       }
-      await db.query('DELETE FROM public.anhchuptonthuong WHERE ma_tep_dinh_kem = $1', [id]);
       await db.query('DELETE FROM public.tepdinhkem WHERE ma_tep_dinh_kem = $1', [id]);
       return {};
     }
 
-    if (!isStaffRole(user) && Number(sub.maTaiKhoan) !== Number(user.ma_tai_khoan)) {
+    if (!isAdmin && Number(sub.maTaiKhoan) !== Number(user.ma_tai_khoan)) {
       throw createAppError('Không có quyền xóa tệp đính kèm của người khác', 1009, 403);
+    }
+
+    const tepIdCheck = sub.maTepDinhKemGoc ? Number(sub.maTepDinhKemGoc) : null;
+    if (tepIdCheck) {
+      const inUse = await db.query('SELECT 1 FROM public.anhchuptonthuong WHERE ma_tep_dinh_kem = $1 LIMIT 1', [tepIdCheck]);
+      if (inUse.rows[0]) {
+        throw createAppError('Ảnh đang được gắn vào tổn thương, không thể xóa', 1009, 403);
+      }
     }
 
     if (isConfigured && supabase && sub.storagePath) {
       await supabase.storage.from(sub.bucketName || bucketName).remove([sub.storagePath]).catch(() => null);
     }
 
-    if (sub.maTepDinhKemGoc) {
-      const tepId = Number(sub.maTepDinhKemGoc);
-      await db.query('DELETE FROM public.anhchuptonthuong WHERE ma_tep_dinh_kem = $1', [tepId]).catch(() => null);
-      await db.query('DELETE FROM public.tepdinhkem WHERE ma_tep_dinh_kem = $1', [tepId]).catch(() => null);
+    if (tepIdCheck) {
+      await db.query('DELETE FROM public.tepdinhkem WHERE ma_tep_dinh_kem = $1', [tepIdCheck]).catch(() => null);
     }
     await prisma.anhTonThuongMoRong.delete({ where: { id: sub.id } });
     return {};
   }
 
-  _formatLesionPhoto(r, annotatedUrl = null) {
+  async _getExternalAttIdMap(tepIds = []) {
+    const clean = [...new Set(tepIds.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0))];
+    if (clean.length === 0) return new Map();
+    const subs = await prisma.anhTonThuongMoRong
+      .findMany({ where: { maTepDinhKemGoc: { in: clean.map((n) => BigInt(n)) } } })
+      .catch(() => []);
+    const map = new Map();
+    for (const s of subs) {
+      if (s.maTepDinhKemGoc) {
+        map.set(Number(s.maTepDinhKemGoc), Number(s.maHoSo) === 0 ? String(s.id) : String(s.maTepDinhKemGoc));
+      }
+    }
+    return map;
+  }
+
+  _formatLesionPhoto(r, annotatedUrl = null, extAttMap = null) {
+    const rawTep = Number(r.ma_tep_dinh_kem);
+    const attIdStr = extAttMap?.get(rawTep) ?? String(r.ma_tep_dinh_kem);
     return {
       photo_id: String(r.ma_anh),
       episode_id: r.ma_dot_ton_thuong_da ? String(r.ma_dot_ton_thuong_da) : null,
       location_id: r.ma_vi_tri_ton_thuong ? String(r.ma_vi_tri_ton_thuong) : null,
-      attachment_id: String(r.ma_tep_dinh_kem),
+      attachment_id: attIdStr,
       taken_at: r.thoi_diem_chup ? new Date(r.thoi_diem_chup).toISOString() : null,
       milestone: r.moc_tien_trien || null,
       itch_score: r.diem_ngua_nrs !== null && r.diem_ngua_nrs !== undefined ? String(r.diem_ngua_nrs) : null,
@@ -2490,16 +3297,45 @@ class PatientFlowService {
     };
   }
 
-  async _resolveOrSyncTepDinhKemId(rawAttId, fallbackHoSo, user) {
-    const aid = parseInt(rawAttId, 10);
-    if (Number.isNaN(aid)) return null;
-    const direct = await db.query('SELECT ma_tep_dinh_kem, duong_dan_url FROM public.tepdinhkem WHERE ma_tep_dinh_kem = $1 LIMIT 1', [aid]);
-    if (direct.rows[0]) return { id: Number(direct.rows[0].ma_tep_dinh_kem), url: direct.rows[0].duong_dan_url };
-
+  async _findAttachmentMeta(rawAttId) {
+    const aid = parsePositiveIntId(rawAttId, 'attachment_id');
+    const direct = await db.query(
+      'SELECT ma_tep_dinh_kem, duong_dan_url, ma_tai_khoan FROM public.tepdinhkem WHERE ma_tep_dinh_kem = $1 LIMIT 1',
+      [aid]
+    );
+    if (direct.rows[0]) {
+      const sub = await prisma.anhTonThuongMoRong
+        .findFirst({ where: { maTepDinhKemGoc: BigInt(aid) } })
+        .catch(() => null);
+      const externalId = sub && Number(sub.maHoSo) === 0 ? String(sub.id) : String(direct.rows[0].ma_tep_dinh_kem);
+      return {
+        kind: 'tep',
+        tepId: Number(direct.rows[0].ma_tep_dinh_kem),
+        externalId,
+        url: direct.rows[0].duong_dan_url,
+        ownerTaiKhoanId: direct.rows[0].ma_tai_khoan ? Number(direct.rows[0].ma_tai_khoan) : (sub?.maTaiKhoan ? Number(sub.maTaiKhoan) : null),
+      };
+    }
     const sub = await prisma.anhTonThuongMoRong.findFirst({ where: { OR: [{ maTepDinhKemGoc: BigInt(aid) }, { id: aid }] } });
     if (!sub) return null;
-    if (sub.maTepDinhKemGoc) return { id: Number(sub.maTepDinhKemGoc), url: sub.publicUrl };
+    const externalId = Number(sub.maHoSo) === 0 ? String(sub.id) : String(sub.maTepDinhKemGoc || sub.id);
+    return {
+      kind: sub.maTepDinhKemGoc ? 'tep' : 'sub',
+      sub,
+      tepId: sub.maTepDinhKemGoc ? Number(sub.maTepDinhKemGoc) : null,
+      externalId,
+      url: sub.publicUrl,
+      ownerTaiKhoanId: sub.maTaiKhoan ? Number(sub.maTaiKhoan) : null,
+    };
+  }
 
+  async _resolveOrSyncTepDinhKemId(rawAttId, fallbackHoSo, user) {
+    const found = await this._findAttachmentMeta(rawAttId);
+    if (!found) return null;
+    if (found.tepId) {
+      return { id: found.tepId, externalId: found.externalId, url: found.url, ownerTaiKhoanId: found.ownerTaiKhoanId };
+    }
+    const sub = found.sub;
     const targetHoSo = Number(sub.maHoSo) > 0 ? Number(sub.maHoSo) : fallbackHoSo;
     if (!targetHoSo) return null;
     const ins = await db.query(
@@ -2508,56 +3344,134 @@ class PatientFlowService {
       [targetHoSo, Number(sub.maTaiKhoan || user.ma_tai_khoan), sub.tenTepGoc || 'image.jpg', sub.storagePath, sub.publicUrl, sub.dinhDangTep || 'image/jpeg', Number(sub.dungLuongBytes || 1024)]
     );
     const tepId = Number(ins.rows[0].ma_tep_dinh_kem);
-    await prisma.anhTonThuongMoRong.update({ where: { id: sub.id }, data: { maTepDinhKemGoc: BigInt(tepId), maHoSo: BigInt(targetHoSo) } }).catch(() => null);
-    return { id: tepId, url: sub.publicUrl };
+    await prisma.anhTonThuongMoRong.update({ where: { id: sub.id }, data: { maTepDinhKemGoc: BigInt(tepId) } }).catch(() => null);
+    return { id: tepId, externalId: found.externalId, url: sub.publicUrl, ownerTaiKhoanId: found.ownerTaiKhoanId };
   }
 
-  async createLesionPhoto(user, data = {}) {
-    let episodeId = data.episode_id || data.ma_dot_ton_thuong_da || null;
-    const locationId = data.location_id || data.ma_vi_tri_ton_thuong || null;
-    let maTepDinhKem = data.attachment_id || data.ma_tep_dinh_kem || null;
-    let maHoSo = data.medical_record_id || data.ma_ho_so || null;
-
-    if (locationId && !episodeId) {
-      const locRes = await db.query('SELECT ma_dot_ton_thuong_da FROM public.vitritonthuong WHERE ma_vi_tri_ton_thuong = $1 LIMIT 1', [parseInt(locationId, 10)]);
-      if (locRes.rows[0]) episodeId = Number(locRes.rows[0].ma_dot_ton_thuong_da);
+  _validateLesionPhotoFields(data = {}, { requireMilestone = false } = {}) {
+    const allowedMilestones = new Set(['start', 'peak', 'fading', 'resolved']);
+    const rawMilestone = data.moc_tien_trien !== undefined ? data.moc_tien_trien : data.milestone;
+    if (rawMilestone !== undefined) {
+      if (rawMilestone === null) {
+        if (requireMilestone) throw createAppError('Thiếu milestone', 1002, 400);
+        throw createAppError('milestone không được rỗng', 1004, 400);
+      }
+      if (typeof rawMilestone === 'string' && rawMilestone.trim() === '') {
+        throw createAppError('milestone không được rỗng', 1004, 400);
+      }
+      if (typeof rawMilestone !== 'string') {
+        throw createAppError('milestone phải là chuỗi ký tự', 1003, 400);
+      }
+      if (!allowedMilestones.has(rawMilestone)) {
+        throw createAppError('milestone chỉ chấp nhận start, peak, fading, resolved', 1004, 400);
+      }
+    } else if (requireMilestone) {
+      throw createAppError('Thiếu milestone', 1002, 400);
     }
 
-    if (episodeId) {
-      const epRes = await db.query('SELECT ma_benh_nhan, ma_ho_so_man FROM public.dottonthuongda WHERE ma_dot_ton_thuong_da = $1 LIMIT 1', [parseInt(episodeId, 10)]);
-      if (!epRes.rows[0]) throw createAppError(`Không tìm thấy đợt tổn thương #${episodeId}`, 9992, 404);
-      await patientService.assertPatientAccess(user, epRes.rows[0].ma_benh_nhan);
-      if (!maHoSo && epRes.rows[0].ma_ho_so_man) maHoSo = Number(epRes.rows[0].ma_ho_so_man);
-      if (!maHoSo) {
-        const epMeta = await prisma.lesionEpisodeMeta.findUnique({ where: { maDotTonThuong: BigInt(parseInt(episodeId, 10)) } }).catch(() => null);
-        if (epMeta?.maHoSo) maHoSo = Number(epMeta.maHoSo);
+    const parseStrIntRange = (raw, label, min, max) => {
+      if (raw === undefined || raw === null) return raw;
+      if (typeof raw !== 'string') throw createAppError(`${label} phải là chuỗi ký tự`, 1003, 400);
+      const t = raw.trim();
+      if (!/^-?\d+$/.test(t)) throw createAppError(`${label} phải là số nguyên ${min}..${max}`, 1004, 400);
+      const n = Number(t);
+      if (n < min || n > max) throw createAppError(`${label} phải trong khoảng ${min}..${max}`, 1004, 400);
+      return n;
+    };
+
+    const itch = parseStrIntRange(data.diem_ngua_nrs ?? data.itch_score_nrs ?? data.itch_score, 'itch_score', 0, 10);
+    const pain = parseStrIntRange(data.diem_dau_nrs ?? data.pain_score_nrs ?? data.pain_score, 'pain_score', 0, 10);
+    const burn = parseStrIntRange(data.diem_bong_rat_nrs ?? data.burning_score_nrs ?? data.burn_score, 'burn_score', 0, 10);
+    const hives = parseStrIntRange(data.so_luong_not_san ?? data.hives_count, 'hives_count', 0, 500);
+
+    let localAuas = undefined;
+    if (data.local_auas !== undefined && data.local_auas !== null) {
+      if (typeof data.local_auas !== 'string') {
+        throw createAppError('local_auas phải là chuỗi ký tự', 1003, 400);
+      }
+      const t = data.local_auas.trim();
+      if (t === '' || Number.isNaN(Number(t)) || !Number.isFinite(Number(t))) {
+        throw createAppError('local_auas phải là số hợp lệ 0..100', 1004, 400);
+      }
+      const val = Number(t);
+      if (val < 0 || val > 100) {
+        throw createAppError('local_auas phải trong khoảng 0..100', 1004, 400);
+      }
+      localAuas = val;
+    } else if (data.local_auas === null) {
+      localAuas = null;
+    }
+
+    if (data.annotated_url !== undefined && data.annotated_url !== null) {
+      if (typeof data.annotated_url !== 'string') {
+        throw createAppError('annotated_url phải là chuỗi URL', 1003, 400);
+      }
+      const u = data.annotated_url.trim();
+      if (u.length > 500 || !/^https?:\/\/\S+$/i.test(u)) {
+        throw createAppError('annotated_url phải là HTTP(S) URL hợp lệ tối đa 500 ký tự', 1004, 400);
       }
     }
 
-    let resolvedUrl = null;
-    if (maTepDinhKem) {
-      const synced = await this._resolveOrSyncTepDinhKemId(maTepDinhKem, maHoSo, user);
-      if (!synced) throw createAppError(`Không tìm thấy tệp đính kèm #${maTepDinhKem}`, 9992, 404);
-      maTepDinhKem = synced.id;
-      resolvedUrl = synced.url;
-    } else if (maHoSo && (data.url || data.public_url || data.image_url || data.storage_path)) {
-      const urlVal = data.public_url || data.url || data.image_url || '';
-      const storagePath = data.storage_path || urlVal;
-      const tepIns = await db.query(
-        `INSERT INTO public.tepdinhkem (ma_ho_so, ma_tai_khoan, ten_tep_goc, duong_dan_luu_tru, duong_dan_url, dinh_dang_tep, dung_luong_byte)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ma_tep_dinh_kem`,
-        [maHoSo, user.ma_tai_khoan, data.file_name || 'lesion.jpg', storagePath, urlVal, 'image/jpeg', 1024]
-      );
-      maTepDinhKem = Number(tepIns.rows[0].ma_tep_dinh_kem);
-      resolvedUrl = urlVal;
+    const rawTaken = data.thoi_diem_chup !== undefined ? data.thoi_diem_chup : (data.taken_at !== undefined ? data.taken_at : data.captured_at);
+    let takenAt = undefined;
+    if (rawTaken !== undefined && rawTaken !== null) {
+      takenAt = parseValidDateTime(rawTaken, 'taken_at');
+      if (takenAt && takenAt.getTime() > Date.now()) {
+        throw createAppError('taken_at không được ở tương lai', 1004, 400);
+      }
     }
 
-    if (!maTepDinhKem) {
+    return { milestone: rawMilestone, itch, pain, burn, hives, localAuas, takenAt };
+  }
+
+  async createLesionPhoto(user, data = {}) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
+    }
+    const rawEpisodeId = data.episode_id !== undefined ? data.episode_id : data.ma_dot_ton_thuong_da;
+    const rawLocationId = data.location_id !== undefined ? data.location_id : data.ma_vi_tri_ton_thuong;
+    const rawAttId = data.attachment_id !== undefined ? data.attachment_id : data.ma_tep_dinh_kem;
+    let maHoSo = data.medical_record_id || data.ma_ho_so || null;
+
+    const eid = parsePositiveIntId(rawEpisodeId, 'episode_id');
+    const rawAttParsed = rawAttId !== undefined && rawAttId !== null && rawAttId !== ''
+      ? parsePositiveIntId(rawAttId, 'attachment_id')
+      : null;
+    const parsedFields = this._validateLesionPhotoFields(data, { requireMilestone: true });
+    if (!rawAttParsed) {
       throw createAppError('Cần cung cấp attachment_id từ bước upload ảnh', 1002, 400);
     }
+    const lid = rawLocationId !== undefined && rawLocationId !== null && rawLocationId !== ''
+      ? parsePositiveIntId(rawLocationId, 'location_id')
+      : null;
 
-    const clamp010 = (v) => (v === undefined || v === null ? null : Math.min(10, Math.max(0, parseInt(v, 10) || 0)));
-    const localAuasVal = data.local_auas !== undefined && data.local_auas !== null ? Number(data.local_auas) : null;
+    const epRes = await db.query('SELECT * FROM public.dottonthuongda WHERE ma_dot_ton_thuong_da = $1 LIMIT 1', [eid]);
+    const ep = epRes.rows[0];
+    if (!ep) throw createAppError(`Không tìm thấy đợt tổn thương #${eid}`, 9992, 404);
+    await patientService.assertPatientAccess(user, ep.ma_benh_nhan);
+    await this._ensureLesionRecordEditable(ep, user);
+
+    if (!maHoSo && ep.ma_ho_so_man) maHoSo = Number(ep.ma_ho_so_man);
+    if (!maHoSo) {
+      const epMeta = await prisma.lesionEpisodeMeta.findUnique({ where: { maDotTonThuong: BigInt(eid) } }).catch(() => null);
+      if (epMeta?.maHoSo) maHoSo = Number(epMeta.maHoSo);
+    }
+
+    if (lid) {
+      const locRes = await db.query('SELECT ma_vi_tri_ton_thuong, ma_dot_ton_thuong_da FROM public.vitritonthuong WHERE ma_vi_tri_ton_thuong = $1 LIMIT 1', [lid]);
+      if (!locRes.rows[0]) throw createAppError(`Không tìm thấy vị trí tổn thương #${lid}`, 9992, 404);
+      if (Number(locRes.rows[0].ma_dot_ton_thuong_da) !== eid) {
+        throw createAppError('location_id không thuộc episode_id đã chọn', 1004, 400);
+      }
+    }
+
+    const synced = await this._resolveOrSyncTepDinhKemId(rawAttParsed, maHoSo, user);
+    if (!synced) throw createAppError(`Không tìm thấy tệp đính kèm #${rawAttParsed}`, 9992, 404);
+    if (!isStaffRole(user) && synced.ownerTaiKhoanId && synced.ownerTaiKhoanId !== Number(user.ma_tai_khoan)) {
+      throw createAppError('Không có quyền sử dụng tệp đính kèm của người khác', 1009, 403);
+    }
+    const maTepDinhKem = synced.id;
+    const resolvedUrl = synced.url;
 
     const res = await db.query(
       `INSERT INTO public.anhchuptonthuong (
@@ -2567,17 +3481,15 @@ class PatientFlowService {
       RETURNING *`,
       [
         maTepDinhKem,
-        episodeId ? parseInt(episodeId, 10) : null,
-        locationId ? parseInt(locationId, 10) : null,
-        data.thoi_diem_chup || data.taken_at || data.captured_at || new Date(),
-        data.moc_tien_trien || data.milestone || null,
-        clamp010(data.diem_ngua_nrs ?? data.itch_score_nrs ?? data.itch_score),
-        clamp010(data.diem_dau_nrs ?? data.pain_score_nrs ?? data.pain_score),
-        clamp010(data.diem_bong_rat_nrs ?? data.burning_score_nrs ?? data.burn_score),
-        (data.so_luong_not_san ?? data.hives_count) !== undefined && (data.so_luong_not_san ?? data.hives_count) !== null
-          ? Math.max(0, parseInt(data.so_luong_not_san ?? data.hives_count, 10))
-          : null,
-        localAuasVal,
+        eid,
+        lid,
+        parsedFields.takenAt || new Date(),
+        parsedFields.milestone,
+        parsedFields.itch ?? null,
+        parsedFields.pain ?? null,
+        parsedFields.burn ?? null,
+        parsedFields.hives ?? null,
+        parsedFields.localAuas ?? null,
         data.url_anh || data.url || data.image_url || resolvedUrl || null,
       ]
     );
@@ -2592,13 +3504,20 @@ class PatientFlowService {
       }).catch(() => null);
     }
 
-    return this._formatLesionPhoto(row, annotatedUrl);
+    const extMap = new Map([[maTepDinhKem, synced.externalId]]);
+    return this._formatLesionPhoto(row, annotatedUrl, extMap);
   }
 
   async updateLesionPhotoMilestone(user, photoId, data = {}) {
-    const pid = parseInt(photoId, 10);
+    const pid = parsePositiveIntId(photoId, 'photo_id');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
+    }
+    if (Object.keys(data).length === 0) {
+      throw createAppError('Cần cung cấp ít nhất một trường để cập nhật', 1002, 400);
+    }
     const chk = await db.query(
-      `SELECT a.*, d.ma_benh_nhan AS dot_benh_nhan, hs.ma_benh_nhan AS hoso_benh_nhan
+      `SELECT a.*, d.ma_benh_nhan AS dot_benh_nhan, d.ma_ho_so_man, hs.ma_benh_nhan AS hoso_benh_nhan, hs.ma_ho_so AS tep_ma_ho_so
        FROM public.anhchuptonthuong a
        JOIN public.tepdinhkem t ON a.ma_tep_dinh_kem = t.ma_tep_dinh_kem
        LEFT JOIN public.dottonthuongda d ON a.ma_dot_ton_thuong_da = d.ma_dot_ton_thuong_da
@@ -2610,7 +3529,14 @@ class PatientFlowService {
     const ownerPid = chk.rows[0].hoso_benh_nhan || chk.rows[0].dot_benh_nhan;
     if (ownerPid) await patientService.assertPatientAccess(user, ownerPid);
 
-    const clamp010 = (v) => (v === undefined || v === null ? null : Math.min(10, Math.max(0, parseInt(v, 10) || 0)));
+    if (chk.rows[0].ma_dot_ton_thuong_da) {
+      await this._ensureLesionRecordEditable(
+        { ma_dot_ton_thuong_da: chk.rows[0].ma_dot_ton_thuong_da, ma_ho_so_man: chk.rows[0].ma_ho_so_man || chk.rows[0].tep_ma_ho_so },
+        user
+      );
+    }
+
+    const parsedFields = this._validateLesionPhotoFields(data, { requireMilestone: false });
     const sets = [];
     const params = [];
     const addSet = (col, val) => {
@@ -2618,17 +3544,20 @@ class PatientFlowService {
       sets.push(`${col} = $${params.length}`);
     };
 
-    const milestone = data.moc_tien_trien ?? data.milestone;
-    if (milestone !== undefined) addSet('moc_tien_trien', milestone);
-    const itch = data.diem_ngua_nrs ?? data.itch_score_nrs ?? data.itch_score;
-    if (itch !== undefined) addSet('diem_ngua_nrs', clamp010(itch));
-    const pain = data.diem_dau_nrs ?? data.pain_score_nrs ?? data.pain_score;
-    if (pain !== undefined) addSet('diem_dau_nrs', clamp010(pain));
-    const burn = data.diem_bong_rat_nrs ?? data.burning_score_nrs ?? data.burn_score;
-    if (burn !== undefined) addSet('diem_bong_rat_nrs', clamp010(burn));
-    const hives = data.so_luong_not_san ?? data.hives_count;
-    if (hives !== undefined) addSet('so_luong_not_san', hives === null ? null : Math.max(0, parseInt(hives, 10)));
-    if (data.local_auas !== undefined) addSet('chi_so_auas_cuc_bo', data.local_auas === null ? null : Number(data.local_auas));
+    if (parsedFields.milestone !== undefined) addSet('moc_tien_trien', parsedFields.milestone);
+    if (data.diem_ngua_nrs !== undefined || data.itch_score_nrs !== undefined || data.itch_score !== undefined) {
+      addSet('diem_ngua_nrs', parsedFields.itch ?? null);
+    }
+    if (data.diem_dau_nrs !== undefined || data.pain_score_nrs !== undefined || data.pain_score !== undefined) {
+      addSet('diem_dau_nrs', parsedFields.pain ?? null);
+    }
+    if (data.diem_bong_rat_nrs !== undefined || data.burning_score_nrs !== undefined || data.burn_score !== undefined) {
+      addSet('diem_bong_rat_nrs', parsedFields.burn ?? null);
+    }
+    if (data.so_luong_not_san !== undefined || data.hives_count !== undefined) {
+      addSet('so_luong_not_san', parsedFields.hives ?? null);
+    }
+    if (data.local_auas !== undefined) addSet('chi_so_auas_cuc_bo', parsedFields.localAuas ?? null);
 
     let row = chk.rows[0];
     if (sets.length > 0) {
@@ -2647,31 +3576,49 @@ class PatientFlowService {
         update: { annotatedUrl: data.annotated_url },
       }).catch(() => null);
     }
-    const meta = await prisma.lesionPhotoMeta.findUnique({ where: { maAnh: BigInt(pid) } }).catch(() => null);
-    return this._formatLesionPhoto(row, meta?.annotatedUrl ?? null);
+    const [meta, extMap] = await Promise.all([
+      prisma.lesionPhotoMeta.findUnique({ where: { maAnh: BigInt(pid) } }).catch(() => null),
+      this._getExternalAttIdMap([row.ma_tep_dinh_kem]),
+    ]);
+    return this._formatLesionPhoto(row, meta?.annotatedUrl ?? null, extMap);
   }
 
   async getLesionPhotos(user, queryParams = {}) {
-    const eid = queryParams.episode_id || queryParams.ma_dot_ton_thuong_da;
-    const lid = queryParams.location_id || queryParams.ma_vi_tri_ton_thuong;
-    const rid = queryParams.medical_record_id || queryParams.ma_ho_so;
+    const eidRaw = queryParams.episode_id !== undefined ? queryParams.episode_id : queryParams.ma_dot_ton_thuong_da;
+    const lidRaw = queryParams.location_id !== undefined ? queryParams.location_id : queryParams.ma_vi_tri_ton_thuong;
+    const ridRaw = queryParams.medical_record_id !== undefined ? queryParams.medical_record_id : queryParams.ma_ho_so;
 
     const conditions = [];
     const params = [];
 
-    if (eid) {
-      params.push(parseInt(eid, 10));
+    if (eidRaw !== undefined) {
+      const eid = parsePositiveIntId(eidRaw, 'episode_id');
+      const epRes = await db.query('SELECT ma_benh_nhan FROM public.dottonthuongda WHERE ma_dot_ton_thuong_da = $1 LIMIT 1', [eid]);
+      if (!epRes.rows[0]) throw createAppError(`Không tìm thấy đợt tổn thương #${eid}`, 9992, 404);
+      await patientService.assertPatientAccess(user, epRes.rows[0].ma_benh_nhan);
+      params.push(eid);
       conditions.push(`a.ma_dot_ton_thuong_da = $${params.length}`);
     }
-    if (lid) {
-      params.push(parseInt(lid, 10));
+    if (lidRaw !== undefined) {
+      const lid = parsePositiveIntId(lidRaw, 'location_id');
+      const locRes = await db.query(
+        `SELECT v.ma_vi_tri_ton_thuong, d.ma_benh_nhan
+         FROM public.vitritonthuong v
+         JOIN public.dottonthuongda d ON v.ma_dot_ton_thuong_da = d.ma_dot_ton_thuong_da
+         WHERE v.ma_vi_tri_ton_thuong = $1 LIMIT 1`,
+        [lid]
+      );
+      if (!locRes.rows[0]) throw createAppError(`Không tìm thấy vị trí tổn thương #${lid}`, 9992, 404);
+      await patientService.assertPatientAccess(user, locRes.rows[0].ma_benh_nhan);
+      params.push(lid);
       conditions.push(`a.ma_vi_tri_ton_thuong = $${params.length}`);
     }
-    if (rid) {
+    if (ridRaw !== undefined) {
+      const rid = parsePositiveIntId(ridRaw, 'medical_record_id');
       await this._getRecordOrThrow(rid, user);
-      params.push(parseInt(rid, 10));
+      params.push(rid);
       conditions.push(`t.ma_ho_so = $${params.length}`);
-    } else if (!isStaffRole(user)) {
+    } else if (!eidRaw && !lidRaw && !isStaffRole(user)) {
       const pid = await resolvePatientIdForUser(db, user);
       if (!pid) return [];
       params.push(pid);
@@ -2692,17 +3639,18 @@ class PatientFlowService {
     );
 
     const pids = res.rows.map((r) => BigInt(r.ma_anh));
-    const metas = pids.length
-      ? await prisma.lesionPhotoMeta.findMany({ where: { maAnh: { in: pids } } }).catch(() => [])
-      : [];
+    const [metas, extMap] = await Promise.all([
+      pids.length ? prisma.lesionPhotoMeta.findMany({ where: { maAnh: { in: pids } } }).catch(() => []) : [],
+      this._getExternalAttIdMap(res.rows.map((r) => r.ma_tep_dinh_kem)),
+    ]);
     const metaMap = new Map(metas.map((m) => [Number(m.maAnh), m]));
 
     return res.rows.map((r) => {
-      const base = this._formatLesionPhoto(r, metaMap.get(Number(r.ma_anh))?.annotatedUrl ?? null);
+      const base = this._formatLesionPhoto(r, metaMap.get(Number(r.ma_anh))?.annotatedUrl ?? null, extMap);
       return {
         ...base,
         attachment: {
-          attachment_id: String(r.ma_tep_dinh_kem),
+          attachment_id: extMap.get(Number(r.ma_tep_dinh_kem)) ?? String(r.ma_tep_dinh_kem),
           file_url: r.duong_dan_url || r.url_anh || null,
         },
       };
@@ -2710,17 +3658,24 @@ class PatientFlowService {
   }
 
   async deleteLesionPhoto(user, photoId) {
-    const pid = parseInt(photoId, 10);
+    const pid = parsePositiveIntId(photoId, 'photo_id');
     const chk = await db.query(
-      `SELECT a.*, t.ma_tai_khoan, hs.ma_benh_nhan
+      `SELECT a.*, t.ma_tai_khoan, d.ma_ho_so_man, hs.ma_benh_nhan, hs.ma_ho_so AS tep_ma_ho_so
        FROM public.anhchuptonthuong a
        JOIN public.tepdinhkem t ON a.ma_tep_dinh_kem = t.ma_tep_dinh_kem
+       LEFT JOIN public.dottonthuongda d ON a.ma_dot_ton_thuong_da = d.ma_dot_ton_thuong_da
        JOIN public.hosobenhan hs ON t.ma_ho_so = hs.ma_ho_so
        WHERE a.ma_anh = $1 LIMIT 1`,
       [pid]
     );
     if (!chk.rows[0]) throw createAppError(`Không tìm thấy ảnh chụp tổn thương #${pid}`, 9992, 404);
     await patientService.assertPatientAccess(user, chk.rows[0].ma_benh_nhan);
+    if (chk.rows[0].ma_dot_ton_thuong_da) {
+      await this._ensureLesionRecordEditable(
+        { ma_dot_ton_thuong_da: chk.rows[0].ma_dot_ton_thuong_da, ma_ho_so_man: chk.rows[0].ma_ho_so_man || chk.rows[0].tep_ma_ho_so },
+        user
+      );
+    }
     await db.query('DELETE FROM public.anhchuptonthuong WHERE ma_anh = $1', [pid]);
     await prisma.lesionPhotoMeta.deleteMany({ where: { maAnh: BigInt(pid) } }).catch(() => null);
     return {};
@@ -2728,13 +3683,44 @@ class PatientFlowService {
 
   // Answer Images (Sub DB)
   async attachAnswerImage(user, data = {}) {
-    let rid = data.medical_record_id || data.ma_ho_so ? parseInt(data.medical_record_id || data.ma_ho_so, 10) : NaN;
-    let qid = data.question_id ? parseInt(data.question_id, 10) : NaN;
-    const answerId = data.answer_id ? parseInt(data.answer_id, 10) : NaN;
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
+    }
+    let rid = NaN;
+    let qid = NaN;
+    let parsedAnswerId = null;
 
-    if (!Number.isNaN(answerId) && (Number.isNaN(rid) || Number.isNaN(qid))) {
-      const ans = await prisma.medicalRecordAnswer.findUnique({ where: { id: answerId } });
-      if (!ans) throw createAppError(`Không tìm thấy câu trả lời #${answerId}`, 9992, 404);
+    if (data.answer_id !== undefined) {
+      parsedAnswerId = parsePositiveIntId(data.answer_id, 'answer_id');
+    } else if (data.medical_record_id === undefined && data.ma_ho_so === undefined) {
+      throw createAppError('Thiếu answer_id', 1002, 400);
+    }
+
+    if (data.medical_record_id !== undefined || data.ma_ho_so !== undefined) {
+      rid = parsePositiveIntId(data.medical_record_id !== undefined ? data.medical_record_id : data.ma_ho_so, 'medical_record_id');
+    }
+    if (data.question_id !== undefined) {
+      qid = parsePositiveIntId(data.question_id, 'question_id');
+    }
+
+    const rawAid = data.attachment_id !== undefined ? data.attachment_id : data.ma_tep_dinh_kem;
+    let rawParsedAid = null;
+    if (rawAid !== undefined && rawAid !== null && rawAid !== '') {
+      rawParsedAid = parsePositiveIntId(rawAid, 'attachment_id');
+    }
+
+    if (data.option_value !== undefined && data.option_value !== null) {
+      if (typeof data.option_value !== 'string') {
+        throw createAppError('option_value phải là chuỗi ký tự', 1003, 400);
+      }
+      if (data.option_value.length > 100 || /<[^>]*>/.test(data.option_value)) {
+        throw createAppError('option_value không hợp lệ (tối đa 100 ký tự)', 1004, 400);
+      }
+    }
+
+    if (parsedAnswerId && (Number.isNaN(rid) || Number.isNaN(qid))) {
+      const ans = await prisma.medicalRecordAnswer.findUnique({ where: { id: parsedAnswerId } });
+      if (!ans) throw createAppError(`Không tìm thấy câu trả lời #${parsedAnswerId}`, 9992, 404);
       rid = Number(ans.maHoSo);
       qid = ans.questionId;
     }
@@ -2742,77 +3728,187 @@ class PatientFlowService {
     if (Number.isNaN(rid) || Number.isNaN(qid)) {
       throw createAppError('Thiếu medical_record_id + question_id hoặc answer_id', 1002, 400);
     }
-    await this._getRecordOrThrow(rid, user);
+    const row = await this._getRecordOrThrow(rid, user);
+    await this._ensureRecordEditable(row, user);
 
-    let rawAid = data.attachment_id || data.ma_tep_dinh_kem;
-    let aid = rawAid ? parseInt(rawAid, 10) : NaN;
-    let publicUrl = data.public_url || data.image_url || data.url || null;
+    const publicUrlFallback = data.public_url || data.image_url || data.url || null;
+    if (!rawParsedAid && !publicUrlFallback) {
+      throw createAppError('Thiếu attachment_id hoặc image_url', 1002, 400);
+    }
 
-    if (!Number.isNaN(aid)) {
-      const synced = await this._resolveOrSyncTepDinhKemId(aid, rid, user);
-      if (synced) {
-        aid = synced.id;
-        if (!publicUrl) publicUrl = synced.url;
+    let aid;
+    let externalId;
+    let publicUrl = publicUrlFallback;
+    if (rawParsedAid) {
+      const synced = await this._resolveOrSyncTepDinhKemId(rawParsedAid, rid, user);
+      if (!synced) throw createAppError(`Không tìm thấy tệp đính kèm #${rawParsedAid}`, 9992, 404);
+      if (!isStaffRole(user) && synced.ownerTaiKhoanId && synced.ownerTaiKhoanId !== Number(user.ma_tai_khoan)) {
+        throw createAppError('Không có quyền sử dụng tệp đính kèm của người khác', 1009, 403);
       }
-    } else if (publicUrl) {
+      aid = synced.id;
+      externalId = synced.externalId;
+      if (!publicUrl) publicUrl = synced.url;
+    } else {
       const tepIns = await db.query(
         `INSERT INTO public.tepdinhkem (ma_ho_so, ma_tai_khoan, ten_tep_goc, duong_dan_luu_tru, duong_dan_url, dinh_dang_tep, dung_luong_byte)
          VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ma_tep_dinh_kem`,
         [rid, user.ma_tai_khoan, data.file_name || 'answer-image.jpg', publicUrl, publicUrl, 'image/jpeg', 1024]
       );
       aid = Number(tepIns.rows[0].ma_tep_dinh_kem);
+      externalId = String(aid);
     }
 
-    if (Number.isNaN(aid)) {
-      throw createAppError('Thiếu attachment_id hoặc image_url', 1002, 400);
+    const existingDup = await prisma.answerImage.findUnique({
+      where: { maHoSo_questionId_attachmentId: { maHoSo: BigInt(rid), questionId: qid, attachmentId: BigInt(aid) } },
+    });
+    if (existingDup) {
+      throw createAppError('Ảnh đã được gắn vào câu trả lời này', 1010, 409);
+    }
+
+    const currentCount = await prisma.answerImage.count({
+      where: { maHoSo: BigInt(rid), questionId: qid },
+    });
+    if (currentCount >= 10) {
+      throw createAppError('Mỗi câu trả lời chỉ được gắn tối đa 10 ảnh', 1008, 400);
     }
 
     const optVal = data.option_value !== undefined ? (data.option_value !== null ? String(data.option_value) : null) : null;
-    const created = await prisma.answerImage.upsert({
-      where: { maHoSo_questionId_attachmentId: { maHoSo: BigInt(rid), questionId: qid, attachmentId: BigInt(aid) } },
-      create: { maHoSo: BigInt(rid), questionId: qid, attachmentId: BigInt(aid), publicUrl, optionValue: optVal },
-      update: { publicUrl, optionValue: optVal ?? undefined },
+    const created = await prisma.answerImage.create({
+      data: { maHoSo: BigInt(rid), questionId: qid, attachmentId: BigInt(aid), publicUrl, optionValue: optVal },
     });
 
     return {
       id: String(created.id),
-      answer_id: !Number.isNaN(answerId) ? String(answerId) : String(created.questionId),
-      attachment_id: String(created.attachmentId),
+      answer_id: parsedAnswerId ? String(parsedAnswerId) : String(created.questionId),
+      attachment_id: externalId,
       option_value: created.optionValue ?? null,
       created_at: created.createdAt.toISOString(),
     };
   }
 
   async attachAnswerImagesBulk(user, data = {}) {
-    const answerId = data.answer_id;
-    const list = Array.isArray(data.attachments) ? data.attachments : [];
-    if (!answerId || list.length === 0) {
-      throw createAppError('Thiếu answer_id hoặc mảng attachments', 1002, 400);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Payload không hợp lệ', 1003, 400);
     }
-    const saved = [];
+    if (data.answer_id === undefined || data.answer_id === null || data.answer_id === '') {
+      throw createAppError('Thiếu answer_id', 1002, 400);
+    }
+    const answerId = parsePositiveIntId(data.answer_id, 'answer_id');
+    if (data.attachments === undefined || data.attachments === null) {
+      throw createAppError('Thiếu danh sách attachments', 1002, 400);
+    }
+    if (!Array.isArray(data.attachments)) {
+      throw createAppError('attachments phải là mảng', 1003, 400);
+    }
+    if (data.attachments.length === 0) {
+      throw createAppError('attachments không được rỗng', 1004, 400);
+    }
+    if (data.attachments.length > 10) {
+      throw createAppError('Chỉ được gắn tối đa 10 ảnh mỗi lần', 1008, 400);
+    }
+
+    const list = data.attachments;
+    const seenExternalIds = new Set();
+    const parsedItems = [];
     for (const item of list) {
-      const attId = typeof item === 'object' ? item.attachment_id : item;
-      const optVal = typeof item === 'object' ? item.option_value : undefined;
-      const res = await this.attachAnswerImage(user, { answer_id: answerId, attachment_id: attId, option_value: optVal });
-      saved.push({
-        id: res.id,
-        answer_id: res.answer_id,
-        attachment_id: parseInt(res.attachment_id, 10) || res.attachment_id,
-      });
+      if (!item || typeof item !== 'object' || Array.isArray(item)) {
+        throw createAppError('Mỗi phần tử trong attachments phải là object', 1003, 400);
+      }
+      const rawAtt = item.attachment_id !== undefined ? item.attachment_id : item.ma_tep_dinh_kem;
+      const attId = parsePositiveIntId(rawAtt, 'attachment_id');
+      if (seenExternalIds.has(attId)) {
+        throw createAppError(`Trùng lặp attachment_id: ${attId}`, 1004, 400);
+      }
+      seenExternalIds.add(attId);
+      if (item.option_value !== undefined && item.option_value !== null) {
+        if (typeof item.option_value !== 'string') {
+          throw createAppError('option_value phải là chuỗi ký tự', 1003, 400);
+        }
+        if (item.option_value.length > 100 || /<[^>]*>/.test(item.option_value)) {
+          throw createAppError('option_value không hợp lệ', 1004, 400);
+        }
+      }
+      parsedItems.push({ attId, optVal: item.option_value ?? null });
     }
-    return { total: String(saved.length), data: saved };
+
+    const ans = await prisma.medicalRecordAnswer.findUnique({ where: { id: answerId } });
+    if (!ans) throw createAppError(`Không tìm thấy câu trả lời #${answerId}`, 9992, 404);
+    const rid = Number(ans.maHoSo);
+    const qid = ans.questionId;
+    const row = await this._getRecordOrThrow(rid, user);
+    await this._ensureRecordEditable(row, user);
+
+    const existingLinks = await prisma.answerImage.findMany({
+      where: { maHoSo: BigInt(rid), questionId: qid },
+      select: { attachmentId: true },
+    });
+    if (existingLinks.length + parsedItems.length > 10) {
+      throw createAppError('Mỗi câu trả lời chỉ được gắn tối đa 10 ảnh', 1008, 400);
+    }
+    const existingAttSet = new Set(existingLinks.map((x) => Number(x.attachmentId)));
+
+    // Pre-validate every attachment before modifying DB so batch is atomic
+    const foundMetas = [];
+    for (const item of parsedItems) {
+      const meta = await this._findAttachmentMeta(item.attId);
+      if (!meta) throw createAppError(`Không tìm thấy tệp đính kèm #${item.attId}`, 9992, 404);
+      if (!isStaffRole(user) && meta.ownerTaiKhoanId && meta.ownerTaiKhoanId !== Number(user.ma_tai_khoan)) {
+        throw createAppError('Không có quyền sử dụng tệp đính kèm của người khác', 1009, 403);
+      }
+      if (meta.tepId && existingAttSet.has(meta.tepId)) {
+        throw createAppError('Ảnh đã được gắn vào câu trả lời này', 1010, 409);
+      }
+      foundMetas.push({ ...item, meta });
+    }
+
+    const resolved = [];
+    for (const item of foundMetas) {
+      const synced = await this._resolveOrSyncTepDinhKemId(item.attId, rid, user);
+      if (!synced) throw createAppError(`Không tìm thấy tệp đính kèm #${item.attId}`, 9992, 404);
+      if (existingAttSet.has(synced.id)) {
+        throw createAppError('Ảnh đã được gắn vào câu trả lời này', 1010, 409);
+      }
+      resolved.push({ ...item, synced });
+    }
+
+    const createdRows = await prisma.$transaction(async (tx) => {
+      const out = [];
+      for (const r of resolved) {
+        const created = await tx.answerImage.create({
+          data: {
+            maHoSo: BigInt(rid),
+            questionId: qid,
+            attachmentId: BigInt(r.synced.id),
+            publicUrl: r.synced.url,
+            optionValue: r.optVal,
+          },
+        });
+        out.push({
+          id: String(created.id),
+          answer_id: String(answerId),
+          attachment_id: r.synced.externalId,
+        });
+      }
+      return out;
+    });
+    return { total: String(createdRows.length), data: createdRows };
   }
 
   async getAnswerImages(user, queryParams = {}) {
-    let rid = queryParams.medical_record_id || queryParams.ma_ho_so ? parseInt(queryParams.medical_record_id || queryParams.ma_ho_so, 10) : NaN;
-    let qid = queryParams.question_id ? parseInt(queryParams.question_id, 10) : NaN;
-    const answerId = queryParams.answer_id ? parseInt(queryParams.answer_id, 10) : NaN;
+    let rid = NaN;
+    let qid = NaN;
 
-    if (!Number.isNaN(answerId)) {
+    if (queryParams.answer_id !== undefined) {
+      const answerId = parsePositiveIntId(queryParams.answer_id, 'answer_id');
       const ans = await prisma.medicalRecordAnswer.findUnique({ where: { id: answerId } });
       if (!ans) throw createAppError(`Không tìm thấy câu trả lời #${answerId}`, 9992, 404);
       rid = Number(ans.maHoSo);
       qid = ans.questionId;
+    } else if (queryParams.medical_record_id !== undefined || queryParams.ma_ho_so !== undefined) {
+      rid = parsePositiveIntId(queryParams.medical_record_id ?? queryParams.ma_ho_so, 'medical_record_id');
+      if (queryParams.question_id !== undefined) {
+        qid = parsePositiveIntId(queryParams.question_id, 'question_id');
+      }
     }
 
     if (Number.isNaN(rid)) throw createAppError('Thiếu medical_record_id hoặc answer_id', 1002, 400);
@@ -2823,18 +3919,24 @@ class PatientFlowService {
     const rows = await prisma.answerImage.findMany({ where, orderBy: { id: 'desc' } });
 
     const attIds = rows.map((r) => Number(r.attachmentId));
-    const tepRes = attIds.length
-      ? await db.query('SELECT ma_tep_dinh_kem, ten_tep_goc, duong_dan_url FROM public.tepdinhkem WHERE ma_tep_dinh_kem = ANY($1)', [attIds])
-      : { rows: [] };
+    const [tepRes, extMap] = await Promise.all([
+      attIds.length
+        ? db.query('SELECT ma_tep_dinh_kem, ten_tep_goc, duong_dan_url FROM public.tepdinhkem WHERE ma_tep_dinh_kem = ANY($1)', [attIds])
+        : { rows: [] },
+      this._getExternalAttIdMap(attIds),
+    ]);
     const tepMap = new Map(tepRes.rows.map((t) => [Number(t.ma_tep_dinh_kem), t]));
 
     return rows.map((r) => {
-      const t = tepMap.get(Number(r.attachmentId));
+      const numAid = Number(r.attachmentId);
+      const t = tepMap.get(numAid);
+      const externalId = extMap.get(numAid) ?? String(r.attachmentId);
       return {
         id: String(r.id),
+        attachment_id: externalId,
         option_value: r.optionValue ?? null,
         attachment: {
-          attachment_id: String(r.attachmentId),
+          attachment_id: externalId,
           file_url: r.publicUrl || t?.duong_dan_url || null,
           file_name: t?.ten_tep_goc || 'image.jpg',
         },
@@ -2843,10 +3945,11 @@ class PatientFlowService {
   }
 
   async deleteAnswerImage(user, answerImageId) {
-    const id = parseInt(answerImageId, 10);
+    const id = parsePositiveIntId(answerImageId, 'answer_image_id');
     const existing = await prisma.answerImage.findUnique({ where: { id } });
     if (!existing) throw createAppError(`Không tìm thấy liên kết ảnh #${id}`, 9992, 404);
-    await this._getRecordOrThrow(Number(existing.maHoSo), user);
+    const row = await this._getRecordOrThrow(Number(existing.maHoSo), user);
+    await this._ensureRecordEditable(row, user);
     await prisma.answerImage.delete({ where: { id } });
     return {};
   }

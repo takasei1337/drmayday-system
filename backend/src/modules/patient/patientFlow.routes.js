@@ -7,14 +7,14 @@ const patientController = require('./patient.controller');
 const flowController = require('./patientFlow.controller');
 const { decodeMulterFilename } = require('./patient.helpers');
 
-const ALLOWED_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+const ALLOWED_MIMES = ['image/jpeg', 'image/png', 'image/webp'];
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
   fileFilter: (req, file, cb) => {
     if (!ALLOWED_MIMES.includes(file.mimetype)) {
-      const err = new Error('Định dạng tệp không được hỗ trợ (chỉ chấp nhận JPEG, PNG, WEBP, GIF, PDF)');
-      err.code = 1004;
+      const err = new Error('Định dạng tệp không được hỗ trợ (chỉ chấp nhận JPEG, PNG, WEBP)');
+      err.code = 1003;
       err.statusCode = 400;
       return cb(err);
     }
@@ -25,7 +25,7 @@ const upload = multer({
 const uploadSingleMiddleware = (req, res, next) => {
   upload.single('file')(req, res, (err) => {
     if (err) {
-      const code = err.code === 'LIMIT_FILE_SIZE' ? 1006 : (err.code || 1004);
+      const code = err.code === 'LIMIT_FILE_SIZE' ? 1006 : (err.code === 'LIMIT_UNEXPECTED_FILE' ? 1003 : err.code || 1004);
       return errorResponse(res, err.message, err.statusCode || 400, code, err);
     }
     if (req.file && req.file.originalname) {
@@ -36,7 +36,10 @@ const uploadSingleMiddleware = (req, res, next) => {
 };
 
 const uploadMultipleMiddleware = (req, res, next) => {
-  upload.array('images', 10)(req, res, (err) => {
+  upload.fields([
+    { name: 'images', maxCount: 20 },
+    { name: 'images[]', maxCount: 20 },
+  ])(req, res, (err) => {
     if (err) {
       const code =
         err.code === 'LIMIT_FILE_SIZE'
@@ -44,11 +47,14 @@ const uploadMultipleMiddleware = (req, res, next) => {
           : (err.code === 'LIMIT_UNEXPECTED_FILE' || err.code === 'LIMIT_FILE_COUNT' ? 1008 : err.code || 1004);
       return errorResponse(res, err.message, err.statusCode || 400, code, err);
     }
-    if (Array.isArray(req.files)) {
-      req.files.forEach((f) => {
-        if (f && f.originalname) f.originalname = decodeMulterFilename(f.originalname);
-      });
-    }
+    const combined = [
+      ...(Array.isArray(req.files?.images) ? req.files.images : []),
+      ...(Array.isArray(req.files?.['images[]']) ? req.files['images[]'] : []),
+    ];
+    combined.forEach((f) => {
+      if (f && f.originalname) f.originalname = decodeMulterFilename(f.originalname);
+    });
+    req.files = combined;
     return next();
   });
 };
@@ -97,18 +103,19 @@ function mountPatientFlowRoutes(app) {
   medRecRouter.use(authenticate);
   medRecRouter.get('/classify-questions', flowController.getClassifyQuestions);
   medRecRouter.post('/classify', flowController.classifyRecord);
-  medRecRouter.get('/all', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listRecords);
+  medRecRouter.get('/all', authorize(['BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listRecords);
   medRecRouter.get('/patients/:patientId/history', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getPatientRecordHistory);
-  medRecRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.createRecord);
+  medRecRouter.get('/patients/:patientId', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getPatientRecordHistory);
+  medRecRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.createRecord);
   medRecRouter.get('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listRecords);
   medRecRouter.get('/:id/summary', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getRecordSummary);
   medRecRouter.get('/:id/history', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getRecordHistory);
   medRecRouter.get('/:id/answers', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getAnswers);
-  medRecRouter.post('/:id/answer', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.addAnswerSingular);
-  medRecRouter.post('/:id/answers', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.upsertAnswers);
-  medRecRouter.put('/:id/answers', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.upsertAnswers);
+  medRecRouter.post('/:id/answer', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.addAnswerSingular);
+  medRecRouter.post('/:id/answers', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.upsertAnswers);
+  medRecRouter.put('/:id/answers', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.upsertAnswers);
   medRecRouter.post('/:id/close', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.closeRecord);
-  medRecRouter.post('/:id/accept', authorize(['BAC_SI', 'ADMIN']), flowController.acceptRecord);
+  medRecRouter.post('/:id/accept', authorize(['BAC_SI']), flowController.acceptRecord);
   medRecRouter.post('/:id/complete', authorize(['BAC_SI', 'ADMIN']), flowController.completeRecord);
   medRecRouter.patch('/:id/status', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.updateRecordStatus);
   medRecRouter.get('/:id/sessions', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getRecordSessions);
@@ -116,8 +123,8 @@ function mountPatientFlowRoutes(app) {
   medRecRouter.get('/:id/lab-results', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getLabResults);
   medRecRouter.get('/:id/prescriptions', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getPrescriptions);
   medRecRouter.get('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getRecordDetail);
-  medRecRouter.put('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.updateRecord);
-  medRecRouter.patch('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.updateRecord);
+  medRecRouter.put('/:id', authorize(['BAC_SI']), flowController.updateRecord);
+  medRecRouter.patch('/:id', authorize(['BAC_SI']), flowController.updateRecord);
   medRecRouter.delete('/:id', authorize(['ADMIN']), flowController.deleteRecord);
   app.use('/api/v1/medical_records', medRecRouter);
   app.use('/api/v1/medical-records', medRecRouter);
@@ -152,8 +159,8 @@ function mountPatientFlowRoutes(app) {
   // 7. Theo dõi UAS7 & AAS (Slide 7)
   const uas7Router = express.Router();
   uas7Router.use(authenticate);
-  uas7Router.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.logUas7);
-  uas7Router.get('/eligibility', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.checkUas7Eligibility);
+  uas7Router.post('/', authorize(['BENH_NHAN']), flowController.logUas7);
+  uas7Router.get('/eligibility', authorize(['BENH_NHAN']), flowController.checkUas7Eligibility);
   uas7Router.get('/summary', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getUas7);
   uas7Router.get('/week/:patientId', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getUas7Week);
   uas7Router.get('/patient/:patientId', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getUas7);
@@ -171,57 +178,57 @@ function mountPatientFlowRoutes(app) {
   // 8. Đợt tổn thương, Vị trí, Ảnh, Supabase Storage & Ảnh câu trả lời (Slide 8 & 9)
   const epRouter = express.Router();
   epRouter.use(authenticate);
-  epRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.createEpisode);
-  epRouter.get('/my', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listEpisodes);
-  epRouter.get('/record/:medicalRecordId', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listEpisodesByRecord);
+  epRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.createEpisode);
+  epRouter.get('/my', authorize(['BENH_NHAN']), flowController.listEpisodes);
+  epRouter.get('/record/:medicalRecordId', authorize(['BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listEpisodesByRecord);
   epRouter.get('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listEpisodes);
   epRouter.get('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getEpisodeById);
-  epRouter.patch('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.updateEpisode);
-  epRouter.put('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.updateEpisode);
-  epRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.deleteEpisode);
+  epRouter.patch('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.updateEpisode);
+  epRouter.put('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.updateEpisode);
+  epRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.deleteEpisode);
   app.use('/api/v1/lesion-episodes', epRouter);
   app.use('/api/lesion-episodes', epRouter);
 
   const locRouter = express.Router();
   locRouter.use(authenticate);
-  locRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.createLocation);
+  locRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.createLocation);
   locRouter.get('/episode/:episodeId', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listLocations);
   locRouter.get('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listLocations);
-  locRouter.patch('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.updateLocation);
-  locRouter.put('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.updateLocation);
-  locRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.deleteLocation);
+  locRouter.patch('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.updateLocation);
+  locRouter.put('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.updateLocation);
+  locRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.deleteLocation);
   app.use('/api/v1/lesion-locations', locRouter);
   app.use('/api/lesion-locations', locRouter);
 
-  app.get('/api/v1/image-attachments/view/:id', flowController.viewAttachmentBinary);
-  app.get('/api/image-attachments/view/:id', flowController.viewAttachmentBinary);
+  app.get('/api/v1/image-attachments/view/:id', authenticate, flowController.viewAttachmentBinary);
+  app.get('/api/image-attachments/view/:id', authenticate, flowController.viewAttachmentBinary);
   const attachRouter = express.Router();
   attachRouter.use(authenticate);
-  attachRouter.post('/upload', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), uploadSingleMiddleware, flowController.uploadAttachment);
-  attachRouter.post('/upload-multiple', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), uploadMultipleMiddleware, flowController.uploadMultipleAttachments);
+  attachRouter.post('/upload', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), uploadSingleMiddleware, flowController.uploadAttachment);
+  attachRouter.post('/upload-multiple', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), uploadMultipleMiddleware, flowController.uploadMultipleAttachments);
   attachRouter.get('/user/:userId', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listAttachments);
   attachRouter.get('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listAttachments);
-  attachRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.deleteAttachment);
+  attachRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.deleteAttachment);
   app.use('/api/v1/image-attachments', attachRouter);
   app.use('/api/image-attachments', attachRouter);
 
   const photoRouter = express.Router();
   photoRouter.use(authenticate);
-  photoRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.createPhoto);
+  photoRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.createPhoto);
   photoRouter.get('/location/:locationId', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listPhotos);
   photoRouter.get('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listPhotos);
-  photoRouter.patch('/:id/milestone', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.updatePhotoMilestone);
-  photoRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.deletePhoto);
+  photoRouter.patch('/:id/milestone', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.updatePhotoMilestone);
+  photoRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.deletePhoto);
   app.use('/api/v1/lesion-photos', photoRouter);
   app.use('/api/lesion-photos', photoRouter);
 
   const ansImgRouter = express.Router();
   ansImgRouter.use(authenticate);
-  ansImgRouter.post('/bulk', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.attachAnswerImagesBulk);
-  ansImgRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.attachAnswerImage);
+  ansImgRouter.post('/bulk', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.attachAnswerImagesBulk);
+  ansImgRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.attachAnswerImage);
   ansImgRouter.get('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listAnswerImages);
   ansImgRouter.get('/:answerId', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.listAnswerImages);
-  ansImgRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.deleteAnswerImage);
+  ansImgRouter.delete('/:id', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG']), flowController.deleteAnswerImage);
   app.use('/api/v1/answer-images', ansImgRouter);
   app.use('/api/answer-images', ansImgRouter);
 }
