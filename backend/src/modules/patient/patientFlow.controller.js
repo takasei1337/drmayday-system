@@ -338,8 +338,28 @@ class PatientFlowController {
 
   async getAas(req, res, next) {
     try {
-      const data = await patientFlowService.getAasScores(req.user, req.query);
+      const query = { ...req.query };
+      if (req.params.patientId) query.patient_id = req.params.patientId;
+      const data = await patientFlowService.getAasScores(req.user, query);
       return successResponse(res, data, 'Lấy dữ liệu theo dõi AAS thành công');
+    } catch (err) {
+      return handleErr(res, next, err);
+    }
+  }
+
+  async submitUctSurvey(req, res, next) {
+    try {
+      const data = await patientFlowService.submitUctSurvey(req.user, req.body);
+      return sheetSuccess(res, data, 'Lưu kết quả khảo sát UCT thành công', 201);
+    } catch (err) {
+      return handleErr(res, next, err);
+    }
+  }
+
+  async getUctSurveys(req, res, next) {
+    try {
+      const data = await patientFlowService.getUctSurveys(req.user);
+      return sheetSuccess(res, data, 'Lấy lịch sử khảo sát UCT thành công');
     } catch (err) {
       return handleErr(res, next, err);
     }

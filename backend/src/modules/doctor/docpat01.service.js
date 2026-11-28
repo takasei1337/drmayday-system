@@ -17,7 +17,8 @@ class Docpat01Service {
    * Căn cứ: Slide 5 (trang 6 & 7) & Sheet GET apidoctorpatientssearch
    */
   async searchPatients(params) {
-    const { keyword, gender, min_year, max_year } = params;
+    const keyword = params.keyword !== undefined ? params.keyword : params.q;
+    const { gender, min_year, max_year } = params;
     const page = Math.max(1, parseInt(params.page, 10) || 1);
     const limit = Math.max(1, parseInt(params.limit, 10) || 20);
     const offset = (page - 1) * limit;

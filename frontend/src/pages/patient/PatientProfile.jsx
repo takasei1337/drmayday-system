@@ -161,16 +161,29 @@ export default function PatientProfile() {
       const rawLabs = Array.isArray(labRes.data) ? labRes.data : [];
       const mappedLabs = rawLabs.map((row) => {
         const metrics = [];
-        if (row.ige_toan_phan != null) metrics.push(`IgE: ${row.ige_toan_phan} IU/mL`);
-        if (row.wbc != null) metrics.push(`WBC: ${row.wbc} G/L`);
-        if (row.crp != null) metrics.push(`CRP: ${row.crp} mg/L`);
-        if (row.anti_tpo != null) metrics.push(`Anti-TPO: ${row.anti_tpo} IU/mL`);
-        if (row.tsh != null) metrics.push(`TSH: ${row.tsh} mIU/L`);
+        let parsedItem = null;
+        if (Array.isArray(row.items) && row.items.length > 0) {
+          const first = row.items[0];
+          try {
+            parsedItem = first.result_value ? JSON.parse(first.result_value) : null;
+          } catch {
+            parsedItem = null;
+          }
+        }
+        const src = parsedItem && typeof parsedItem === "object" ? { ...parsedItem, ...row } : row;
+        if (src.ige_toan_phan != null) metrics.push(`IgE: ${src.ige_toan_phan} IU/mL`);
+        if (src.wbc != null) metrics.push(`WBC: ${src.wbc} G/L`);
+        if (src.crp != null) metrics.push(`CRP: ${src.crp} mg/L`);
+        if (src.anti_tpo != null) metrics.push(`Anti-TPO: ${src.anti_tpo} IU/mL`);
+        if (src.tsh != null) metrics.push(`TSH: ${src.tsh} mIU/L`);
+        const itemNames = Array.isArray(row.items)
+          ? row.items.map((it) => it.test_name).filter(Boolean).join(", ")
+          : "";
         return {
-          lab_result_id: row.ma_ket_qua_can_lam_sang || row.lab_result_id,
-          test_name: row.xet_nghiem_khac || "Xét nghiệm miễn dịch - huyết học",
-          result_value: metrics.length > 0 ? metrics.join(" • ") : null,
-          status: metrics.length > 0 ? "completed" : "ordered",
+          lab_result_id: row.ma_ket_qua_can_lam_sang || row.lab_result_id || row.id,
+          test_name: row.xet_nghiem_khac || itemNames || "Xét nghiệm miễn dịch - huyết học",
+          result_value: metrics.length > 0 ? metrics.join(" • ") : row.items?.[0]?.result_value || null,
+          status: metrics.length > 0 || row.status === "completed" ? "completed" : "ordered",
         };
       });
       setModalLabResults(mappedLabs);

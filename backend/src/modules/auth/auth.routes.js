@@ -14,9 +14,14 @@ router.post('/login', authController.login);
 // 1.3 Đăng xuất (Sheet 1.3 logout)
 router.post('/logout', authenticate, authController.logout);
 
-// 1.4 Quên mật khẩu (Sheet 1.4 forgot_password)
+router.get('/his-lookup', authController.hisLookup);
+router.get('/his_lookup', authController.hisLookup);
+
+// 1.4 Quên mật khẩu & Đặt lại mật khẩu
 router.post('/forgot_password', authController.forgotPassword);
 router.post('/forgot-password', authController.forgotPassword);
+router.post('/reset_password', authController.resetPassword);
+router.post('/reset-password', authController.resetPassword);
 
 // 1.5 Đổi mật khẩu (Sheet 1.5 change_password)
 router.post('/change_password', authenticate, authController.changePassword);

@@ -5,6 +5,8 @@ const { authenticate, authorize } = require('../../middlewares/auth.middleware')
 // Import controllers từ từng folder chức năng riêng biệt
 const docpat01Controller = require('./docpat01.controller');
 const docpat02Controller = require('./docpat02.controller');
+const doctorFlowController = require('./doctorFlow.controller');
+const flowController = require('../patient/patientFlow.controller');
 const lesionController = require('../lesion/lesion.controller');
 
 /**
@@ -33,8 +35,16 @@ router.post('/patients/create', docpat02Controller.createPatient);
 router.post('/patients', docpat02Controller.createPatient); // alias linh hoạt
 
 /**
- * 3. Bác sĩ xem ảnh tổn thương theo hồ sơ & phân tích AI (DoctorLesionReview - Slide 8 & 9)
+ * 3. Bác sĩ xử lý hàng đợi, hồ sơ, cận lâm sàng, đơn thuốc & ảnh tổn thương
  */
+router.get('/queue', doctorFlowController.getQueue);
+router.get('/patients/:patientId/history', flowController.getPatientRecordHistory);
+router.post('/medical-records/:id/accept', flowController.acceptRecord);
+router.post('/medical-records/:id/complete', flowController.completeRecord);
+router.get('/medical-records/:recId/lab-results', doctorFlowController.getLabResults);
+router.post('/medical-records/:recId/lab-results', doctorFlowController.createLabOrder);
+router.patch('/lab-results/:labId', doctorFlowController.updateLabResult);
+router.post('/medical-records/:id/prescriptions', doctorFlowController.createPrescription);
 router.get('/medical-records/:recId/lesion-images', lesionController.getDoctorRecordLesionImages);
 router.post('/lesion-photos/:photoId/analyze-ai', lesionController.analyzeLesionPhotoAi);
 

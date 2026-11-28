@@ -16,6 +16,8 @@ const medicalRecordsRoutes = require('./modules/medical_records/medical_records.
 const patientRoutes = require('./modules/patient/patient.routes');
 const { mountPatientFlowRoutes } = require('./modules/patient/patientFlow.routes');
 const clinicalRoutes = require('./modules/clinical/clinical.routes');
+const { authenticate } = require('./middlewares/auth.middleware');
+const lesionController = require('./modules/lesion/lesion.controller');
 const lesionRoutes = require('./modules/lesion/lesion.routes');
 const uas7ScoresRoutes = require('./modules/clinical/uas7.routes');
 const notificationsRoutes = require('./modules/notifications/notifications.routes');
@@ -78,6 +80,8 @@ app.use('/api/v1/medical_records', medicalRecordsRoutes);   // Slide 5 (fallback
 app.use('/api/medical_records', medicalRecordsRoutes);      // Tương thích đường dẫn /api/medical_records
 app.use('/api/v1/clinical', clinicalRoutes);                // Slide 6 & 7 (Lâm sàng, Đơn thuốc, UAS7)
 app.use('/api/v1/lesions', lesionRoutes);                   // Slide 8, 9, 10, 11 (Tổn thương da, Ảnh, Supabase)
+app.post('/api/ai/inference', authenticate, lesionController.inferAi);
+app.post('/api/v1/ai/inference', authenticate, lesionController.inferAi);
 app.use('/api/notifications', notificationsRoutes);         // Slide 10 (Thông báo đẩy & FCM Device Tokens)
 app.use('/api/v1/notifications', notificationsRoutes);      // Tương thích đường dẫn /api/v1/notifications
 app.use('/api/v1/uas7-scores', uas7ScoresRoutes);           // Slide 7 (UAS7 fallback)

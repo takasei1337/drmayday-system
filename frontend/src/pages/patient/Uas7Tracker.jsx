@@ -40,6 +40,7 @@ export default function Uas7Tracker() {
 
   const todayIso = getLocalTodayIso();
   const [eligible, setEligible] = useState(true);
+  const [eligibleRecordId, setEligibleRecordId] = useState(null);
   const [scores, setScores] = useState([]);
   const [aasScores, setAasScores] = useState([]);
   const [savingUas, setSavingUas] = useState(false);
@@ -86,6 +87,9 @@ export default function Uas7Tracker() {
       ]);
 
       setEligible(String(eligRes.data?.eligible) !== "false");
+      if (eligRes.data?.medical_record_id) {
+        setEligibleRecordId(String(eligRes.data.medical_record_id));
+      }
 
       const rawUas = Array.isArray(uasRes.data) ? uasRes.data : [];
       const normUas = rawUas
@@ -98,7 +102,11 @@ export default function Uas7Tracker() {
         .sort((a, b) => b.score_date.localeCompare(a.score_date));
       setScores(normUas);
 
-      const rawAas = Array.isArray(aasRes.data) ? aasRes.data : [];
+      const rawAas = Array.isArray(aasRes.data)
+        ? aasRes.data
+        : Array.isArray(aasRes.data?.items)
+        ? aasRes.data.items
+        : [];
       const normAas = rawAas
         .map((a) => ({
           date: String(a.ngay_theo_doi || a.score_date || "").slice(0, 10),
@@ -124,11 +132,15 @@ export default function Uas7Tracker() {
     e.preventDefault();
     setSavingUas(true);
     try {
-      await apiClient.post("/uas7-scores", {
+      const payload = {
         score_date: scoreDate,
-        hss7: hss,
-        iss7: iss,
-      });
+        hss7: String(hss),
+        iss7: String(iss),
+      };
+      if (eligibleRecordId) {
+        payload.medical_record_id = eligibleRecordId;
+      }
+      await apiClient.post("/uas7-scores", payload);
       toast.success(`Đã ghi nhận điểm UAS ngày ${scoreDate}: ${dailyScore} / 6 điểm!`);
       await loadAllScores();
     } catch (err) {

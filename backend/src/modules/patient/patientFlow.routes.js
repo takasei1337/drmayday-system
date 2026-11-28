@@ -173,9 +173,17 @@ function mountPatientFlowRoutes(app) {
   const aasRouter = express.Router();
   aasRouter.use(authenticate);
   aasRouter.post('/', authorize(['BENH_NHAN', 'BAC_SI', 'ADMIN']), flowController.logAas);
+  aasRouter.get('/patient/:patientId', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getAas);
   aasRouter.get('/', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getAas);
   app.use('/api/v1/aas-scores', aasRouter);
   app.use('/api/aas-scores', aasRouter);
+
+  const surveyRouter = express.Router();
+  surveyRouter.use(authenticate);
+  surveyRouter.post('/uct', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.submitUctSurvey);
+  surveyRouter.get('/uct', authorize(['BENH_NHAN', 'BAC_SI', 'DIEU_DUONG', 'ADMIN']), flowController.getUctSurveys);
+  app.use('/api/v1/clinical-surveys', surveyRouter);
+  app.use('/api/clinical-surveys', surveyRouter);
 
   // 8. Đợt tổn thương, Vị trí, Ảnh, Supabase Storage & Ảnh câu trả lời (Slide 8 & 9)
   const epRouter = express.Router();

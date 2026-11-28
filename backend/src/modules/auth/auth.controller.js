@@ -62,6 +62,29 @@ class AuthController {
     }
   }
 
+  async resetPassword(req, res, next) {
+    try {
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const targetPhone = body.phone !== undefined ? body.phone : body.so_dien_thoai;
+      const rawOtp = body.otp !== undefined ? body.otp : (body.reset_token !== undefined ? body.reset_token : body.code);
+      const newPassword = body.new_password !== undefined ? body.new_password : body.mat_khau_moi;
+      const data = await authService.resetPassword(targetPhone, rawOtp, newPassword);
+      return sheetSuccess(res, data, 'Đặt lại mật khẩu thành công', 200, 1000);
+    } catch (err) {
+      return handleControllerError(res, next, err);
+    }
+  }
+
+  async hisLookup(req, res, next) {
+    try {
+      const code = req.query.code !== undefined ? req.query.code : (req.query.ma_his !== undefined ? req.query.ma_his : req.query.phone);
+      const data = await authService.hisLookup(code);
+      return sheetSuccess(res, data, 'Tra cứu thông tin HIS thành công', 200, 1000);
+    } catch (err) {
+      return handleControllerError(res, next, err);
+    }
+  }
+
   /**
    * 1.5 Đổi mật khẩu (Sheet 1.5 change_password)
    */

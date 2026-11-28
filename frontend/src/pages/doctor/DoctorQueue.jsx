@@ -69,17 +69,29 @@ export default function DoctorQueue() {
     }
     const timer = setTimeout(() => {
       apiClient
-        .get("/doctor/patients/search", { params: { q } })
+        .get("/doctor/patients/search", { params: { keyword: q } })
         .then((res) => {
           const rows = Array.isArray(res.data) ? res.data : [];
-          setSearchResults(rows.filter((x) => x.medical_record_id).map(mapQueueRow));
+          const matchedPatientIds = new Set(rows.map((x) => String(x.user_id || x.patient_id)));
+          const matchedFromQueue = records.filter((r) => matchedPatientIds.has(String(r.patient_id)));
+          const queuePidSet = new Set(matchedFromQueue.map((r) => String(r.patient_id)));
+          const extraPatients = rows
+            .filter((x) => !queuePidSet.has(String(x.user_id || x.patient_id)))
+            .map((x) =>
+              mapQueueRow({
+                ...x,
+                patient_id: x.patient_id || x.user_id,
+                patient_name: x.patient_name || x.full_name,
+              })
+            );
+          setSearchResults([...matchedFromQueue, ...extraPatients]);
         })
         .catch(() => {
           setSearchResults(null);
         });
     }, 250);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, records]);
 
   const handleFilterChange = (newFilter) => {
     setFilter(newFilter);
@@ -152,16 +164,28 @@ export default function DoctorQueue() {
     }
     const birthYear = Math.max(1920, new Date().getFullYear() - (Number(newPatient.age) || 30));
     try {
-      const res = await apiClient.post("/doctor/patients", {
+      const patRes = await apiClient.post("/doctor/patients", {
         full_name: newPatient.name.trim(),
         phone: cleanPhone,
+        password: `Mayday@${cleanPhone.slice(-4)}`,
         gender: newPatient.gender,
-        date_of_birth: `${birthYear}-01-01`,
-        clinical_type: newPatient.clinical_type,
+        year_of_birth: birthYear,
       });
+      const createdPatientId = patRes.data?.user_id || patRes.data?.ma_benh_nhan;
+      let createdRecordCode = patRes.data?.record_code || "";
+      if (createdPatientId) {
+        const isChronic = newPatient.clinical_type === "chronic";
+        const recRes = await apiClient.post("/medical_records", {
+          patient_id: createdPatientId,
+          template_id: isChronic ? "TMPL_URTICARIA_CHRONIC_INIT" : "TMPL_URTICARIA_ACUTE",
+          loai_benh_an: isChronic ? "MAN" : "CAP",
+          chan_doan_ban_dau_phong_kham: isChronic ? "Mày đay mạn tính" : "Mày đay cấp tính",
+        });
+        createdRecordCode = recRes.data?.medical_record_id ? `HS-${recRes.data.medical_record_id}` : createdRecordCode;
+      }
       setShowAddModal(false);
       setNewPatient({ name: "", phone: "", gender: "female", age: 30, clinical_type: "chronic" });
-      toast.success(`Đã tiếp nhận bệnh nhân: ${res.data?.record_code || ""}`);
+      toast.success(`Đã tiếp nhận bệnh nhân${createdRecordCode ? `: ${createdRecordCode}` : "!"}`);
       await loadQueue();
     } catch {
       // Handled by interceptor

@@ -160,6 +160,7 @@ class LesionService {
       file_url: row.url_anh || row.duong_dan_url || null,
       hives_count: hivesCount,
       auas_score: auasScore,
+      local_auas: auasScore,
       erythema_level: preset.erythema,
       severity_hint: preset.hint,
       analyzed_at: new Date().toISOString(),

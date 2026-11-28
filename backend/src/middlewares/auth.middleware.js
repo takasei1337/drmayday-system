@@ -31,6 +31,18 @@ const authenticate = async (req, res, next) => {
       if (blacklisted) {
         return sheetError(res, 'Token is invalid. (Token đã bị thu hồi)', 401, 9998);
       }
+
+      if (decoded?.ma_tai_khoan) {
+        const resetCutoff = await prisma.tokenBlacklist.findUnique({
+          where: { token: `RESET_ALL_${decoded.ma_tai_khoan}` },
+        });
+        if (resetCutoff) {
+          const tokenIssuedMs = decoded.iat_ms !== undefined ? Number(decoded.iat_ms) : Number(decoded.iat || 0) * 1000;
+          if (tokenIssuedMs < new Date(resetCutoff.thoiDiemHetHan).getTime()) {
+            return sheetError(res, 'Token is invalid. (Phiên đã bị thu hồi sau khi đặt lại mật khẩu)', 401, 9998);
+          }
+        }
+      }
     } catch (dbErr) {
       if (process.env.NODE_ENV === 'development') {
         console.warn('[Token Blacklist Warning]', dbErr.message);

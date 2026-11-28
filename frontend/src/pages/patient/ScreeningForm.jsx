@@ -62,7 +62,7 @@ export default function ScreeningForm() {
       try {
         const [profRes, histRes] = await Promise.all([
           apiClient.get("/profile", { silent: true }).catch(() => ({ data: {} })),
-          apiClient.get("/medical_records/patient/history", { silent: true }).catch(() => ({ data: [] })),
+          apiClient.get("/medical_records", { silent: true }).catch(() => ({ data: [] })),
         ]);
 
         if (cancelled) return;
@@ -78,7 +78,11 @@ export default function ScreeningForm() {
         if (prof.phone || stored.phone) setPhone(prof.phone || stored.phone);
         if (prof.ma_his || stored.ma_his) setHisCode(prof.ma_his || stored.ma_his);
 
-        const records = Array.isArray(histRes.data) ? histRes.data : [];
+        const records = Array.isArray(histRes.data)
+          ? histRes.data
+          : Array.isArray(histRes.data?.items)
+          ? histRes.data.items
+          : [];
         const isScreened =
           records.length > 0 ||
           Boolean(prof.ma_his) ||
@@ -135,25 +139,26 @@ export default function ScreeningForm() {
       });
 
       const isChronic = clinicalType === "chronic";
-      const classifyRes = await apiClient.post("/medical_records/classify", {
-        is_chronic: isChronic,
-        duration_weeks: isChronic ? 8 : 2,
-      });
+      const classifyRes = await apiClient
+        .post(
+          "/medical_records/classify",
+          { is_chronic: isChronic, duration_weeks: isChronic ? 8 : 2 },
+          { silent: true }
+        )
+        .catch(() => ({ data: null }));
 
       const templateId =
-        classifyRes.data?.template_id || (isChronic ? "TMPL_URT_CHRONIC" : "TMPL_URT_ACUTE");
+        classifyRes.data?.template_id ||
+        (isChronic ? "TMPL_URTICARIA_CHRONIC_INIT" : "TMPL_URTICARIA_ACUTE");
 
       await apiClient.post("/medical_records", {
         template_id: templateId,
-        diagnosis: isChronic
+        loai_benh_an: isChronic ? "MAN" : "CAP",
+        thoi_gian_khoi_phat_tuan: isChronic ? 8 : 2,
+        chan_doan_ban_dau_phong_kham: isChronic
           ? "Sàng lọc ban đầu: Mày đay mạn tính (>= 6 tuần)"
           : "Sàng lọc ban đầu: Mày đay cấp tính (< 6 tuần)",
-        answers: [
-          { question_id: "Q_DURATION_WEEKS", answer_value: isChronic ? 8 : 2 },
-          { question_id: "Q_DISEASE_MANIFESTATION", answer_text: hasAngioedema },
-          { question_id: "Q_WHEAL_DURATION", answer_text: whealDuration },
-          { question_id: "Q_LESION_TREND", answer_text: lesionTrend },
-        ],
+        trieu_chung_chinh: `Biểu hiện: ${hasAngioedema}; Thời gian sẩn: ${whealDuration}; Xu hướng: ${lesionTrend}`,
       });
 
       localStorage.setItem("has_screened", "true");

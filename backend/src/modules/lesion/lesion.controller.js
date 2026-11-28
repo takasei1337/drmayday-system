@@ -67,6 +67,16 @@ class LesionController {
       return handleControllerError(res, next, err);
     }
   }
+
+  async inferAi(req, res, next) {
+    try {
+      const photoId = req.body?.photo_id ?? req.body?.ma_anh;
+      const data = await lesionService.analyzeLesionPhotoAi(photoId);
+      return sheetSuccess(res, data, 'Phân tích AI tổn thương thành công');
+    } catch (err) {
+      return handleControllerError(res, next, err);
+    }
+  }
 }
 
 module.exports = new LesionController();

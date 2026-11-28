@@ -31,7 +31,9 @@ const STRICT_GENDER_MAP = {
 
 const authPhoneLocks = new Map();
 const loginFailureMap = new Map();
+const otpFailureMap = new Map();
 const MAX_LOGIN_FAILURES = 5;
+const MAX_OTP_FAILURES = 5;
 const LOGIN_LOCK_DURATION_MS = 15 * 60 * 1000;
 
 async function withAuthPhoneLock(key, task) {
@@ -380,6 +382,7 @@ class AuthService {
       ho_ten: user.ho_ten,
       so_dien_thoai: user.so_dien_thoai,
       quyen_han: permissions,
+      iat_ms: Date.now(),
     };
 
     const token = jwt.sign(payload, process.env.JWT_SECRET || 'mayday_super_secret_jwt_key_2026', {
@@ -498,12 +501,168 @@ class AuthService {
         maTaiKhoan: maTaiKhoanBig,
         phone: rawPhone,
         otpCode,
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
       },
     });
 
     // Theo Sheet 1.4: Trả về thông báo thành công và data: {}
     return {};
+  }
+
+  /**
+   * 1.4b Đặt lại mật khẩu bằng OTP (POST /api/auth/reset-password)
+   */
+  async resetPassword(phone, otp, newPassword) {
+    if (
+      phone === undefined || phone === null || phone === '' ||
+      otp === undefined || otp === null || otp === '' ||
+      newPassword === undefined || newPassword === null || newPassword === ''
+    ) {
+      throw makeServiceError('Thiếu trường thông tin bắt buộc (phone, otp, new_password)', 1002, 400);
+    }
+
+    if (typeof phone !== 'string' || typeof otp !== 'string' || typeof newPassword !== 'string') {
+      throw makeServiceError('Kiểu dữ liệu đầu vào không hợp lệ', 1003, 400);
+    }
+
+    const rawPhone = phone.trim();
+    const rawOtp = otp.trim();
+    if (!rawPhone || !rawOtp) {
+      throw makeServiceError('Thiếu trường thông tin bắt buộc', 1002, 400);
+    }
+
+    if (!isValidVNPhone(rawPhone)) {
+      throw makeServiceError('Số điện thoại không đúng chuẩn VN (03/05/07/08/09)', 1004, 400);
+    }
+
+    if (!/^\d{6}$/.test(rawOtp)) {
+      throw makeServiceError('Mã OTP phải gồm đúng 6 chữ số', 1004, 400);
+    }
+
+    if (newPassword.trim().length === 0 || newPassword.length < 6 || newPassword.length > 64) {
+      throw makeServiceError('Mật khẩu mới phải từ 6 đến 64 ký tự và không chỉ chứa khoảng trắng', 1004, 400);
+    }
+
+    const accRes = await db.query(
+      `SELECT tk.ma_tai_khoan, tk.trang_thai_hoat_dong, tk.ten_dang_nhap, ng.so_dien_thoai
+       FROM public.taikhoan tk
+       LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
+       WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
+       LIMIT 1`,
+      [rawPhone]
+    );
+    const account = accRes.rows[0];
+    if (!account) {
+      throw makeServiceError('Tài khoản không tồn tại', 9992, 404);
+    }
+    if (!account.trang_thai_hoat_dong) {
+      const deleted = await isPhoneSoftDeleted(account.so_dien_thoai || account.ten_dang_nhap);
+      if (deleted) {
+        throw makeServiceError('Tài khoản không tồn tại', 9992, 404);
+      }
+      throw makeServiceError('Tài khoản hiện đang bị vô hiệu hóa', 1009, 403);
+    }
+
+    const maTaiKhoanBig = BigInt(account.ma_tai_khoan);
+    const tokenRecord = await prisma.passwordResetToken.findFirst({
+      where: { maTaiKhoan: maTaiKhoanBig, isUsed: false },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+
+    if (!tokenRecord) {
+      throw makeServiceError('Mã OTP không hợp lệ hoặc chưa được yêu cầu', 9993, 400);
+    }
+
+    if (new Date() > new Date(tokenRecord.expiresAt)) {
+      await prisma.passwordResetToken.update({ where: { id: tokenRecord.id }, data: { isUsed: true } }).catch(() => {});
+      otpFailureMap.delete(tokenRecord.id);
+      throw makeServiceError('Mã OTP đã hết hạn', 9993, 400);
+    }
+
+    const failCount = otpFailureMap.get(tokenRecord.id) || 0;
+    if (failCount >= MAX_OTP_FAILURES) {
+      await prisma.passwordResetToken.update({ where: { id: tokenRecord.id }, data: { isUsed: true } }).catch(() => {});
+      otpFailureMap.delete(tokenRecord.id);
+      throw makeServiceError('Mã OTP đã bị vô hiệu hóa do nhập sai quá nhiều lần', 9993, 400);
+    }
+
+    if (tokenRecord.otpCode !== rawOtp) {
+      const nextFails = failCount + 1;
+      otpFailureMap.set(tokenRecord.id, nextFails);
+      if (nextFails >= MAX_OTP_FAILURES) {
+        await prisma.passwordResetToken.update({ where: { id: tokenRecord.id }, data: { isUsed: true } }).catch(() => {});
+        otpFailureMap.delete(tokenRecord.id);
+      }
+      throw makeServiceError('Mã OTP không chính xác', 9993, 400);
+    }
+
+    await prisma.passwordResetToken.update({
+      where: { id: tokenRecord.id },
+      data: { isUsed: true },
+    });
+    otpFailureMap.delete(tokenRecord.id);
+
+    const salt = await bcrypt.genSalt(10);
+    const newHashedPassword = await bcrypt.hash(newPassword, salt);
+    await db.query(
+      'UPDATE public.taikhoan SET mat_khau_ma_hoa = $1, thoi_diem_cap_nhat = CURRENT_TIMESTAMP WHERE ma_tai_khoan = $2',
+      [newHashedPassword, account.ma_tai_khoan]
+    );
+
+    // Thu hồi toàn bộ token phát hành trước thời điểm đặt lại mật khẩu
+    await new Promise((r) => setTimeout(r, 5));
+    const cutoffAt = new Date();
+    await prisma.tokenBlacklist
+      .upsert({
+        where: { token: `RESET_ALL_${account.ma_tai_khoan}` },
+        create: {
+          token: `RESET_ALL_${account.ma_tai_khoan}`,
+          maTaiKhoan: maTaiKhoanBig,
+          lyDoThuHoi: 'PASSWORD_RESET',
+          thoiDiemHetHan: cutoffAt,
+        },
+        update: {
+          lyDoThuHoi: 'PASSWORD_RESET',
+          thoiDiemHetHan: cutoffAt,
+        },
+      })
+      .catch(() => {});
+
+    return {};
+  }
+
+  /**
+   * Tra cứu bệnh nhân theo mã HIS hoặc SĐT (GET /api/auth/his-lookup)
+   */
+  async hisLookup(rawCode) {
+    if (rawCode === undefined || rawCode === null || String(rawCode).trim() === '') {
+      throw makeServiceError('Vui lòng nhập mã HIS hoặc số điện thoại', 1002, 400);
+    }
+    const clean = String(rawCode).trim();
+    const res = await db.query(
+      `SELECT bn.ma_benh_nhan, bn.ma_his, bn.bhyt_so_the,
+              ng.ho_ten, ng.so_dien_thoai, ng.ngay_sinh, ng.gioi_tinh,
+              ng.dia_chi_so_nha_thon_pho, ng.dia_chi_xa_phuong, ng.dia_chi_tinh_tp
+       FROM public.benhnhan bn
+       JOIN public.nguoi ng ON bn.ma_benh_nhan = ng.ma_nguoi
+       WHERE LOWER(COALESCE(bn.ma_his, '')) = LOWER($1) OR ng.so_dien_thoai = $1
+       LIMIT 1`,
+      [clean]
+    );
+    const row = res.rows[0];
+    if (!row) {
+      throw makeServiceError(`Không tìm thấy bệnh nhân theo mã HIS #${clean}`, 9992, 404);
+    }
+    return {
+      patient_id: String(row.ma_benh_nhan),
+      ma_his: row.ma_his || null,
+      full_name: row.ho_ten || '',
+      phone: row.so_dien_thoai || '',
+      date_of_birth: row.ngay_sinh ? new Date(row.ngay_sinh).toISOString().slice(0, 10) : null,
+      gender: row.gioi_tinh === 'Nu' ? 'Nữ' : 'Nam',
+      bhyt_code: row.bhyt_so_the || '',
+      address: [row.dia_chi_so_nha_thon_pho, row.dia_chi_xa_phuong, row.dia_chi_tinh_tp].filter(Boolean).join(', '),
+    };
   }
 
   /**

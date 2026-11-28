@@ -1581,7 +1581,7 @@ class PatientFlowService {
           sessionId,
           data.ngay_ke_don || null,
           ['DANG_DIEU_TRI', 'HOAN_THANH', 'HUY'].includes(data.trang_thai_don) ? data.trang_thai_don : 'DANG_DIEU_TRI',
-          data.note || data.ghi_chu_dieu_tri || data.notes || null,
+          data.note || data.treatment_note || data.ghi_chu_dieu_tri || data.notes || null,
           Boolean(data.ngung_thuoc_lan_sau ?? false),
           data.thuoc_can_ngung_truoc_tai_kham || null,
         ]
@@ -1589,7 +1589,7 @@ class PatientFlowService {
       donRow = dtRes.rows[0];
 
       for (const it of items) {
-        const medName = it.medicine_name || it.ten_thuoc_bo_sung || it.ten_thuoc || null;
+        const medName = it.medicine_name || it.drug_name || it.ten_thuoc_bo_sung || it.ten_thuoc || null;
         if (!medName) throw createAppError('Tên thuốc không được để rỗng', 1002, 400);
         let maThuoc = it.ma_thuoc || null;
         if (maThuoc) {
@@ -1679,6 +1679,7 @@ class PatientFlowService {
       ...d,
       ma_don_thuoc: Number(d.ma_don_thuoc),
       ma_ho_so: Number(d.ma_ho_so),
+      notes: d.ghi_chu_dieu_tri ?? null,
       items: itemsByDon.get(Number(d.ma_don_thuoc)) || [],
     }));
   }
@@ -3952,6 +3953,90 @@ class PatientFlowService {
     await this._ensureRecordEditable(row, user);
     await prisma.answerImage.delete({ where: { id } });
     return {};
+  }
+
+  // ============================================================================
+  // KHẢO SÁT UCT (Urticaria Control Test — 4 câu, thang 0-16)
+  // ============================================================================
+  async submitUctSurvey(user, data = {}) {
+    const uid = Number(user?.ma_tai_khoan);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw createAppError('Chưa xác thực tài khoản', 9998, 401);
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw createAppError('Dữ liệu khảo sát UCT không hợp lệ', 1003, 400);
+    }
+
+    const answers =
+      data.answers && typeof data.answers === 'object' && !Array.isArray(data.answers)
+        ? data.answers
+        : {};
+
+    let scoreUct;
+    if (data.score_uct !== undefined && data.score_uct !== null && data.score_uct !== '') {
+      scoreUct = Number(data.score_uct);
+    } else if (Object.keys(answers).length > 0) {
+      const vals = Object.values(answers).map((v) => Number(v));
+      if (vals.some((v) => !Number.isFinite(v))) {
+        throw createAppError('Giá trị câu trả lời UCT không hợp lệ', 1003, 400);
+      }
+      scoreUct = vals.reduce((acc, v) => acc + v, 0);
+    } else {
+      throw createAppError('Thiếu điểm khảo sát score_uct', 1002, 400);
+    }
+
+    if (!Number.isInteger(scoreUct) || scoreUct < 0 || scoreUct > 16) {
+      throw createAppError('score_uct phải là số nguyên từ 0 đến 16', 1003, 400);
+    }
+
+    const evaluation =
+      scoreUct < 12 ? 'Kiểm soát kém (Poor control)' : 'Kiểm soát tốt (Well controlled)';
+
+    const payload = {
+      user_id: uid,
+      score_uct: scoreUct,
+      evaluation,
+      answers,
+      created_at: new Date().toISOString(),
+    };
+
+    const row = await prisma.testSubConnection.create({
+      data: {
+        ghiChu: `UCT_SURVEY:${uid}:${JSON.stringify(payload)}`,
+      },
+    });
+
+    return {
+      id: row.id,
+      ...payload,
+      created_at: row.thoiDiem ? row.thoiDiem.toISOString() : payload.created_at,
+    };
+  }
+
+  async getUctSurveys(user) {
+    const uid = Number(user?.ma_tai_khoan);
+    if (!Number.isInteger(uid) || uid <= 0) {
+      throw createAppError('Chưa xác thực tài khoản', 9998, 401);
+    }
+    const prefix = `UCT_SURVEY:${uid}:`;
+    const rows = await prisma.testSubConnection.findMany({
+      where: { ghiChu: { startsWith: prefix } },
+      orderBy: { id: 'desc' },
+      take: 50,
+    });
+    return rows.map((r) => {
+      let parsed = {};
+      try {
+        parsed = JSON.parse(String(r.ghiChu || '').slice(prefix.length));
+      } catch (_) {
+        parsed = {};
+      }
+      return {
+        id: r.id,
+        ...parsed,
+        created_at: parsed.created_at || (r.thoiDiem ? r.thoiDiem.toISOString() : null),
+      };
+    });
   }
 }
 
