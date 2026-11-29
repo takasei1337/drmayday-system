@@ -67,6 +67,19 @@ function hasInvalidHtmlOrControl(str) {
   return /[<>]/.test(str) || /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/.test(str);
 }
 
+function formatLocalYmd(val) {
+  if (!val) return null;
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val.trim())) {
+    return val.trim().slice(0, 10);
+  }
+  const d = val instanceof Date ? val : new Date(val);
+  if (Number.isNaN(d.getTime())) return null;
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
 function normalizeStrictGender(raw) {
   if (raw === undefined || raw === null) {
     return { provided: raw === null, dbValue: null, rawValue: null };
@@ -194,14 +207,22 @@ class AuthService {
           VALUES ($1, $2, $3, $4, $5, $6, $7)
           RETURNING ma_nguoi
         `;
+        const safeCityAddress =
+          typeof data.dia_chi_tinh_tp === 'string' && !hasInvalidHtmlOrControl(data.dia_chi_tinh_tp)
+            ? data.dia_chi_tinh_tp.trim() || null
+            : typeof data.city_address === 'string' && !hasInvalidHtmlOrControl(data.city_address)
+            ? data.city_address.trim() || null
+            : typeof data.address === 'string' && !hasInvalidHtmlOrControl(data.address)
+            ? data.address.trim() || null
+            : null;
         const nguoiRes = await client.query(nguoiQuery, [
           fullName,
           phone,
           genderInfo.dbValue,
           ngaySinh,
-          data.dia_chi_tinh_tp || data.address || null,
-          data.dia_chi_xa_phuong || null,
-          data.dia_chi_so_nha_thon_pho || null,
+          safeCityAddress,
+          typeof data.dia_chi_xa_phuong === 'string' ? data.dia_chi_xa_phuong.trim() || null : null,
+          typeof data.dia_chi_so_nha_thon_pho === 'string' ? data.dia_chi_so_nha_thon_pho.trim() || null : null,
         ]);
         const createdNguoiId = nguoiRes.rows[0].ma_nguoi;
 
@@ -222,9 +243,24 @@ class AuthService {
         const createdTaiKhoanId = tkRes.rows[0].ma_tai_khoan;
         const createdAt = tkRes.rows[0].thoi_diem_tao;
 
+        const safeMaHis =
+          typeof data.ma_his === 'string' && data.ma_his.trim() && !hasInvalidHtmlOrControl(data.ma_his)
+            ? data.ma_his.trim().slice(0, 64)
+            : null;
+        const rawBhyt = data.health_insurance_number !== undefined ? data.health_insurance_number : data.bhyt_so_the;
+        const safeBhyt =
+          typeof rawBhyt === 'string' && rawBhyt.trim() && !hasInvalidHtmlOrControl(rawBhyt)
+            ? rawBhyt.trim().slice(0, 64)
+            : null;
+        const rawCareer = data.career !== undefined ? data.career : data.nghe_nghiep;
+        const safeCareerEnum =
+          typeof rawCareer === 'string' && rawCareer.trim() && !hasInvalidHtmlOrControl(rawCareer)
+            ? normalizeCareer(rawCareer.trim())
+            : null;
+
         await client.query(
-          `INSERT INTO public.benhnhan (ma_benh_nhan) VALUES ($1) RETURNING ma_benh_nhan`,
-          [createdNguoiId]
+          `INSERT INTO public.benhnhan (ma_benh_nhan, ma_his, bhyt_so_the, nghe_nghiep) VALUES ($1, $2, $3, $4) RETURNING ma_benh_nhan`,
+          [createdNguoiId, safeMaHis, safeBhyt, safeCareerEnum]
         );
 
         await client.query('COMMIT');
@@ -1029,8 +1065,10 @@ class AuthService {
       extra && 'healthInsuranceValidate' in extra && extra.healthInsuranceValidate !== undefined
         ? extra.healthInsuranceValidate
         : row.bhyt_gia_tri_den
-        ? new Date(row.bhyt_gia_tri_den).toISOString().slice(0, 10)
+        ? formatLocalYmd(row.bhyt_gia_tri_den)
         : null;
+
+    const dobYmd = formatLocalYmd(row.ngay_sinh) || (birthYear ? `${birthYear}-01-01` : null);
 
     return {
       user_id: Number(row.ma_tai_khoan),
@@ -1039,6 +1077,8 @@ class AuthService {
       role_id: Number(row.ma_vai_tro),
       gender: extra?.genderRaw !== undefined ? extra.genderRaw : row.gioi_tinh === 'Nam' ? 'male' : row.gioi_tinh === 'Nu' ? 'female' : null,
       year_of_birth: birthYear,
+      date_of_birth: dobYmd,
+      ma_his: row.ma_his || null,
       career: extra?.careerRaw !== undefined ? extra.careerRaw : (row.nghe_nghiep || null),
       ethnic: row.dan_toc || null,
       hamlet_address: row.dia_chi_so_nha_thon_pho || null,

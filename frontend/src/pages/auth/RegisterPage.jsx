@@ -50,6 +50,20 @@ export default function RegisterPage() {
 
   const bmiClassification = getBmiClassification(bmiValue);
 
+  const handleSwitchRegMode = (mode) => {
+    setRegMode(mode);
+    if (mode === "first_time" && (hisFound || hisCodeInput)) {
+      setHisFound(false);
+      setHisCodeInput("");
+      setFullName("");
+      setPhone("");
+      setYearOfBirth("1995");
+      setGender("female");
+      setBhyt("");
+      setAddress("Hà Nội");
+    }
+  };
+
   // Handle HIS Lookup
   const handleLookupHis = async () => {
     if (!hisCodeInput.trim()) {
@@ -137,7 +151,7 @@ export default function RegisterPage() {
       {/* Mode Selection: Lần đầu khám vs Đã từng khám */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label
-          onClick={() => setRegMode("first_time")}
+          onClick={() => handleSwitchRegMode("first_time")}
           className={`base-selection-card rounded-lg flex items-start gap-3 cursor-pointer transition-all ${
             regMode === "first_time" ? "is-selected" : ""
           }`}
@@ -146,7 +160,7 @@ export default function RegisterPage() {
             type="radio"
             name="regMode"
             checked={regMode === "first_time"}
-            onChange={() => setRegMode("first_time")}
+            onChange={() => handleSwitchRegMode("first_time")}
             className="h-4 w-4 text-[var(--base-brand-blue)] mt-1"
           />
           <div>
@@ -156,7 +170,7 @@ export default function RegisterPage() {
         </label>
 
         <label
-          onClick={() => setRegMode("has_his")}
+          onClick={() => handleSwitchRegMode("has_his")}
           className={`base-selection-card rounded-lg flex items-start gap-3 cursor-pointer transition-all ${
             regMode === "has_his" ? "is-selected" : ""
           }`}
@@ -165,7 +179,7 @@ export default function RegisterPage() {
             type="radio"
             name="regMode"
             checked={regMode === "has_his"}
-            onChange={() => setRegMode("has_his")}
+            onChange={() => handleSwitchRegMode("has_his")}
             className="h-4 w-4 text-[var(--base-brand-blue)] mt-1"
           />
           <div>

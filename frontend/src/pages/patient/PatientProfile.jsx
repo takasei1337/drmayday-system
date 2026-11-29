@@ -41,12 +41,18 @@ export default function PatientProfile() {
         if (cancelled) return;
 
         const addrParts = [p.hamlet_address, p.commune_address, p.city_address].filter(Boolean);
+        const normGenderLabel =
+          p.gioi_tinh === "Nam" || p.gender === "Nam" || p.gender === "male"
+            ? "Nam"
+            : p.gender === "other" || p.gender === "Khác"
+            ? "Khác"
+            : "Nữ";
         setProfile({
           user_id: p.user_id ?? stored.user_id ?? null,
           full_name: p.full_name || stored.full_name || "",
           phone: p.phone || stored.phone || "",
-          gender: p.gioi_tinh === "Nam" || p.gender === "Nam" ? "Nam" : "Nữ",
-          dob: p.date_of_birth || "",
+          gender: normGenderLabel,
+          dob: p.date_of_birth || (p.year_of_birth ? `${p.year_of_birth}-01-01` : ""),
           ma_his: p.ma_his || stored.ma_his || "",
           bhyt: p.health_insurance_number || "",
           address: addrParts.join(", ") || p.city_address || "",
@@ -93,7 +99,12 @@ export default function PatientProfile() {
     try {
       const payload = {
         full_name: profile.full_name.trim(),
-        gender: profile.gender === "Nam" ? "Nam" : "Nu",
+        gender:
+          profile.gender === "Nam"
+            ? "male"
+            : profile.gender === "Khác"
+            ? "other"
+            : "female",
         city_address: profile.address.trim() || null,
         next_of_kin_name: profile.emergency_contact.trim() || null,
       };
@@ -261,6 +272,7 @@ export default function PatientProfile() {
                 >
                   <option value="Nữ">Nữ</option>
                   <option value="Nam">Nam</option>
+                  <option value="Khác">Khác</option>
                 </select>
               </div>
 
