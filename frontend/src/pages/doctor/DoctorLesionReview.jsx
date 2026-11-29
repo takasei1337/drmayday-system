@@ -17,7 +17,7 @@ const MILESTONE_META = {
     fallbackDesc: "Các nốt sẩn kết tụ thành mảng phù nề lớn, ngứa dữ dội",
     fallbackUrl: "/images/clinic/clinic-examination.jpg",
   },
-  normal: {
+  resolved: {
     label: "3. Thuyên giảm",
     tag: "base-tag-positive",
     fallbackDesc: "Nốt sẩn nhạt dần và lặn hoàn toàn không để lại vết thâm",
@@ -135,10 +135,12 @@ export default function DoctorLesionReview() {
     toast.success("Đã lưu kết quả đối chiếu tổn thương vào hồ sơ lâm sàng!");
   };
 
-  const orderedMilestones = ["start", "peak", "normal"];
+  const orderedMilestones = ["start", "peak", "resolved"];
   const stageCards = orderedMilestones.map((ms) => {
     const meta = MILESTONE_META[ms];
-    const found = photos.find((p) => p.milestone === ms);
+    const found = photos.find(
+      (p) => p.milestone === ms || (ms === "resolved" && (p.milestone === "normal" || p.milestone === "fading"))
+    );
     return {
       milestone: ms,
       meta,
@@ -246,7 +248,7 @@ export default function DoctorLesionReview() {
                           {r.phone || "—"}
                         </td>
                         <td className="hidden xl:table-cell text-xs text-gray-700 whitespace-nowrap">
-                          {r.gender === "female" || r.raw_gender === "Nu" ? "Nữ" : "Nam"}
+                          {["female", "nu", "nữ"].includes(String(r.raw_gender || r.gender || "").toLowerCase()) ? "Nữ" : "Nam"}
                         </td>
                         <td className="hidden md:table-cell whitespace-nowrap">
                           <span
@@ -420,6 +422,66 @@ export default function DoctorLesionReview() {
               </div>
             ))}
           </div>
+
+          {/* Tất cả ảnh bệnh nhân đã tải lên (tránh ẩn ảnh thứ 2+ cùng mốc) */}
+          {photos.length > 0 && (
+            <div className="base-card p-5 space-y-4 rounded-lg">
+              <div className="flex items-center justify-between pb-2 border-b border-[var(--base-border-opaque)]">
+                <h3 className="text-sm font-bold text-gray-900">
+                  Tất cả ảnh tổn thương bệnh nhân đã gửi ({photos.length})
+                </h3>
+                <span className="text-xs text-gray-500">Hiển thị đầy đủ theo thời gian chụp</span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {photos.map((p) => {
+                  const msKey = p.milestone === "normal" || p.milestone === "fading" ? "resolved" : p.milestone || "start";
+                  const msMeta = MILESTONE_META[msKey] || MILESTONE_META.start;
+                  return (
+                    <div key={p.photo_id} className="border border-[var(--base-border-opaque)] rounded-lg overflow-hidden flex flex-col justify-between bg-white">
+                      <div>
+                        <div className="relative aspect-4/3 bg-gray-100 overflow-hidden">
+                          <img
+                            src={p.attachment?.file_url || p.annotated_url || msMeta.fallbackUrl}
+                            alt={msMeta.label}
+                            className="w-full h-full object-cover"
+                            onError={(e) => { e.target.src = msMeta.fallbackUrl; }}
+                          />
+                          {p.hives_count !== null && p.hives_count !== undefined && (
+                            <span className="absolute bottom-2 left-2 base-tag base-tag-info text-xs font-mono font-bold bg-white/95">
+                              AI: {p.hives_count} sẩn • AUAS {p.local_auas ?? 0}
+                            </span>
+                          )}
+                        </div>
+                        <div className="p-3 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`base-tag text-[11px] font-bold ${msMeta.tag}`}>{msMeta.label}</span>
+                            <span className="text-[11px] font-mono text-gray-500">
+                              {p.taken_at ? new Date(p.taken_at).toLocaleString("vi-VN") : "—"}
+                            </span>
+                          </div>
+                          <p className="text-xs font-semibold text-gray-800">{p.body_part || "Vùng da tổn thương"}</p>
+                          {p.itch_score !== null && p.itch_score !== undefined && (
+                            <p className="text-xs font-mono text-gray-500">Ngứa NRS: <strong>{p.itch_score}/10</strong></p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="p-3 pt-0">
+                        <button
+                          type="button"
+                          disabled={runningAiId === p.photo_id}
+                          onClick={() => handleRunAi(p.photo_id)}
+                          className="base-btn base-btn-secondary w-full text-xs font-bold justify-center cursor-pointer"
+                        >
+                          <span className="isax icon-magicpen text-sm"></span>
+                          <span>{runningAiId === p.photo_id ? "Đang chạy AI..." : "Chạy lại phân tích AI"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Đánh Giá Chuyên Môn Của Bác Sĩ */}
           <div className="base-card p-6 space-y-4 rounded-lg">

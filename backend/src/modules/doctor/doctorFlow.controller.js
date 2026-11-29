@@ -4,6 +4,20 @@ const { sheetSuccess, handleControllerError } = require('../../common/response')
 const { createAppError, parsePositiveIntId } = require('../patient/patient.helpers');
 const patientService = require('../patient/patient.service');
 const patientFlowService = require('../patient/patientFlow.service');
+const notificationsService = require('../notifications/notifications.service');
+
+function formatLocalYmd(val) {
+  if (!val) return null;
+  if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}/.test(val.trim())) {
+    return val.trim().slice(0, 10);
+  }
+  const d = val instanceof Date ? val : new Date(val);
+  if (Number.isNaN(d.getTime())) return null;
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
 
 /**
  * Controller điều phối các API màn hình Bác sĩ (Queue, Lab Requests/Results, Prescriptions)
@@ -28,7 +42,9 @@ class DoctorFlowController {
       const hsRes = await db.query(
         `SELECT hs.ma_ho_so, hs.ma_benh_nhan, hs.loai_benh_an, hs.trang_thai,
                 hs.chan_doan_ban_dau_phong_kham, hs.thoi_diem_kham_lan_dau,
-                ng.ho_ten AS patient_name, ng.so_dien_thoai AS phone, ng.ngay_sinh AS patient_dob,
+                ng.ho_ten AS patient_name, ng.so_dien_thoai AS phone,
+                ng.gioi_tinh AS raw_gender, ng.ngay_sinh AS patient_dob,
+                bn.bhyt_so_the AS bhyt,
                 (SELECT COALESCE(SUM(u.diem_uas_ngay), 0)::INT
                  FROM public.nhatkyuashangngay u
                  WHERE u.ma_ho_so_man = hs.ma_ho_so) AS uas7_total
@@ -64,13 +80,18 @@ class DoctorFlowController {
       const items = hsRes.rows.map((r) => {
         const meta = metaMap.get(Number(r.ma_ho_so));
         const assignedDocId = meta?.assignedDoctorId ? Number(meta.assignedDoctorId) : null;
+        const dobYmd = formatLocalYmd(r.patient_dob);
         return {
           medical_record_id: String(r.ma_ho_so),
           record_code: `HS-${r.ma_ho_so}`,
           patient_id: String(r.ma_benh_nhan),
           patient_name: r.patient_name,
           phone: r.phone || '',
+          gender: r.raw_gender === 'Nu' ? 'female' : r.raw_gender === 'Nam' ? 'male' : null,
+          raw_gender: r.raw_gender || null,
+          date_of_birth: dobYmd,
           patient_dob: r.patient_dob || null,
+          bhyt: r.bhyt || null,
           loai_benh_an: r.loai_benh_an,
           clinical_type: r.loai_benh_an === 'CAP' ? 'acute' : 'chronic',
           diagnosis: r.chan_doan_ban_dau_phong_kham || meta?.doctorConclusion || null,
@@ -124,6 +145,19 @@ class DoctorFlowController {
         xet_nghiem_khac: tests.join(', '),
         can_lam_sang_khac_ghi_ro: req.body?.note || null,
       });
+      const patientUid = await patientFlowService._getAccountIdByPatientId(
+        (await patientFlowService._getRecordOrThrow(rid, req.user)).ma_benh_nhan
+      );
+      if (patientUid) {
+        notificationsService
+          .sendSystemNotification(patientUid, {
+            title: `Chỉ định cận lâm sàng mới (HS-${rid})`,
+            message: `Bác sĩ đã chỉ định xét nghiệm: ${tests.join(', ')}`,
+            type: 'DOCTOR',
+            data: { medical_record_id: String(rid) },
+          })
+          .catch(() => null);
+      }
       return sheetSuccess(res, data, 'Phát phiếu chỉ định xét nghiệm thành công', 201);
     } catch (err) {
       return handleControllerError(res, next, err);
@@ -180,13 +214,29 @@ class DoctorFlowController {
       }
 
       const refreshed = await db.query(
-        `SELECT k.*, m.eo, m.anti_tpo, m.tsh
+        `SELECT k.*, m.eo, m.anti_tpo, m.tsh, pk.ma_ho_so
          FROM public.ketquacanlamsang k
          LEFT JOIN public.ketquacanlamsangman m ON m.ma_ket_qua_can_lam_sang = k.ma_ket_qua_can_lam_sang
+         LEFT JOIN public.phienkham pk ON pk.ma_phien_kham = k.ma_phien_kham
          WHERE k.ma_ket_qua_can_lam_sang = $1`,
         [labId]
       );
-      return sheetSuccess(res, refreshed.rows[0], 'Cập nhật kết quả cận lâm sàng thành công');
+      const labRow = refreshed.rows[0];
+      if (labRow?.ma_ho_so) {
+        const hs = await patientFlowService._getRecordOrThrow(labRow.ma_ho_so, req.user).catch(() => null);
+        const patientUid = hs ? await patientFlowService._getAccountIdByPatientId(hs.ma_benh_nhan) : null;
+        if (patientUid) {
+          notificationsService
+            .sendSystemNotification(patientUid, {
+              title: `Đã có kết quả xét nghiệm LAB-#${labId}`,
+              message: `Kết quả cận lâm sàng cho hồ sơ HS-${labRow.ma_ho_so} đã được bác sĩ cập nhật.`,
+              type: 'DOCTOR',
+              data: { medical_record_id: String(labRow.ma_ho_so), lab_result_id: String(labId) },
+            })
+            .catch(() => null);
+        }
+      }
+      return sheetSuccess(res, labRow, 'Cập nhật kết quả cận lâm sàng thành công');
     } catch (err) {
       return handleControllerError(res, next, err);
     }
@@ -196,6 +246,19 @@ class DoctorFlowController {
     try {
       const payload = { ...(req.body || {}), medical_record_id: req.params.id };
       const data = await patientFlowService.createPrescription(req.user, payload);
+      const rid = parsePositiveIntId(req.params.id, 'medical_record_id');
+      const hs = await patientFlowService._getRecordOrThrow(rid, req.user).catch(() => null);
+      const patientUid = hs ? await patientFlowService._getAccountIdByPatientId(hs.ma_benh_nhan) : null;
+      if (patientUid) {
+        notificationsService
+          .sendSystemNotification(patientUid, {
+            title: `Đơn thuốc mới (HS-${rid})`,
+            message: `Bác sĩ đã kê đơn thuốc điều trị cho hồ sơ HS-${rid}. Vui lòng kiểm tra hướng dẫn dùng thuốc.`,
+            type: 'PRESCRIPTION',
+            data: { medical_record_id: String(rid) },
+          })
+          .catch(() => null);
+      }
       return sheetSuccess(res, data, 'Tạo đơn thuốc thành công', 201);
     } catch (err) {
       return handleControllerError(res, next, err);

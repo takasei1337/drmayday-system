@@ -36,6 +36,7 @@ export default function DoctorPrescription() {
   const [prescriptions, setPrescriptions] = useState([]);
   const [rxSavedOnce, setRxSavedOnce] = useState(false);
   const [pastRecords, setPastRecords] = useState([]);
+  const [latestUct, setLatestUct] = useState(null);
 
   const [newDrug, setNewDrug] = useState({
     name: "",
@@ -102,14 +103,22 @@ export default function DoctorPrescription() {
 
     async function loadClinicalDetails() {
       try {
-        const [rxRes, histRes] = await Promise.all([
+        const [rxRes, histRes, uctRes] = await Promise.all([
           apiClient.get(`/prescriptions/${record.medical_record_id}`).catch(() => ({ data: [] })),
           apiClient
             .get(`/doctor/patients/${record.patient_id}/history`)
             .catch(() => ({ data: [] })),
+          apiClient
+            .get("/clinical-surveys/uct", {
+              params: { patient_id: record.patient_id },
+              silent: true,
+            })
+            .catch(() => ({ data: [] })),
         ]);
 
         if (cancelled) return;
+        const uctList = Array.isArray(uctRes.data) ? uctRes.data : [];
+        setLatestUct(uctList[0] || null);
 
         const rxHeaders = Array.isArray(rxRes.data) ? rxRes.data : [];
         const flatItems = [];
@@ -378,7 +387,7 @@ export default function DoctorPrescription() {
                           {r.phone || "—"}
                         </td>
                         <td className="hidden xl:table-cell text-xs text-gray-700 whitespace-nowrap">
-                          {r.gender === "female" || r.raw_gender === "Nu" ? "Nữ" : "Nam"}
+                          {["female", "nu", "nữ"].includes(String(r.raw_gender || r.gender || "").toLowerCase()) ? "Nữ" : "Nam"}
                         </td>
                         <td className="hidden md:table-cell whitespace-nowrap">
                           <span
@@ -477,9 +486,18 @@ export default function DoctorPrescription() {
                       {record.record_code}
                     </span>
                     <span className="base-tag base-tag-info font-bold text-xs">
-                      {record.gender === "female" || record.raw_gender === "Nu" ? "Nữ" : "Nam"} •{" "}
+                      {["female", "nu", "nữ"].includes(String(record.raw_gender || record.gender || "").toLowerCase()) ? "Nữ" : "Nam"} •{" "}
                       {computeAge(record.date_of_birth)} tuổi
                     </span>
+                    {latestUct && (
+                      <span
+                        className={`base-tag font-mono text-xs font-bold ${
+                          Number(latestUct.score_uct) >= 12 ? "base-tag-positive" : "base-tag-warning"
+                        }`}
+                      >
+                        UCT: {latestUct.score_uct}/16
+                      </span>
+                    )}
                     <span
                       className={`base-tag text-xs font-bold ${
                         record.status === "completed"

@@ -131,7 +131,7 @@ function expandLabRows(dbRows) {
       });
     }
 
-    if (!pushedQuant || row.xet_nghiem_khac) {
+    if (!pushedQuant) {
       displayRows.push({
         key: `${labId}-order`,
         labId,
@@ -407,7 +407,7 @@ export default function DoctorLabRequests() {
                           {r.phone || "—"}
                         </td>
                         <td className="hidden xl:table-cell text-xs text-gray-700 whitespace-nowrap">
-                          {r.gender === "female" || r.raw_gender === "Nu" ? "Nữ" : "Nam"}
+                          {["female", "nu", "nữ"].includes(String(r.raw_gender || r.gender || "").toLowerCase()) ? "Nữ" : "Nam"}
                         </td>
                         <td className="hidden xl:table-cell text-xs text-gray-700 max-w-xs truncate">
                           {r.diagnosis || "Chưa có chẩn đoán sơ bộ"}
