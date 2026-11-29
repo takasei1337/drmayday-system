@@ -106,6 +106,7 @@ export default function AdminNotifications() {
       // Ignore
     }
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+    window.dispatchEvent(new Event("notifications:updated"));
     toast.success("Đã ghi nhận toàn bộ thông báo hệ thống");
   };
 
@@ -119,6 +120,7 @@ export default function AdminNotifications() {
       setNotifications((prev) =>
         prev.map((item) => (item.id === n.id ? { ...item, unread: false } : item))
       );
+      window.dispatchEvent(new Event("notifications:updated"));
     }
   };
 

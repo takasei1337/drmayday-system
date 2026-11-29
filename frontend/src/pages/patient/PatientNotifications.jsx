@@ -116,6 +116,7 @@ export default function PatientNotifications() {
       // Ignore
     }
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+    window.dispatchEvent(new Event("notifications:updated"));
     toast.success("Đã đánh dấu đã đọc tất cả");
   };
 
@@ -129,6 +130,7 @@ export default function PatientNotifications() {
       setNotifications((prev) =>
         prev.map((item) => (item.id === n.id ? { ...item, unread: false } : item))
       );
+      window.dispatchEvent(new Event("notifications:updated"));
     }
   };
 

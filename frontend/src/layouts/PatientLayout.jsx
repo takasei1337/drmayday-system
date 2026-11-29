@@ -51,40 +51,45 @@ export default function PatientLayout() {
 
   useEffect(() => {
     let cancelled = false;
-    apiClient
-      .get("/notifications", { silent: true })
-      .then((res) => {
-        if (cancelled) return;
-        const rawList = Array.isArray(res.data) ? res.data : res.data?.items || [];
-        const items = rawList.map((n) => ({
-          id: n.id,
-          title: n.title,
-          desc: n.body || n.message,
-          time: formatNotifTime(n.created_at),
-          unread: !(String(n.is_read) === "1" || n.is_read === true),
-          icon:
-            n.type === "UAS7"
-              ? "icon-clock"
-              : n.type === "PRESCRIPTION" || n.type === "VISIT_COMPLETED"
-              ? "icon-health"
-              : "icon-notification",
-          link:
-            n.type === "UAS7"
-              ? "/patient/uas7"
-              : n.type === "LESION"
-              ? "/patient/lesions"
-              : "/patient/profile",
-        }));
-        setNotifications(items);
-        const unread = res.data?.unread_count !== undefined
-          ? Number(res.data.unread_count)
-          : items.filter((i) => i.unread).length;
-        setUnreadCount(unread);
-      })
-      .catch(() => {});
+    const syncNotifs = () => {
+      apiClient
+        .get("/notifications", { silent: true })
+        .then((res) => {
+          if (cancelled) return;
+          const rawList = Array.isArray(res.data) ? res.data : res.data?.items || [];
+          const items = rawList.map((n) => ({
+            id: n.id,
+            title: n.title,
+            desc: n.body || n.message,
+            time: formatNotifTime(n.created_at),
+            unread: !(String(n.is_read) === "1" || n.is_read === true),
+            icon:
+              n.type === "UAS7"
+                ? "icon-clock"
+                : n.type === "PRESCRIPTION" || n.type === "VISIT_COMPLETED"
+                ? "icon-health"
+                : "icon-notification",
+            link:
+              n.type === "UAS7"
+                ? "/patient/uas7"
+                : n.type === "LESION"
+                ? "/patient/lesions"
+                : "/patient/profile",
+          }));
+          setNotifications(items);
+          const unread = res.data?.unread_count !== undefined
+            ? Number(res.data.unread_count)
+            : items.filter((i) => i.unread).length;
+          setUnreadCount(unread);
+        })
+        .catch(() => {});
+    };
 
+    syncNotifs();
+    window.addEventListener("notifications:updated", syncNotifs);
     return () => {
       cancelled = true;
+      window.removeEventListener("notifications:updated", syncNotifs);
     };
   }, [location.pathname]);
 

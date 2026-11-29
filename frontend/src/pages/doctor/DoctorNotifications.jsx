@@ -109,6 +109,7 @@ export default function DoctorNotifications() {
       // Ignore
     }
     setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+    window.dispatchEvent(new Event("notifications:updated"));
     toast.success("Đã ghi nhận toàn bộ thông báo lâm sàng");
   };
 
@@ -122,6 +123,7 @@ export default function DoctorNotifications() {
       setNotifications((prev) =>
         prev.map((item) => (item.id === n.id ? { ...item, unread: false } : item))
       );
+      window.dispatchEvent(new Event("notifications:updated"));
     }
   };
 

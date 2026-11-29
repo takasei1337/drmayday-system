@@ -48,20 +48,25 @@ export default function DoctorLayout() {
       })
       .catch(() => {});
 
-    apiClient
-      .get("/notifications", { silent: true })
-      .then((res) => {
-        if (cancelled) return;
-        const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
-        const unread = res.data?.unread_count !== undefined
-          ? Number(res.data.unread_count)
-          : list.filter((n) => String(n.is_read) === "0" || n.is_read === false).length;
-        setUnreadCount(unread);
-      })
-      .catch(() => {});
+    const syncNotifs = () => {
+      apiClient
+        .get("/notifications", { silent: true })
+        .then((res) => {
+          if (cancelled) return;
+          const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
+          const unread = res.data?.unread_count !== undefined
+            ? Number(res.data.unread_count)
+            : list.filter((n) => String(n.is_read) === "0" || n.is_read === false).length;
+          setUnreadCount(unread);
+        })
+        .catch(() => {});
+    };
 
+    syncNotifs();
+    window.addEventListener("notifications:updated", syncNotifs);
     return () => {
       cancelled = true;
+      window.removeEventListener("notifications:updated", syncNotifs);
     };
   }, [location.pathname]);
 

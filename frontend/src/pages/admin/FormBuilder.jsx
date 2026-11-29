@@ -88,7 +88,7 @@ export default function FormBuilder() {
       const details = await Promise.all(
         rawList.map((item) =>
           apiClient
-            .get(`/templates/${item.code_template || item.id}`)
+            .get(`/templates/${encodeURIComponent(item.code_template || item.id)}`, { silent: true })
             .then((r) => normalizeTemplate(r.data || item))
             .catch(() => normalizeTemplate(item))
         )
