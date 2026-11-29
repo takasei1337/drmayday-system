@@ -21,20 +21,19 @@ export default function ScreeningForm() {
   const [uct3, setUct3] = useState(3); // 0 - 4
   const [uct4, setUct4] = useState(3); // 0 - 4
   const [submittingUct, setSubmittingUct] = useState(false);
-  const [uctHistory, setUctHistory] = useState([
-    {
-      date: "01/11/2026",
-      score: 13,
-      evaluation: "Kiểm soát tốt",
-      doctorNotes: "Tiếp tục duy trì liều Fexofenadine 180mg",
-    },
-    {
-      date: "15/10/2026",
-      score: 8,
-      evaluation: "Chưa kiểm soát tốt",
-      doctorNotes: "Tăng liều kháng histamine thế hệ 2",
-    },
-  ]);
+  const [uctHistory, setUctHistory] = useState([]);
+
+  const mapUctRows = (rows) =>
+    (Array.isArray(rows) ? rows : []).map((item) => {
+      const score = Number(item.score_uct ?? 0);
+      return {
+        id: item.id,
+        date: item.created_at ? new Date(item.created_at).toLocaleDateString("vi-VN") : "—",
+        score,
+        evaluation: score >= 12 ? "Kiểm soát tốt" : "Chưa kiểm soát tốt",
+        doctorNotes: item.doctor_notes || "Đang chờ Bác sĩ duyệt trong ca khám tới",
+      };
+    });
 
   const currentUctScore = uct1 + uct2 + uct3 + uct4;
 
@@ -60,12 +59,14 @@ export default function ScreeningForm() {
 
     async function checkState() {
       try {
-        const [profRes, histRes] = await Promise.all([
+        const [profRes, histRes, uctRes] = await Promise.all([
           apiClient.get("/profile", { silent: true }).catch(() => ({ data: {} })),
           apiClient.get("/medical_records", { silent: true }).catch(() => ({ data: [] })),
+          apiClient.get("/clinical-surveys/uct", { silent: true }).catch(() => ({ data: [] })),
         ]);
 
         if (cancelled) return;
+        setUctHistory(mapUctRows(uctRes.data));
 
         let stored = {};
         try {
@@ -110,19 +111,16 @@ export default function ScreeningForm() {
         score_uct: currentUctScore,
         answers: { uct1, uct2, uct3, uct4 },
       });
-    } catch {
-      // Mock lưu lịch sử
+      const uctRes = await apiClient
+        .get("/clinical-surveys/uct", { silent: true })
+        .catch(() => ({ data: [] }));
+      setUctHistory(mapUctRows(uctRes.data));
+      toast.success("Đã gửi kết quả đánh giá UCT cho Bác sĩ phụ trách");
+    } catch (err) {
+      toast.error(err.message || "Không thể lưu kết quả khảo sát UCT");
+    } finally {
+      setSubmittingUct(false);
     }
-
-    const newEntry = {
-      date: new Date().toLocaleDateString("vi-VN"),
-      score: currentUctScore,
-      evaluation: currentUctScore >= 12 ? "Kiểm soát tốt" : "Chưa kiểm soát tốt",
-      doctorNotes: "Đang chờ Bác sĩ duyệt trong ca khám tới",
-    };
-    setUctHistory([newEntry, ...uctHistory]);
-    toast.success("Đã gửi kết quả đánh giá UCT cho Bác sĩ phụ trách");
-    setSubmittingUct(false);
   };
 
   // Gửi wizard phân loại ban đầu
@@ -393,23 +391,29 @@ export default function ScreeningForm() {
                 Lịch sử khảo sát
               </h3>
               <div className="space-y-2.5">
-                {uctHistory.map((item, idx) => (
-                  <div key={idx} className="p-3 rounded-2xl bg-gray-50 border border-[var(--base-border-opaque)] text-xs">
-                    <div className="flex items-center justify-between font-semibold mb-1">
-                      <span className="text-gray-900 font-mono">{item.date}</span>
-                      <span
-                        className={`font-mono px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                          item.score >= 12
-                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                            : "bg-amber-100 text-amber-800 border border-amber-200"
-                        }`}
-                      >
-                        {item.score}/16 điểm • {item.evaluation}
-                      </span>
+                {uctHistory.length === 0 ? (
+                  <p className="text-xs text-gray-500 italic">
+                    Chưa có lịch sử khảo sát UCT nào.
+                  </p>
+                ) : (
+                  uctHistory.map((item, idx) => (
+                    <div key={item.id || idx} className="p-3 rounded-2xl bg-gray-50 border border-[var(--base-border-opaque)] text-xs">
+                      <div className="flex items-center justify-between font-semibold mb-1">
+                        <span className="text-gray-900 font-mono">{item.date}</span>
+                        <span
+                          className={`font-mono px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                            item.score >= 12
+                              ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                              : "bg-amber-100 text-amber-800 border border-amber-200"
+                          }`}
+                        >
+                          {item.score}/16 điểm • {item.evaluation}
+                        </span>
+                      </div>
+                      <p className="text-xs text-gray-600">{item.doctorNotes}</p>
                     </div>
-                    <p className="text-xs text-gray-600">{item.doctorNotes}</p>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </div>

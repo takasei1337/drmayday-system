@@ -15,12 +15,13 @@ const LOCATION_LABELS = {
 const MILESTONE_MAP = {
   onset: { db: "start", label: "1. Khởi phát" },
   peak: { db: "peak", label: "2. Đỉnh điểm" },
-  remission: { db: "normal", label: "3. Thuyên giảm" },
+  remission: { db: "resolved", label: "3. Thuyên giảm" },
 };
 
 function dbMilestoneToLabel(m) {
   if (m === "start") return "1. Khởi phát";
   if (m === "peak") return "2. Đỉnh điểm";
+  if (m === "fading") return "3. Thoái lui";
   return "3. Thuyên giảm";
 }
 
@@ -46,40 +47,51 @@ export default function LesionTracker({ embedded = false }) {
       const episodes = Array.isArray(epRes.data) ? epRes.data : [];
 
       const collected = [];
+      const seenPhotoIds = new Set();
       for (const ep of episodes) {
-        const locRes = await apiClient
-          .get(`/lesion-locations/episode/${ep.episode_id}`, { silent: true })
-          .catch(() => ({ data: [] }));
+        const [locRes, epPhotosRes] = await Promise.all([
+          apiClient.get(`/lesion-locations/episode/${ep.episode_id}`, { silent: true }).catch(() => ({ data: [] })),
+          apiClient.get(`/lesion-photos`, { params: { episode_id: ep.episode_id }, silent: true }).catch(() => ({ data: [] })),
+        ]);
         const locs = Array.isArray(locRes.data) ? locRes.data : [];
+        const pushPhoto = (p, bodyPart, locNote) => {
+          if (!p || seenPhotoIds.has(String(p.photo_id))) return;
+          seenPhotoIds.add(String(p.photo_id));
+          collected.push({
+            id: p.photo_id,
+            phase_label: dbMilestoneToLabel(p.milestone),
+            date: p.taken_at
+              ? new Date(p.taken_at).toLocaleString("vi-VN", {
+                  day: "2-digit",
+                  month: "2-digit",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : "—",
+            location: bodyPart || "Vùng da tổn thương",
+            url:
+              p.annotated_url ||
+              p.attachment?.file_url ||
+              "/images/clinic/clinic-urticaria-rash.jpg",
+            notes:
+              locNote ||
+              ep.description ||
+              "Ảnh chụp đối chiếu tiến triển lâm sàng 3 mốc",
+            hives_count: p.hives_count !== null && p.hives_count !== undefined ? Number(p.hives_count) : null,
+            local_auas: p.local_auas !== null && p.local_auas !== undefined ? Number(p.local_auas) : null,
+            itch_score: p.itch_score !== null && p.itch_score !== undefined ? Number(p.itch_score) : null,
+          });
+        };
         for (const loc of locs) {
           const pList = Array.isArray(loc.photos) ? loc.photos : [];
           for (const p of pList) {
-            collected.push({
-              id: p.photo_id,
-              phase_label: dbMilestoneToLabel(p.milestone),
-              date: p.taken_at
-                ? new Date(p.taken_at).toLocaleString("vi-VN", {
-                    day: "2-digit",
-                    month: "2-digit",
-                    year: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })
-                : "—",
-              location: loc.body_part || "Vùng da tổn thương",
-              url:
-                p.annotated_url ||
-                p.attachment?.file_url ||
-                "/images/clinic/clinic-urticaria-rash.jpg",
-              notes:
-                loc.context_other ||
-                ep.description ||
-                "Ảnh chụp đối chiếu tiến triển lâm sàng 3 mốc",
-              hives_count: p.hives_count !== null && p.hives_count !== undefined ? Number(p.hives_count) : null,
-              local_auas: p.local_auas !== null && p.local_auas !== undefined ? Number(p.local_auas) : null,
-              itch_score: p.itch_score !== null && p.itch_score !== undefined ? Number(p.itch_score) : null,
-            });
+            pushPhoto(p, loc.body_part, loc.context_other);
           }
+        }
+        const epPhotos = Array.isArray(epPhotosRes.data) ? epPhotosRes.data : [];
+        for (const p of epPhotos) {
+          pushPhoto(p, "Vùng da tổn thương", ep.description);
         }
       }
 
@@ -130,25 +142,46 @@ export default function LesionTracker({ embedded = false }) {
 
     setUploading(true);
     try {
-      // 1. Upload file vào bảng `tepdinhkem`
+      // 0. Lấy hồ sơ bệnh án đang hoạt động để gắn đợt tổn thương & tệp đính kèm
+      const recRes = await apiClient.get("/medical_records", { silent: true }).catch(() => ({ data: [] }));
+      const recList = Array.isArray(recRes.data)
+        ? recRes.data
+        : Array.isArray(recRes.data?.items)
+        ? recRes.data.items
+        : [];
+      const activeRec =
+        recList.find((r) => r.status !== "completed" && r.status !== "cancelled") || recList[0] || null;
+      const activeRecordId = activeRec?.medical_record_id || activeRec?.id || null;
+
+      if (!activeRecordId) {
+        toast.error("Vui lòng hoàn thành Sàng lọc ban đầu để tạo hồ sơ bệnh án trước khi tải ảnh tổn thương!");
+        return;
+      }
+
+      // 1. Upload file vào bảng `tepdinhkem` & Sub DB
       const formData = new FormData();
       formData.append("file", selectedFile);
       formData.append("purpose", "LESION_PHOTO");
+      formData.append("medical_record_id", String(activeRecordId));
       if (notes.trim()) {
         formData.append("description", notes.trim());
       }
 
       const upRes = await apiClient.post("/image-attachments/upload", formData);
-      const attachmentId = upRes.data?.attachment_id;
+      const attachmentId = upRes.data?.attachment_id || upRes.data?.id;
+      if (!attachmentId) {
+        throw new Error("Tải tệp lên thành công nhưng thiếu mã tệp đính kèm");
+      }
 
       // 2. Lấy hoặc khởi tạo đợt tổn thương đang hoạt động (`dottonthuongda`)
       let episodeId = null;
-      const myEpRes = await apiClient.get("/lesion-episodes/my").catch(() => ({ data: [] }));
+      const myEpRes = await apiClient.get("/lesion-episodes/my", { silent: true }).catch(() => ({ data: [] }));
       const epList = Array.isArray(myEpRes.data) ? myEpRes.data : [];
       if (epList.length > 0) {
         episodeId = epList[0].episode_id;
       } else {
         const createdEp = await apiClient.post("/lesion-episodes", {
+          medical_record_id: Number(activeRecordId),
           name: `Đợt tổn thương ngày ${new Date().toLocaleDateString("vi-VN")}`,
           description: notes.trim() || "Theo dõi tổn thương sẩn phù 3 mốc",
         });
@@ -164,14 +197,14 @@ export default function LesionTracker({ embedded = false }) {
         (l) => l.body_part === bodyPartLabel
       );
 
-      let locationId = existingLoc?.location_id || null;
+      let locationId = existingLoc?.lesion_location_id || existingLoc?.location_id || null;
       if (!locationId) {
         const createdLoc = await apiClient.post("/lesion-locations", {
           episode_id: Number(episodeId),
           body_part: bodyPartLabel,
           context_other: notes.trim() || null,
         });
-        locationId = createdLoc.data?.location_id;
+        locationId = createdLoc.data?.lesion_location_id || createdLoc.data?.location_id;
       }
 
       // 4. Lưu bản ghi ảnh chụp 3 mốc (`anhchuptonthuong`)
@@ -181,7 +214,7 @@ export default function LesionTracker({ embedded = false }) {
         location_id: Number(locationId),
         attachment_id: Number(attachmentId),
         milestone: milestoneDb,
-        itch_score: itchScore,
+        itch_score: String(itchScore),
       });
       const photoId = photoRes.data?.photo_id;
 

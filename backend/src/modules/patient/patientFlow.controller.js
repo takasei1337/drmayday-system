@@ -358,7 +358,7 @@ class PatientFlowController {
 
   async getUctSurveys(req, res, next) {
     try {
-      const data = await patientFlowService.getUctSurveys(req.user);
+      const data = await patientFlowService.getUctSurveys(req.user, req.query);
       return sheetSuccess(res, data, 'Lấy lịch sử khảo sát UCT thành công');
     } catch (err) {
       return handleErr(res, next, err);

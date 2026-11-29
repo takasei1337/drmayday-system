@@ -240,11 +240,10 @@ export default function PatientDashboard() {
                 Bệnh án gần nhất
               </div>
               <div className="text-xl font-bold font-mono text-[var(--color-primary-600)]">
-                {recentRecord?.record_code || "BA-2026-0006"}
+                {recentRecord?.record_code || "Chưa có mã BA"}
               </div>
               <p className="text-xs text-[var(--color-text-muted)] line-clamp-1">
-                {recentRecord?.diagnosis ||
-                  "Mày đay mạn tính tự phát (CSU)"}
+                {recentRecord?.diagnosis || "Chưa có hồ sơ bệnh án"}
               </p>
             </div>
 

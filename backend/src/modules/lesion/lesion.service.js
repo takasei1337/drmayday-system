@@ -154,6 +154,11 @@ class LesionService {
     const hivesCount = preset.hives === 0 ? 0 : preset.hives + jitter;
     const auasScore = preset.hives === 0 ? 0 : Number((preset.auas + jitter * 0.2).toFixed(1));
 
+    await db.query(
+      'UPDATE public.anhchuptonthuong SET so_luong_not_san = $1, chi_so_auas_cuc_bo = $2 WHERE ma_anh = $3',
+      [hivesCount, auasScore, pid]
+    );
+
     return {
       photo_id: String(pid),
       milestone: row.moc_tien_trien || 'start',

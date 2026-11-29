@@ -5,6 +5,7 @@ const prisma = require('../../config/prisma');
 const { supabase, bucketName, isConfigured } = require('../../config/supabase');
 const patientService = require('./patient.service');
 const templateSeed = require('./templateSeed.service');
+const notificationsService = require('../notifications/notifications.service');
 const {
   createAppError,
   isStaffRole,
@@ -1110,6 +1111,7 @@ class PatientFlowService {
       const m = metaMap.get(Number(r.ma_ho_so));
       return {
         medical_record_id: Number(r.ma_ho_so),
+        record_code: `HS-${r.ma_ho_so}`,
         status: r.trang_thai,
         instructions: m?.doctorConclusion || r.chan_doan_ban_dau_phong_kham || null,
         created_at: r.thoi_diem_kham_lan_dau
@@ -1215,6 +1217,18 @@ class PatientFlowService {
         assignedDoctorId: doctorId ? BigInt(doctorId) : null,
       },
     });
+
+    const patientUid = await this._getAccountIdByPatientId(row.ma_benh_nhan);
+    if (patientUid) {
+      notificationsService
+        .sendSystemNotification(patientUid, {
+          title: `Bác sĩ đã tiếp nhận hồ sơ HS-${rid}`,
+          message: `Hồ sơ bệnh án HS-${rid} đã chuyển sang trạng thái Đang khám. Bạn có thể ghi nhận nhật ký UAS7/AAS hàng ngày.`,
+          type: 'DOCTOR',
+          data: { medical_record_id: String(rid) },
+        })
+        .catch(() => null);
+    }
 
     return {
       medical_record_id: rid,
@@ -2070,7 +2084,9 @@ class PatientFlowService {
     }
     maBenhNhan = await patientService.assertPatientAccess(user, maBenhNhan);
 
-    const scoreDate = String(data.score_date || data.ngay_theo_doi || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    const scoreDate = String(
+      data.score_date || data.ngay_theo_doi || this._formatDateYmd(new Date())
+    ).slice(0, 10);
     const hasAngioedema = Boolean(data.co_dot_sung_phu ?? data.has_angioedema ?? false);
 
     let maHoSoMan = data.ma_ho_so_man || data.medical_record_id || null;
@@ -2111,10 +2127,13 @@ class PatientFlowService {
       ]
     );
     const r = res.rows[0];
+    const dateYmd = this._formatDateYmd(r.ngay_theo_doi) || scoreDate;
     return {
       ...r,
       ma_nhat_ky_aas: Number(r.ma_nhat_ky_aas),
       ma_benh_nhan: Number(r.ma_benh_nhan),
+      ngay_theo_doi: dateYmd,
+      score_date: dateYmd,
     };
   }
 
@@ -2129,11 +2148,16 @@ class PatientFlowService {
       'SELECT * FROM public.nhatkyaashangngay WHERE ma_benh_nhan = $1 ORDER BY ngay_theo_doi DESC LIMIT 90',
       [maBenhNhan]
     );
-    const items = res.rows.map((r) => ({
-      ...r,
-      ma_nhat_ky_aas: Number(r.ma_nhat_ky_aas),
-      ma_benh_nhan: Number(r.ma_benh_nhan),
-    }));
+    const items = res.rows.map((r) => {
+      const dateYmd = this._formatDateYmd(r.ngay_theo_doi);
+      return {
+        ...r,
+        ma_nhat_ky_aas: Number(r.ma_nhat_ky_aas),
+        ma_benh_nhan: Number(r.ma_benh_nhan),
+        ngay_theo_doi: dateYmd,
+        score_date: dateYmd,
+      };
+    });
     const aas7 = items.slice(0, 7).reduce((s, i) => s + (Number(i.diem_aas_ngay) || 0), 0);
     const aas28 = items.slice(0, 28).reduce((s, i) => s + (Number(i.diem_aas_ngay) || 0), 0);
     return { ma_benh_nhan: maBenhNhan, summary: { aas7_score: aas7, aas28_score: aas28 }, items };
@@ -3041,6 +3065,7 @@ class PatientFlowService {
     const finalId = maTepDinhKem || anhSub.id;
     return {
       id: String(finalId),
+      attachment_id: String(finalId),
       user_id: String(user.ma_tai_khoan),
       medical_record_id: maHoSo > 0 ? String(maHoSo) : null,
       question_id: questionId,
@@ -4013,12 +4038,30 @@ class PatientFlowService {
     };
   }
 
-  async getUctSurveys(user) {
-    const uid = Number(user?.ma_tai_khoan);
-    if (!Number.isInteger(uid) || uid <= 0) {
+  async getUctSurveys(user, queryParams = {}) {
+    let targetUid = Number(user?.ma_tai_khoan);
+    if (!Number.isInteger(targetUid) || targetUid <= 0) {
       throw createAppError('Chưa xác thực tài khoản', 9998, 401);
     }
-    const prefix = `UCT_SURVEY:${uid}:`;
+
+    const rawPid = queryParams?.user_id !== undefined ? queryParams.user_id : queryParams?.patient_id;
+    if (rawPid !== undefined && rawPid !== null && rawPid !== '' && isStaffRole(user)) {
+      const parsedId = parsePositiveIntId(rawPid, 'patient_id');
+      const accChk = await db.query(
+        `SELECT tk.ma_tai_khoan FROM public.taikhoan tk
+         WHERE tk.ma_tai_khoan = $1 OR tk.ma_nguoi = $1
+         ORDER BY CASE WHEN tk.ma_tai_khoan = $1 THEN 0 ELSE 1 END
+         LIMIT 1`,
+        [parsedId]
+      );
+      if (accChk.rows[0]?.ma_tai_khoan) {
+        targetUid = Number(accChk.rows[0].ma_tai_khoan);
+      } else {
+        targetUid = parsedId;
+      }
+    }
+
+    const prefix = `UCT_SURVEY:${targetUid}:`;
     const rows = await prisma.testSubConnection.findMany({
       where: { ghiChu: { startsWith: prefix } },
       orderBy: { id: 'desc' },
