@@ -1,6 +1,10 @@
 const path = require('path');
 const dotenv = require('dotenv');
 
+if (!process.env.TZ) {
+  process.env.TZ = 'Asia/Ho_Chi_Minh';
+}
+
 // 1. Ưu tiên đọc file .env tổng ở thư mục gốc của hệ thống (drmayday-system/.env)
 const rootEnvPath = path.resolve(__dirname, '../../../.env');
 dotenv.config({ path: rootEnvPath });

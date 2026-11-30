@@ -1956,10 +1956,8 @@ class PatientFlowService {
   _formatDateYmd(val) {
     if (!val) return null;
     if (val instanceof Date) {
-      const y = val.getFullYear();
-      const m = String(val.getMonth() + 1).padStart(2, '0');
-      const d = String(val.getDate()).padStart(2, '0');
-      return `${y}-${m}-${d}`;
+      if (Number.isNaN(val.getTime())) return null;
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(val);
     }
     return String(val).slice(0, 10);
   }
