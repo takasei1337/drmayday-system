@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
 import Pagination from "../../components/common/Pagination";
-import { TabBar, Button, StatusBadge } from "../../components/ui";
+import { TabBar, Button, StatusBadge, getMedicalRecordStatusMeta } from "../../components/ui";
 import { UAS7_BANDS, getUas7Band } from "../../utils/uas7";
 
 function mapQueueRow(r) {
@@ -336,23 +336,16 @@ export default function DoctorQueue() {
                       {r.assigned_doctor_name}
                     </td>
                     <td className="whitespace-nowrap">
-                      <StatusBadge
-                        variant={
-                          r.status === "completed"
-                            ? "completed"
-                            : r.status === "in_progress"
-                            ? "in_progress"
-                            : "pending"
-                        }
-                        label={
-                          r.status === "completed"
-                            ? "Đã khám"
-                            : r.status === "in_progress"
-                            ? "Đang khám"
-                            : "Chờ khám"
-                        }
-                        dot
-                      />
+                      {(() => {
+                        const statusMeta = getMedicalRecordStatusMeta(r.status);
+                        return (
+                          <StatusBadge
+                            variant={statusMeta.variant}
+                            label={statusMeta.label}
+                            dot
+                          />
+                        );
+                      })()}
                     </td>
                     <td className="text-right whitespace-nowrap sticky-action-col">
                       {r.status === "pending" ? (

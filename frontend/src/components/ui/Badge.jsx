@@ -137,4 +137,19 @@ export function Badge({ label, children, className = '', style = {} }) {
   );
 }
 
+const MEDICAL_RECORD_STATUS_META = {
+  completed: { variant: 'completed', label: 'Đã khám' },
+  in_progress: { variant: 'in_progress', label: 'Đang khám' },
+  draft: { variant: 'inactive', label: 'Bản nháp' },
+  cancelled: { variant: 'cancelled', label: 'Đã hủy' },
+  pending: { variant: 'pending', label: 'Chờ khám' },
+};
+
+/**
+ * Map a backend medical record status code to StatusBadge variant and Vietnamese label.
+ */
+export function getMedicalRecordStatusMeta(status) {
+  return MEDICAL_RECORD_STATUS_META[status] || MEDICAL_RECORD_STATUS_META.pending;
+}
+
 export default StatusBadge;

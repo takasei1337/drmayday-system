@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import apiClient from "../../services/apiClient";
-import { StatusBadge } from "../../components/ui";
+import { StatusBadge, getMedicalRecordStatusMeta } from "../../components/ui";
 
 export default function AdminDashboard() {
   const [kpis, setKpis] = useState({
@@ -18,7 +18,7 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     let cancelled = false;
-    let remaining = 3;
+    let remaining = 4;
     const doneOne = () => {
       remaining -= 1;
       if (!cancelled && remaining <= 0) setLoading(false);
@@ -66,7 +66,7 @@ export default function AdminDashboard() {
       .catch(() => {});
 
     apiClient
-      .get("/medical_records/all", { params: { limit: 20 }, silent: true })
+      .get("/doctor/queue", { params: { status: "all", include_completed: "true" }, silent: true })
       .then((recRes) => {
         if (cancelled) return;
         const recList = Array.isArray(recRes?.data) ? recRes.data : [];
@@ -76,9 +76,10 @@ export default function AdminDashboard() {
           in_progress_count: recList.filter((r) => r.status === "in_progress").length,
           completed_count: recList.filter((r) => r.status === "completed").length,
         }));
-        setRecords(recList);
+        setRecords(recList.slice(0, 20));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(doneOne);
 
     return () => {
       cancelled = true;
@@ -217,48 +218,40 @@ export default function AdminDashboard() {
                       </td>
                     </tr>
                   ) : (
-                    records.map((r) => (
-                      <tr key={r.medical_record_id}>
-                        <td className="font-mono font-bold text-xs text-[var(--base-brand-navy)] whitespace-nowrap">
-                          {r.record_code}
-                        </td>
-                        <td className="font-bold text-xs text-gray-900 whitespace-nowrap">
-                          {r.patient_name}
-                        </td>
-                        <td className="font-mono text-xs text-gray-600 whitespace-nowrap">
-                          {r.patient_phone || "—"}
-                        </td>
-                        <td className="whitespace-nowrap">
-                          {r.clinical_type === "chronic" ? (
-                            <span className="base-tag base-tag-info font-bold text-xs">Mạn tính</span>
-                          ) : (
-                            <span className="base-tag base-tag-warning font-bold text-xs">Cấp tính</span>
-                          )}
-                        </td>
-                        <td className="text-xs font-semibold text-gray-800 whitespace-nowrap">
-                          {r.doctor_name || "Chưa phân công"}
-                        </td>
-                        <td className="whitespace-nowrap">
-                          <StatusBadge
-                            variant={
-                              r.status === "completed"
-                                ? "completed"
-                                : r.status === "in_progress"
-                                ? "in_progress"
-                                : "pending"
-                            }
-                            label={
-                              r.status === "completed"
-                                ? "Đã khám"
-                                : r.status === "in_progress"
-                                ? "Đang khám"
-                                : "Chờ khám"
-                            }
-                            dot
-                          />
-                        </td>
-                      </tr>
-                    ))
+                    records.map((r) => {
+                      const isChronic = r.clinical_type === "chronic" || r.loai_benh_an === "MAN";
+                      const statusMeta = getMedicalRecordStatusMeta(r.status);
+                      return (
+                        <tr key={r.medical_record_id}>
+                          <td className="font-mono font-bold text-xs text-[var(--base-brand-navy)] whitespace-nowrap">
+                            {r.record_code || `HS-${r.medical_record_id}`}
+                          </td>
+                          <td className="font-bold text-xs text-gray-900 whitespace-nowrap">
+                            {r.patient_name || `Bệnh nhân #${r.patient_id}`}
+                          </td>
+                          <td className="font-mono text-xs text-gray-600 whitespace-nowrap">
+                            {r.patient_phone || r.phone || "—"}
+                          </td>
+                          <td className="whitespace-nowrap">
+                            {isChronic ? (
+                              <span className="base-tag base-tag-info font-bold text-xs">Mạn tính</span>
+                            ) : (
+                              <span className="base-tag base-tag-warning font-bold text-xs">Cấp tính</span>
+                            )}
+                          </td>
+                          <td className="text-xs font-semibold text-gray-800 whitespace-nowrap">
+                            {r.assigned_doctor_name || r.doctor_name || "Chưa phân công"}
+                          </td>
+                          <td className="whitespace-nowrap">
+                            <StatusBadge
+                              variant={statusMeta.variant}
+                              label={statusMeta.label}
+                              dot
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>

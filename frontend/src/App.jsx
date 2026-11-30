@@ -8,7 +8,7 @@ export default function App() {
       <Toaster
         position="top-right"
         reverseOrder={false}
-        containerStyle={{ maxWidth: "calc(100vw - 24px)" }}
+        containerStyle={{ maxWidth: "calc(100vw - 24px)", zIndex: 100000 }}
         toastOptions={{
           duration: 3000,
           style: { maxWidth: "340px", fontSize: "13px" },

@@ -6,7 +6,7 @@ export { default as Checkbox } from './Checkbox';
 export { default as Radio, RadioGroup } from './Radio';
 export { default as Switch } from './Switch';
 export { default as DatePicker } from './DatePicker';
-export { default as Badge, StatusBadge } from './Badge';
+export { default as Badge, StatusBadge, getMedicalRecordStatusMeta } from './Badge';
 export { default as Avatar } from './Avatar';
 export { default as Card } from './Card';
 export { default as Table, TableHead, TableBody, TableRow, TableCell, TableEmpty } from './Table';
