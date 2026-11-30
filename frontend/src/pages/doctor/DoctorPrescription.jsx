@@ -766,7 +766,29 @@ export default function DoctorPrescription() {
               </div>
 
               <div className="space-y-4">
-                {pastRecords.map((item) => (
+                {pastRecords.map((item) => {
+                  const queueMatch = queueRecords.find(
+                    (q) => String(q.medical_record_id) === String(item.medical_record_id)
+                  );
+                  const doctorName =
+                    item.assigned_doctor_name || queueMatch?.assigned_doctor_name || "Chưa phân công";
+                  const isChronic =
+                    item.loai_benh_an === "MAN" ||
+                    item.clinical_type === "chronic" ||
+                    queueMatch?.loai_benh_an === "MAN" ||
+                    queueMatch?.clinical_type === "chronic";
+                  const diagnosisText = item.diagnosis || queueMatch?.diagnosis || "Theo dõi mày đay";
+                  const statusLabel =
+                    item.status === "completed"
+                      ? "Đã chốt"
+                      : item.status === "in_progress"
+                      ? "Đang khám"
+                      : item.status === "draft"
+                      ? "Bản nháp"
+                      : item.status === "cancelled"
+                      ? "Đã hủy"
+                      : "Chờ khám";
+                  return (
                   <div key={item.medical_record_id} className="base-card p-5 space-y-3 rounded-lg">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-3 border-b border-[var(--base-border-opaque)] gap-2">
                       <div className="flex items-center gap-3 flex-wrap">
@@ -785,15 +807,13 @@ export default function DoctorPrescription() {
                         </span>
                         <span className="text-xs text-gray-600">
                           Bác sĩ:{" "}
-                          <strong>{item.assigned_doctor_name || "BS. Chuyên khoa"}</strong>
+                          <strong>{doctorName}</strong>
                         </span>
                       </div>
 
                       <div className="flex items-center gap-2">
                         <span className="base-tag base-tag-info text-xs font-bold">
-                          {item.loai_benh_an === "MAN" || item.clinical_type === "chronic"
-                            ? "Mạn tính"
-                            : "Cấp tính"}
+                          {isChronic ? "Mạn tính" : "Cấp tính"}
                         </span>
                         <span
                           className={`base-tag text-xs font-bold ${
@@ -804,11 +824,7 @@ export default function DoctorPrescription() {
                               : "base-tag-warning"
                           }`}
                         >
-                          {item.status === "completed"
-                            ? "Đã chốt"
-                            : item.status === "in_progress"
-                            ? "Đang khám"
-                            : "Chờ khám"}
+                          {statusLabel}
                         </span>
                       </div>
                     </div>
@@ -817,7 +833,7 @@ export default function DoctorPrescription() {
                       <div>
                         <span className="font-bold text-gray-700 block mb-1">Chẩn đoán:</span>
                         <p className="text-gray-900 font-medium">
-                          {item.diagnosis || "Theo dõi mày đay"}
+                          {diagnosisText}
                         </p>
                       </div>
                       <div>
@@ -833,7 +849,8 @@ export default function DoctorPrescription() {
                       </div>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
