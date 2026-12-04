@@ -3,58 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
 
-const DEMO_ACCOUNTS = {
-  patient: {
-    role: "patient",
-    title: "Bệnh Nhân",
-    phone: "0912 345 678",
-    cleanPhone: "0912345678",
-    password: "Patient@123",
-    icon: "isax icon-user",
-    activeIcon: "isax-b icon-user",
-    note: "Bệnh nhân theo dõi mày đay (CSDL thật)",
-  },
-  doctor: {
-    role: "doctor",
-    title: "Bác Sĩ",
-    phone: "0901 000 002",
-    cleanPhone: "0901000002",
-    password: "Doctor@123",
-    icon: "isax icon-health",
-    activeIcon: "isax-b icon-health",
-    note: "Bác Sĩ Test (Chuyên khoa Da liễu)",
-  },
-  admin: {
-    role: "admin",
-    title: "Quản Trị",
-    phone: "0900 000 001",
-    cleanPhone: "0900000001",
-    password: "Admin@123",
-    icon: "isax icon-shield-tick",
-    activeIcon: "isax-b icon-shield-tick",
-    note: "Quản Trị Viên Hệ Thống (Toàn quyền quản trị)",
-  },
-};
-
 export default function LoginPage() {
-  const [role, setRole] = useState("patient");
-  const [phone, setPhone] = useState(DEMO_ACCOUNTS.patient.phone);
-  const [password, setPassword] = useState(DEMO_ACCOUNTS.patient.password);
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const navigate = useNavigate();
-
-  const selectRole = (key) => {
-    const acc = DEMO_ACCOUNTS[key];
-    if (!acc) return;
-    setRole(key);
-    setPhone(acc.phone);
-    setPassword(acc.password);
-    toast.success(`Đã ghim tài khoản ${acc.title}: ${acc.phone}`, {
-      id: "pin-account-toast",
-      duration: 2000,
-    });
-  };
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -113,53 +67,6 @@ export default function LoginPage() {
 
       <div>
         <h2 className="text-2xl font-bold text-[var(--base-brand-navy)] tracking-tight">Đăng nhập</h2>
-      </div>
-
-      {/* Role Selector Pill Tabs with Pinned Credentials */}
-      <div className="space-y-2">
-        <div className="p-1 rounded-2xl bg-[var(--base-bg-surface-alt)] border border-[var(--base-border-opaque)] grid grid-cols-3 gap-1">
-          {Object.entries(DEMO_ACCOUNTS).map(([key, item]) => {
-            const isSelected = role === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => selectRole(key)}
-                className={`py-2 px-1 text-xs font-bold rounded-md transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
-                  isSelected
-                    ? "bg-white text-[var(--base-brand-navy)] border border-[var(--base-border-opaque)]"
-                    : "text-[var(--base-content-secondary)] hover:text-gray-900"
-                }`}
-                title={`Ghim tài khoản ${item.title}: ${item.phone}`}
-              >
-                <span className={`${isSelected ? item.activeIcon : item.icon} text-sm`}></span>
-                <span>{item.title}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Pinned Account Hint Card */}
-        <div className="px-3.5 py-2.5 rounded-2xl bg-[var(--base-bg-surface-alt)] border border-[var(--base-border-subtle)] flex flex-wrap items-center justify-between gap-2 text-xs transition-all">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[var(--base-brand-navy)] text-white flex items-center justify-center">
-              <span className="isax-b icon-key text-xs"></span>
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="font-semibold text-[var(--base-content-primary)] break-words">
-                {DEMO_ACCOUNTS[role]?.title}: <span className="font-mono text-[var(--base-brand-blue)] whitespace-nowrap">{DEMO_ACCOUNTS[role]?.phone}</span>
-              </p>
-              <p className="text-xs text-[var(--base-content-tertiary)] break-words">
-                {DEMO_ACCOUNTS[role]?.note}
-              </p>
-            </div>
-          </div>
-          <div className="flex-shrink-0 text-right">
-            <span className="inline-block px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-              Pass: {DEMO_ACCOUNTS[role]?.password}
-            </span>
-          </div>
-        </div>
       </div>
 
       {/* Form */}
@@ -222,10 +129,20 @@ export default function LoginPage() {
         </button>
       </form>
 
-      <div className="pt-3 border-t border-[var(--base-border-opaque)] text-center text-xs text-[var(--base-content-secondary)]">
-        Chưa có hồ sơ bệnh nhân?{" "}
-        <Link to="/register" className="text-[var(--base-brand-blue)] font-bold hover:underline">
-          Đăng ký hồ sơ khám mới
+      <div className="pt-3 border-t border-[var(--base-border-opaque)] space-y-3 text-center text-xs text-[var(--base-content-secondary)]">
+        <div>
+          Chưa có hồ sơ bệnh nhân?{" "}
+          <Link to="/register" className="text-[var(--base-brand-blue)] font-bold hover:underline">
+            Đăng ký hồ sơ khám mới
+          </Link>
+        </div>
+
+        <Link
+          to="/emergency-triage"
+          className="w-full py-2.5 px-4 rounded-2xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+        >
+          <span className="isax-b icon-danger text-sm text-rose-600"></span>
+          <span>Cấp cứu 115 — Sàng lọc phản vệ khẩn cấp</span>
         </Link>
       </div>
     </div>

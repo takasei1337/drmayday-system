@@ -1,39 +1,50 @@
+import { lazy, Suspense } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 
-// Layouts
-import AdminLayout from "../layouts/AdminLayout";
-import DoctorLayout from "../layouts/DoctorLayout";
-import PatientLayout from "../layouts/PatientLayout";
+// Eager auth entry
 import AuthLayout from "../layouts/AuthLayout";
-
-// Auth Pages
 import LoginPage from "../pages/auth/LoginPage";
-import RegisterPage from "../pages/auth/RegisterPage";
-import ForgotPasswordPage from "../pages/auth/ForgotPasswordPage";
-import NotFound from "../pages/NotFound";
 
-// Admin Pages
-import AdminDashboard from "../pages/admin/AdminDashboard";
-import AdminNotifications from "../pages/admin/AdminNotifications";
-import UserManagement from "../pages/admin/UserManagement";
-import TopologyManagement from "../pages/admin/TopologyManagement";
-import FormBuilder from "../pages/admin/FormBuilder";
+// Lazy Layouts
+const AdminLayout = lazy(() => import("../layouts/AdminLayout"));
+const DoctorLayout = lazy(() => import("../layouts/DoctorLayout"));
+const PatientLayout = lazy(() => import("../layouts/PatientLayout"));
 
-// Doctor Pages
-import DoctorQueue from "../pages/doctor/DoctorQueue";
-import DoctorNotifications from "../pages/doctor/DoctorNotifications";
-import DoctorPrescription from "../pages/doctor/DoctorPrescription";
-import DoctorLesionReview from "../pages/doctor/DoctorLesionReview";
-import DoctorLabRequests from "../pages/doctor/DoctorLabRequests";
+// Lazy Auth & Public Pages
+const RegisterPage = lazy(() => import("../pages/auth/RegisterPage"));
+const ForgotPasswordPage = lazy(() => import("../pages/auth/ForgotPasswordPage"));
+const NotFound = lazy(() => import("../pages/NotFound"));
+const EmergencyTriage = lazy(() => import("../pages/patient/EmergencyTriage"));
 
-// Patient Pages
-import PatientDashboard from "../pages/patient/PatientDashboard";
-import PatientNotifications from "../pages/patient/PatientNotifications";
-import Uas7Tracker from "../pages/patient/Uas7Tracker";
-import ScreeningForm from "../pages/patient/ScreeningForm";
-import LesionTracker from "../pages/patient/LesionTracker";
-import PatientProfile from "../pages/patient/PatientProfile";
-import EmergencyTriage from "../pages/patient/EmergencyTriage";
+// Lazy Admin Pages
+const AdminDashboard = lazy(() => import("../pages/admin/AdminDashboard"));
+const AdminNotifications = lazy(() => import("../pages/admin/AdminNotifications"));
+const UserManagement = lazy(() => import("../pages/admin/UserManagement"));
+const TopologyManagement = lazy(() => import("../pages/admin/TopologyManagement"));
+const FormBuilder = lazy(() => import("../pages/admin/FormBuilder"));
+
+// Lazy Doctor Pages
+const DoctorQueue = lazy(() => import("../pages/doctor/DoctorQueue"));
+const DoctorNotifications = lazy(() => import("../pages/doctor/DoctorNotifications"));
+const DoctorPrescription = lazy(() => import("../pages/doctor/DoctorPrescription"));
+const DoctorLesionReview = lazy(() => import("../pages/doctor/DoctorLesionReview"));
+const DoctorLabRequests = lazy(() => import("../pages/doctor/DoctorLabRequests"));
+
+// Lazy Patient Pages
+const PatientDashboard = lazy(() => import("../pages/patient/PatientDashboard"));
+const PatientNotifications = lazy(() => import("../pages/patient/PatientNotifications"));
+const Uas7Tracker = lazy(() => import("../pages/patient/Uas7Tracker"));
+const ScreeningForm = lazy(() => import("../pages/patient/ScreeningForm"));
+const LesionTracker = lazy(() => import("../pages/patient/LesionTracker"));
+const PatientProfile = lazy(() => import("../pages/patient/PatientProfile"));
+
+function PageLoader() {
+  return (
+    <div className="min-h-[40vh] flex items-center justify-center">
+      <div className="h-6 w-6 rounded-full border-2 border-[var(--base-brand-navy)] border-t-transparent animate-spin" />
+    </div>
+  );
+}
 
 function getStoredRole() {
   try {
@@ -65,7 +76,8 @@ function ProtectedRoute({ allowedRoles, children }) {
 
 export default function AppRoutes() {
   return (
-    <Routes>
+    <Suspense fallback={<PageLoader />}>
+      <Routes>
       {/* Root redirect */}
       <Route path="/" element={<Navigate to="/login" replace />} />
 
@@ -132,6 +144,7 @@ export default function AppRoutes() {
 
       {/* 404 Not Found */}
       <Route path="*" element={<NotFound />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }

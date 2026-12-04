@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
 import Pagination from "../../components/common/Pagination";
-import { TableActionMenu, TabBar, StatusBadge } from "../../components/ui";
+import { TableActionMenu, TabBar, StatusBadge, Select } from "../../components/ui";
 
 export default function TopologyManagement() {
   // Tab chế độ xem: 'all' (Tất cả cây phân cấp), 'branches' (Cơ sở), 'departments' (Khoa), 'rooms' (Phòng khám)
@@ -1042,18 +1042,18 @@ export default function TopologyManagement() {
                 <>
                   <div>
                     <label className="block text-gray-700 font-bold mb-1">Cơ sở trực thuộc *</label>
-                    <select
+                    <Select
                       value={createItem.branchId}
                       disabled={createItem.lockedParent}
                       onChange={(e) => setCreateItem({ ...createItem, branchId: e.target.value })}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC] bg-white"
+                      className="text-xs rounded-lg"
                     >
                       {branches.map((b) => (
                         <option key={b.id} value={b.id}>
                           CS-{b.id}: {b.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block text-gray-700 font-bold mb-1">Mô tả chuyên môn</label>
@@ -1072,18 +1072,18 @@ export default function TopologyManagement() {
                 <>
                   <div>
                     <label className="block text-gray-700 font-bold mb-1">Khoa phụ trách *</label>
-                    <select
+                    <Select
                       value={createItem.departmentId}
                       disabled={createItem.lockedParent}
                       onChange={(e) => setCreateItem({ ...createItem, departmentId: e.target.value })}
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC] bg-white"
+                      className="text-xs rounded-lg"
                     >
                       {departments.map((d) => (
                         <option key={d.id} value={d.id}>
                           KH-{d.id}: {d.name} ({getBranchName(d.branch_id)})
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="block text-gray-700 font-bold mb-1">Vị trí / Số phòng</label>

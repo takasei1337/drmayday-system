@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
+import Select from "../../components/ui/Select";
 
 export default function RegisterPage() {
   const navigate = useNavigate();
@@ -212,7 +213,7 @@ export default function RegisterPage() {
             <button
               type="button"
               onClick={handleLookupHis}
-              className="base-btn base-btn-secondary shrink-0 text-xs font-bold cursor-pointer"
+              className="base-btn base-btn-secondary shrink-0 !px-4 !py-2 !gap-2 text-xs font-bold cursor-pointer rounded-lg"
             >
               <span className="isax icon-search-normal-1 text-xs"></span>
               <span>Đối soát</span>
@@ -289,15 +290,15 @@ export default function RegisterPage() {
               <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
                 Giới tính *
               </label>
-              <select
+              <Select
                 value={gender}
                 onChange={(e) => setGender(e.target.value)}
-                className="base-input text-xs rounded-lg"
+                className="text-xs rounded-lg"
               >
                 <option value="female">Nữ</option>
                 <option value="male">Nam</option>
                 <option value="other">Khác</option>
-              </select>
+              </Select>
             </div>
 
             {/* Height & Weight */}
@@ -360,10 +361,10 @@ export default function RegisterPage() {
               <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
                 Nghề nghiệp
               </label>
-              <select
+              <Select
                 value={career}
                 onChange={(e) => setCareer(e.target.value)}
-                className="base-input text-xs rounded-lg"
+                className="text-xs rounded-lg"
               >
                 <option value="Nhân viên văn phòng">Nhân viên văn phòng</option>
                 <option value="Công nhân">Công nhân</option>
@@ -372,7 +373,7 @@ export default function RegisterPage() {
                 <option value="Cán bộ công chức">Cán bộ công chức</option>
                 <option value="Lao động tự do">Lao động tự do</option>
                 <option value="Khác">Khác</option>
-              </select>
+              </Select>
             </div>
 
             {/* Insurance Number */}

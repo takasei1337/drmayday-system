@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
-import { TabBar } from "../../components/ui";
+import { TabBar, Select } from "../../components/ui";
 
 const LOCATION_LABELS = {
   arms: "Cánh tay / Cẳng tay",
@@ -315,17 +315,17 @@ export default function LesionTracker({ embedded = false }) {
               <label className="text-xs font-bold text-gray-900 block mb-1.5">
                 Vị trí tổn thương xuất hiện *
               </label>
-              <select
+              <Select
                 value={location}
                 onChange={(e) => setLocation(e.target.value)}
-                className="base-input text-xs rounded-2xl"
+                className="text-xs rounded-2xl"
               >
                 <option value="arms">Cánh tay / Cẳng tay</option>
                 <option value="legs">Đùi / Cẳng chân</option>
                 <option value="trunk">Thân mình / Bụng lưng</option>
                 <option value="face">Vùng mặt / Cổ</option>
                 <option value="general">Rải rác toàn thân</option>
-              </select>
+              </Select>
             </div>
 
             {/* Điểm ngứa tại chỗ NRS (0-10) */}

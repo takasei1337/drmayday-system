@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
 import Pagination from "../../components/common/Pagination";
-import { TabBar, Button, StatusBadge, getMedicalRecordStatusMeta } from "../../components/ui";
+import { TabBar, Button, StatusBadge, getMedicalRecordStatusMeta, Select } from "../../components/ui";
 import { UAS7_BANDS, getUas7Band } from "../../utils/uas7";
 
 function mapQueueRow(r) {
@@ -238,14 +238,16 @@ export default function DoctorQueue() {
               className="base-input !pl-9 text-xs w-full"
             />
           </div>
-          <select
+          <Select
             aria-label="Lọc theo mức độ UAS7"
             value={uasFilter}
             onChange={(e) => {
               setUasFilter(e.target.value);
               setCurrentPage(1);
             }}
-            className="h-9 py-0 leading-[34px] px-3 rounded-lg border border-[var(--base-border-opaque)] bg-white text-xs font-medium text-slate-700"
+            wrapperClassName="!w-auto"
+            className="!h-9 px-3 rounded-lg text-xs font-medium text-slate-700"
+            style={{ minWidth: 170 }}
           >
             <option value="all">Mức UAS7: Tất cả</option>
             {UAS7_BANDS.slice().reverse().map((b) => (
@@ -253,21 +255,23 @@ export default function DoctorQueue() {
                 {b.label} ({b.rangeLabel})
               </option>
             ))}
-          </select>
+          </Select>
 
-          <select
+          <Select
             aria-label="Sắp xếp hàng đợi"
             value={sortBy}
             onChange={(e) => {
               setSortBy(e.target.value);
               setCurrentPage(1);
             }}
-            className="h-9 py-0 leading-[34px] px-3 rounded-lg border border-[var(--base-border-opaque)] bg-white text-xs font-medium text-slate-700"
+            wrapperClassName="!w-auto"
+            className="!h-9 px-3 rounded-lg text-xs font-medium text-slate-700"
+            style={{ minWidth: 190 }}
           >
             <option value="uas7_desc">Ưu tiên: UAS7 giảm dần</option>
             <option value="uas7_asc">UAS7 tăng dần</option>
             <option value="name_asc">Tên A → Z</option>
-          </select>
+          </Select>
         </div>
       </div>
 
@@ -443,14 +447,14 @@ export default function DoctorQueue() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1">Giới tính</label>
-                    <select
+                    <Select
                       value={newPatient.gender}
                       onChange={(e) => setNewPatient({ ...newPatient, gender: e.target.value })}
-                      className="base-input text-xs"
+                      className="text-xs"
                     >
                       <option value="female">Nữ</option>
                       <option value="male">Nam</option>
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1">Tuổi</label>
@@ -465,14 +469,14 @@ export default function DoctorQueue() {
 
                 <div>
                   <label className="text-xs font-bold text-gray-700 block mb-1">Thể bệnh dự kiến</label>
-                  <select
+                  <Select
                     value={newPatient.clinical_type}
                     onChange={(e) => setNewPatient({ ...newPatient, clinical_type: e.target.value })}
-                    className="base-input text-xs"
+                    className="text-xs"
                   >
                     <option value="chronic">Mạn tính (≥ 6 tuần)</option>
                     <option value="acute">Cấp tính (&lt; 6 tuần)</option>
-                  </select>
+                  </Select>
                 </div>
               </div>
 

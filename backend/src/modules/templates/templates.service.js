@@ -377,15 +377,12 @@ class TemplatesService {
     }
 
     const skip = (page - 1) * limit;
-    const [total, templates] = await Promise.all([
-      prisma.template.count({ where }),
-      prisma.template.findMany({
-        where,
-        orderBy: [{ codeTemplate: 'asc' }, { id: 'asc' }],
-        skip,
-        take: limit,
-      }),
-    ]);
+    const allTemplates = await prisma.template.findMany({
+      where,
+    });
+    allTemplates.sort((a, b) => a.codeTemplate.localeCompare(b.codeTemplate) || a.id - b.id);
+    const total = allTemplates.length;
+    const templates = allTemplates.slice(skip, skip + limit);
 
     const ids = templates.map((t) => t.id);
     const versionMetas =

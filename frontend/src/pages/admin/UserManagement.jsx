@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
 import Pagination from "../../components/common/Pagination";
-import { TableActionMenu, TabBar, StatusBadge } from "../../components/ui";
+import { TableActionMenu, TabBar, StatusBadge, Select } from "../../components/ui";
 
 export default function UserManagement() {
   const [users, setUsers] = useState([]);
@@ -509,14 +509,14 @@ export default function UserManagement() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1">Vai trò hệ thống *</label>
-                    <select
+                    <Select
                       value={newStaff.role_id}
                       onChange={(e) => setNewStaff({ ...newStaff, role_id: Number(e.target.value) })}
-                      className="base-select text-xs w-full"
+                      className="text-xs w-full"
                     >
                       <option value={2}>Bác sĩ lâm sàng</option>
                       <option value={3}>Điều dưỡng</option>
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1">Mã nhân viên</label>
@@ -568,31 +568,31 @@ export default function UserManagement() {
 
                 <div>
                   <label className="text-xs font-bold text-gray-700 block mb-1">Chuyên khoa lâm sàng *</label>
-                  <select
+                  <Select
                     value={newStaff.specialty}
                     onChange={(e) => setNewStaff({ ...newStaff, specialty: e.target.value })}
-                    className="base-select text-xs w-full"
+                    className="text-xs w-full"
                   >
                     <option value="Da liễu & Miễn dịch">Da liễu &amp; Miễn dịch lâm sàng</option>
                     <option value="Dị ứng & Hen phế quản">Dị ứng &amp; Hen phế quản</option>
                     <option value="Cấp cứu Da liễu">Cấp cứu &amp; Hồi sức Da liễu</option>
                     <option value="Xét nghiệm Miễn dịch">Xét nghiệm Miễn dịch &amp; Giải phẫu bệnh</option>
-                  </select>
+                  </Select>
                 </div>
 
                 <div>
                   <label className="text-xs font-bold text-gray-700 block mb-1">Chi nhánh công tác *</label>
-                  <select
+                  <Select
                     value={newStaff.branch_id}
                     onChange={(e) => setNewStaff({ ...newStaff, branch_id: Number(e.target.value) })}
-                    className="base-select text-xs w-full"
+                    className="text-xs w-full"
                   >
                     {branches.map((b) => (
                       <option key={b.id} value={b.id}>
                         {b.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               </div>
 
@@ -652,10 +652,10 @@ export default function UserManagement() {
                   <label className="text-xs font-bold text-gray-700 block mb-1">
                     1. Chi nhánh trực thuộc *
                   </label>
-                  <select
+                  <Select
                     value={assignment.branch_id}
                     onChange={(e) => handleBranchSelectInAssign(e.target.value)}
-                    className="base-select text-xs w-full rounded-lg"
+                    className="text-xs w-full rounded-lg"
                     required
                   >
                     {branches.map((b) => (
@@ -663,17 +663,17 @@ export default function UserManagement() {
                         CS-{b.id} — {b.name} ({b.address})
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 <div>
                   <label className="text-xs font-bold text-gray-700 block mb-1">
                     2. Khoa / Trung tâm chuyên môn *
                   </label>
-                  <select
+                  <Select
                     value={assignment.department_id}
                     onChange={(e) => handleDeptSelectInAssign(e.target.value)}
-                    className="base-select text-xs w-full rounded-lg"
+                    className="text-xs w-full rounded-lg"
                     required
                   >
                     {availableDeptsForAssign.map((d) => (
@@ -681,17 +681,17 @@ export default function UserManagement() {
                         KH-{d.id} — {d.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 <div>
                   <label className="text-xs font-bold text-gray-700 block mb-1">
                     3. Phòng khám / Phòng thủ thuật
                   </label>
-                  <select
+                  <Select
                     value={assignment.room_id}
                     onChange={(e) => setAssignment({ ...assignment, room_id: e.target.value })}
-                    className="base-select text-xs w-full rounded-lg"
+                    className="text-xs w-full rounded-lg"
                   >
                     <option value="">-- Không cố định phòng --</option>
                     {availableRoomsForAssign.map((r) => (
@@ -699,7 +699,7 @@ export default function UserManagement() {
                         PK-{r.id} — {r.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 <div>

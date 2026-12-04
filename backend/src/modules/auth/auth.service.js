@@ -342,6 +342,7 @@ class AuthService {
       LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
       LEFT JOIN public.benhnhan bn ON bn.ma_benh_nhan = ng.ma_nguoi
       WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
+      ORDER BY (tk.ten_dang_nhap = $1) DESC, tk.ma_tai_khoan ASC
       LIMIT 1
     `;
     const result = await db.query(queryText, [phoneTrimmed]);
@@ -495,6 +496,7 @@ class AuthService {
       FROM public.taikhoan tk
       LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
       WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
+      ORDER BY (tk.ten_dang_nhap = $1) DESC, tk.ma_tai_khoan ASC
       LIMIT 1
     `;
     const checkRes = await db.query(checkQuery, [rawPhone]);
@@ -581,6 +583,7 @@ class AuthService {
        FROM public.taikhoan tk
        LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
        WHERE tk.ten_dang_nhap = $1 OR ng.so_dien_thoai = $1
+       ORDER BY (tk.ten_dang_nhap = $1) DESC, tk.ma_tai_khoan ASC
        LIMIT 1`,
       [rawPhone]
     );

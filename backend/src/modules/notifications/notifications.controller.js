@@ -4,7 +4,9 @@ const { sheetSuccess, handleControllerError } = require('../../common/response')
 class NotificationsController {
   async registerDeviceToken(req, res, next) {
     try {
-      const data = await notificationsService.registerDeviceToken(req.user, req.body);
+      const data = await notificationsService.registerDeviceToken(req.user, req.body, {
+        strictLowercase: req.path === '/register_token',
+      });
       return sheetSuccess(res, data, 'Đăng ký device token thành công', 201);
     } catch (err) {
       return handleControllerError(res, next, err);

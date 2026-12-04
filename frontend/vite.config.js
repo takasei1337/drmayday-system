@@ -9,11 +9,22 @@ const hasParentEnv = fs.existsSync(path.resolve(__dirname, '../.env'));
 
 // https://vite.dev/config/
 export default defineConfig({
-  envDir: hasParentEnv ? '../' : '.', // Tự động nhận file .env ở root khi dev local hoặc tại thư mục hiện tại khi deploy Vercel
+  envDir: hasParentEnv ? '../' : '.',
   plugins: [
     react(),
     tailwindcss(),
   ],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom', 'react-router-dom'],
+          'vendor-charts': ['recharts'],
+          'vendor-utils': ['axios', 'lucide-react', 'react-hot-toast'],
+        },
+      },
+    },
+  },
   server: {
     port: 3000,
     open: true,

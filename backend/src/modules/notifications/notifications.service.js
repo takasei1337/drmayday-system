@@ -41,7 +41,7 @@ class NotificationsService {
   /**
    * token01: Đăng ký / cập nhật FCM Device Token cho thiết bị của người dùng
    */
-  async registerDeviceToken(user, body = {}) {
+  async registerDeviceToken(user, body = {}, { strictLowercase = false } = {}) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw createAppError('Payload không hợp lệ', 1003, 400);
     }
@@ -52,11 +52,22 @@ class NotificationsService {
         : body.device_token !== undefined
         ? body.device_token
         : body.token;
-    const fcmToken = _assertSafeText(rawToken, 'fcm_token', { required: true, maxLen: 1000 });
+    const fcmToken = _assertSafeText(rawToken, 'fcm_token', { required: true, maxLen: 512 });
 
     const rawType = body.device_type !== undefined ? body.device_type : body.platform;
     let deviceType = 'WEB';
-    if (rawType !== undefined && rawType !== null) {
+    if (strictLowercase) {
+      if (rawType === undefined || rawType === null) {
+        throw createAppError('Thiếu device_type', 1002, 400);
+      }
+      if (typeof rawType !== 'string') {
+        throw createAppError('device_type phải là chuỗi ký tự', 1003, 400);
+      }
+      if (!['android', 'ios', 'web'].includes(rawType)) {
+        throw createAppError('device_type phải là android, ios hoặc web', 1004, 400);
+      }
+      deviceType = rawType;
+    } else if (rawType !== undefined && rawType !== null) {
       const checked = _assertSafeText(rawType, 'device_type', { required: false, maxLen: 30 });
       const upper = (checked || 'WEB').toUpperCase();
       if (!ALLOWED_DEVICE_TYPES.has(upper)) {
@@ -253,15 +264,18 @@ class NotificationsService {
     return {};
   }
 
-  async sendSystemNotification(userId, { title, message, type = 'SYSTEM', data = null }) {
+  async sendSystemNotification(userId, { title, message, type = 'SYSTEM', data = null, preserveCase = false }) {
     if (!userId || !title || !message) return null;
+    const formattedType = preserveCase
+      ? String(type || 'SYSTEM').slice(0, 30)
+      : String(type || 'SYSTEM').toUpperCase().slice(0, 30);
     return prisma.notification
       .create({
         data: {
           userId: BigInt(userId),
           title: String(title).slice(0, 200),
           body: String(message).slice(0, 1000),
-          type: String(type || 'SYSTEM').toUpperCase().slice(0, 30),
+          type: formattedType,
           data: data || undefined,
         },
       })

@@ -1454,8 +1454,29 @@ class PatientFlowService {
     };
   }
 
+  _requireRecordIdParam(data = {}) {
+    const raw = data.medical_record_id !== undefined ? data.medical_record_id : data.ma_ho_so;
+    if (raw === undefined || raw === null || raw === '') {
+      throw createAppError('Thiếu medical_record_id', 1002, 400);
+    }
+    if (typeof raw === 'boolean' || typeof raw === 'object') {
+      throw createAppError('medical_record_id phải là số nguyên', 1003, 400);
+    }
+    if (typeof raw === 'string' && !/^-?\d+$/.test(raw.trim())) {
+      throw createAppError('medical_record_id phải là số nguyên', 1003, 400);
+    }
+    if (typeof raw === 'number' && !Number.isInteger(raw)) {
+      throw createAppError('medical_record_id phải là số nguyên', 1003, 400);
+    }
+    const parsed = Number(raw);
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+      throw createAppError('medical_record_id phải là số nguyên dương', 1004, 400);
+    }
+    return parsed;
+  }
+
   async createLabRequest(user, data = {}) {
-    const rid = parseInt(data.medical_record_id || data.ma_ho_so, 10);
+    const rid = this._requireRecordIdParam(data);
     const hs = await this._getRecordOrThrow(rid, user);
     const items = Array.isArray(data.items) ? data.items : [];
     if (items.length === 0) {
@@ -1503,11 +1524,23 @@ class PatientFlowService {
     const hs = await this._getRecordOrThrow(recordId, user);
     const rid = Number(hs.ma_ho_so);
 
-    const subRequests = await prisma.labRequest.findMany({
-      where: { maHoSo: BigInt(rid) },
-      include: { items: { orderBy: { id: 'asc' } } },
-      orderBy: { id: 'desc' },
-    }).catch(() => []);
+    const [subRequests, res] = await Promise.all([
+      prisma.labRequest
+        .findMany({
+          where: { maHoSo: BigInt(rid) },
+          include: { items: { orderBy: { id: 'asc' } } },
+          orderBy: { id: 'desc' },
+        })
+        .catch(() => []),
+      db.query(
+        `SELECT k.*, pk.ma_ho_so, pk.ngay_kham, pk.ma_bac_si
+         FROM public.ketquacanlamsang k
+         JOIN public.phienkham pk ON k.ma_phien_kham = pk.ma_phien_kham
+         WHERE pk.ma_ho_so = $1
+         ORDER BY k.ma_ket_qua_can_lam_sang DESC`,
+        [rid]
+      ),
+    ]);
 
     const mappedSub = subRequests.map((lr) => ({
       id: String(lr.id),
@@ -1524,15 +1557,6 @@ class PatientFlowService {
       })),
       created_at: lr.createdAt.toISOString(),
     }));
-
-    const res = await db.query(
-      `SELECT k.*, pk.ma_ho_so, pk.ngay_kham, pk.ma_bac_si
-       FROM public.ketquacanlamsang k
-       JOIN public.phienkham pk ON k.ma_phien_kham = pk.ma_phien_kham
-       WHERE pk.ma_ho_so = $1
-       ORDER BY k.ma_ket_qua_can_lam_sang DESC`,
-      [rid]
-    );
 
     const mappedMain = res.rows.map((r) => ({
       id: String(r.ma_ket_qua_can_lam_sang),
@@ -1561,7 +1585,7 @@ class PatientFlowService {
   }
 
   async createPrescription(user, data = {}) {
-    const rid = parseInt(data.ma_ho_so || data.medical_record_id, 10);
+    const rid = this._requireRecordIdParam(data);
     const hs = await this._getRecordOrThrow(rid, user);
     const items = Array.isArray(data.items) ? data.items : Array.isArray(data.medicines) ? data.medicines : [];
     if (items.length === 0) {
@@ -1640,6 +1664,22 @@ class PatientFlowService {
       throw err;
     } finally {
       client.release();
+    }
+
+    const patientUid = await this._getAccountIdByPatientId(hs.ma_benh_nhan).catch(() => null);
+    if (patientUid) {
+      await notificationsService
+        .sendSystemNotification(patientUid, {
+          title: `Đơn thuốc mới cho hồ sơ HS-${hs.ma_ho_so}`,
+          message: `Bác sĩ vừa kê đơn thuốc mới cho hồ sơ bệnh án HS-${hs.ma_ho_so}.`,
+          type: 'prescription',
+          preserveCase: true,
+          data: {
+            medical_record_id: String(hs.ma_ho_so),
+            prescription_id: String(donRow.ma_don_thuoc),
+          },
+        })
+        .catch(() => null);
     }
 
     const createdBy = user?.ma_nguoi ? String(user.ma_nguoi) : String(user.ma_tai_khoan);

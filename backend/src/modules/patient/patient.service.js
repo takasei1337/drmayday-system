@@ -681,8 +681,13 @@ class PatientService {
       ? await db.query('SELECT ma_nhan_vien FROM public.nhanvien WHERE ma_nhan_vien = $1 LIMIT 1', [maBacSi])
       : { rows: [] };
     if (nvCheck.rows.length === 0 && maBacSi && isStaffRole(actorUser)) {
-      const brRes = await db.query('SELECT ma_chi_nhanh FROM public.chinhanh ORDER BY ma_chi_nhanh ASC LIMIT 1');
-      const branchId = brRes.rows[0]?.ma_chi_nhanh || null;
+      let brRes = await db.query('SELECT ma_chi_nhanh FROM public.chinhanh ORDER BY ma_chi_nhanh ASC LIMIT 1');
+      if (brRes.rows.length === 0) {
+        brRes = await db.query(
+          `INSERT INTO public.chinhanh (ten_chi_nhanh, dia_chi) VALUES ('Chi nhánh mặc định', 'Hệ thống') RETURNING ma_chi_nhanh`
+        );
+      }
+      const branchId = brRes.rows[0].ma_chi_nhanh;
       await db.query(
         'INSERT INTO public.nhanvien (ma_nhan_vien, ma_chi_nhanh) VALUES ($1, $2) ON CONFLICT (ma_nhan_vien) DO NOTHING',
         [maBacSi, branchId]

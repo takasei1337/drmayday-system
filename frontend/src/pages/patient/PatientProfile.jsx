@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
-import { StatusBadge } from "../../components/ui";
+import { StatusBadge, Select } from "../../components/ui";
 
 export default function PatientProfile() {
   const [profile, setProfile] = useState({
@@ -265,15 +265,15 @@ export default function PatientProfile() {
 
               <div>
                 <label className="text-xs font-semibold text-gray-700 block mb-1">Giới tính</label>
-                <select
+                <Select
                   value={profile.gender}
                   onChange={(e) => setProfile({ ...profile, gender: e.target.value })}
-                  className="base-select text-xs w-full"
+                  className="text-xs w-full"
                 >
                   <option value="Nữ">Nữ</option>
                   <option value="Nam">Nam</option>
                   <option value="Khác">Khác</option>
-                </select>
+                </Select>
               </div>
 
               <div>

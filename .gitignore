@@ -3,6 +3,9 @@ node_modules/
 
 # Environment Variables
 .env
+.env.*
+!.env.example
+*firebase-adminsdk*.json
 
 # Snapshots & Generated Data
 database_snapshot/

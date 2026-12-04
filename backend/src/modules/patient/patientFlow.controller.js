@@ -69,7 +69,12 @@ class PatientFlowController {
 
   async classifyRecord(req, res, next) {
     try {
-      const data = await patientFlowService.classifyMedicalRecord(req.body);
+      const body = req.body === undefined
+        ? { answers: null }
+        : req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? { ...req.body, answers: req.body.answers === undefined ? null : req.body.answers }
+        : req.body;
+      const data = await patientFlowService.classifyMedicalRecord(body);
       return sheetSuccess(res, data, 'Phân loại hồ sơ bệnh án thành công');
     } catch (err) {
       return handleErr(res, next, err);

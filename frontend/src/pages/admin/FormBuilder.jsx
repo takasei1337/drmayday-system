@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
-import { StatusBadge } from "../../components/ui";
+import { StatusBadge, Select } from "../../components/ui";
 
 function normalizeTemplate(t) {
   const code = t.code_template || t.template_id || t.id;
@@ -810,15 +810,15 @@ export default function FormBuilder() {
                   </div>
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1">Đối tượng điền</label>
-                    <select
+                    <Select
                       value={sectionForm.filled_by}
                       onChange={(e) => setSectionForm({ ...sectionForm, filled_by: e.target.value })}
-                      className="base-select text-xs rounded-2xl w-full"
+                      className="text-xs rounded-2xl w-full"
                     >
                       <option value="patient">Bệnh nhân</option>
                       <option value="doctor">Bác sĩ</option>
                       <option value="both">Cả hai bên</option>
-                    </select>
+                    </Select>
                   </div>
                 </div>
               </div>
@@ -877,33 +877,33 @@ export default function FormBuilder() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1">Kiểu câu trả lời</label>
-                    <select
+                    <Select
                       value={questionForm.type}
                       onChange={(e) => setQuestionForm({ ...questionForm, type: e.target.value })}
                       disabled={showEditQuestionModal}
-                      className="base-select text-xs w-full rounded-2xl disabled:bg-gray-100"
+                      className="text-xs w-full rounded-2xl"
                     >
                       <option value="radio">Chọn một đáp án</option>
                       <option value="checkbox">Chọn nhiều đáp án</option>
                       <option value="text">Nhập văn bản</option>
                       <option value="number">Nhập số định lượng</option>
                       <option value="file_upload">Tải ảnh tổn thương</option>
-                    </select>
+                    </Select>
                   </div>
                   <div>
                     <label className="text-xs font-bold text-gray-700 block mb-1">Phân mục đích</label>
-                    <select
+                    <Select
                       value={targetSectionId}
                       onChange={(e) => setTargetSectionId(e.target.value)}
                       disabled={showEditQuestionModal}
-                      className="base-select text-xs w-full rounded-2xl disabled:bg-gray-100"
+                      className="text-xs w-full rounded-2xl"
                     >
                       {selectedTemplate.sections.map((sec) => (
                         <option key={sec.id} value={sec.id}>
                           {sec.title}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 </div>
 
@@ -932,10 +932,10 @@ export default function FormBuilder() {
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs text-gray-600 block mb-1">Phụ thuộc câu hỏi cha</label>
-                      <select
+                      <Select
                         value={questionForm.parent_question_id}
                         onChange={(e) => setQuestionForm({ ...questionForm, parent_question_id: e.target.value })}
-                        className="base-select text-xs w-full rounded-2xl"
+                        className="text-xs w-full rounded-2xl"
                       >
                         <option value="">(Không phụ thuộc - luôn hiện)</option>
                         {selectedTemplate.sections
@@ -946,7 +946,7 @@ export default function FormBuilder() {
                               {q.content.slice(0, 35)}...
                             </option>
                           ))}
-                      </select>
+                      </Select>
                     </div>
                     <div>
                       <label className="text-xs text-gray-600 block mb-1">Hiện khi đáp án cha là</label>

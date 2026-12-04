@@ -96,12 +96,32 @@ export default function EmergencyTriage() {
     setTriageDone(false);
   };
 
+  const { backPath, backLabel } = (() => {
+    try {
+      const token = localStorage.getItem("token");
+      const rawUser = localStorage.getItem("user");
+      if (token && rawUser) {
+        const parsed = JSON.parse(rawUser);
+        const target =
+          parsed?.role === "admin"
+            ? "/admin"
+            : parsed?.role === "doctor"
+            ? "/doctor"
+            : "/patient";
+        return { backPath: target, backLabel: "Về trang chủ" };
+      }
+    } catch {
+      // fallback to login
+    }
+    return { backPath: "/login", backLabel: "Về trang đăng nhập" };
+  })();
+
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col justify-between font-sans">
       {/* Top Header */}
       <header className="h-16 border-b border-[var(--base-border-opaque)] bg-white px-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <Link to="/login" className="flex items-center gap-2">
+          <Link to={backPath} className="flex items-center gap-2">
             <img
               src="/images/logo/drmayday-logo.png"
               alt="DrMayDay"
@@ -119,11 +139,11 @@ export default function EmergencyTriage() {
         </div>
 
         <Link
-          to="/login"
+          to={backPath}
           className="text-xs font-bold text-gray-600 hover:text-gray-900 flex items-center gap-1.5"
         >
           <span className="isax icon-arrow-left-2 text-sm"></span>
-          <span>Về trang đăng nhập</span>
+          <span>{backLabel}</span>
         </Link>
       </header>
 

@@ -43,22 +43,25 @@ export default function PatientNotifications() {
     setLoading(true);
     try {
       const res = await apiClient.get("/notifications", { silent: true });
-      const items = (res.data?.items || []).map((n) => ({
-        id: n.id,
-        title: n.title,
-        message: n.message,
-        type: n.type || "INFO",
-        time: formatTime(n.created_at),
-        unread: !n.is_read,
-        link:
-          n.type === "UAS7"
-            ? "/patient/uas7"
-            : n.type === "PRESCRIPTION"
-            ? "/patient/profile"
-            : n.type === "LESION"
-            ? "/patient/uas7"
-            : "/patient",
-      }));
+      const items = (res.data?.items || []).map((n) => {
+        const upperType = String(n.type || "").toUpperCase();
+        return {
+          id: n.id,
+          title: n.title,
+          message: n.message,
+          type: n.type || "INFO",
+          time: formatTime(n.created_at),
+          unread: !n.is_read,
+          link:
+            upperType === "UAS7"
+              ? "/patient/uas7"
+              : upperType === "PRESCRIPTION"
+              ? "/patient/profile"
+              : upperType === "LESION"
+              ? "/patient/uas7"
+              : "/patient",
+        };
+      });
       setNotifications(items);
     } catch {
       // Mock fallback if api fails

@@ -902,6 +902,40 @@ async function cleanupWeek7Fixtures({ fixtureIds = [] }) {
   return cleanupWeek6Fixtures({ fixtureIds });
 }
 
+async function prepareWeek10Fixtures({ uniquePrefix }) {
+  const res = await prepareWeek6Fixtures({ uniquePrefix });
+  return {
+    ...res,
+    templateId: res.template?.id,
+  };
+}
+
+async function prepareWeek10MedicalRecord(args) {
+  return prepareWeek6MedicalRecord(args);
+}
+
+async function prepareWeek10LabResult({ labRequestItemId, resultValue, concludedBy, resultNote }) {
+  const itemId = Number(labRequestItemId);
+  const updated = await prisma.labRequestItem.update({
+    where: { id: itemId },
+    data: {
+      resultId: itemId,
+      resultValue: resultValue !== undefined && resultValue !== null ? String(resultValue) : null,
+      concludedBy: concludedBy !== undefined && concludedBy !== null ? BigInt(concludedBy) : null,
+      resultNote: resultNote ?? null,
+    },
+  });
+  return {
+    id: String(updated.id),
+    result_id: String(updated.resultId ?? updated.id),
+    result_value: updated.resultValue,
+  };
+}
+
+async function cleanupWeek10Fixtures({ fixtureIds = [] }) {
+  return cleanupWeek6Fixtures({ fixtureIds });
+}
+
 async function prepareWeek8LesionPhoto({ uniquePrefix, patientId, medicalRecordId, episodeId, locationId }) {
   const attRes = await db.query(
     `INSERT INTO public.tepdinhkem (ma_ho_so, ten_tep_goc, duong_dan_luu_tru, duong_dan_url, dinh_dang_tep, dung_luong_byte, thoi_diem_tao, thoi_diem_cap_nhat)
@@ -995,6 +1029,10 @@ module.exports = {
   prepareWeek7Fixtures,
   prepareWeek7MedicalRecord,
   cleanupWeek7Fixtures,
+  prepareWeek10Fixtures,
+  prepareWeek10MedicalRecord,
+  prepareWeek10LabResult,
+  cleanupWeek10Fixtures,
   prepareWeek8LesionPhoto,
   cleanupWeek8Fixtures,
   setMinioFailure,

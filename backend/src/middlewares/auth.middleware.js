@@ -23,41 +23,54 @@ const authenticate = async (req, res, next) => {
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET || 'mayday_super_secret_jwt_key_2026');
 
-    try {
-      const blacklisted = await prisma.tokenBlacklist.findUnique({
-        where: { token },
-      });
+    const blacklistKeys = decoded?.ma_tai_khoan
+      ? [token, `RESET_ALL_${decoded.ma_tai_khoan}`]
+      : [token];
 
-      if (blacklisted) {
-        return sheetError(res, 'Token is invalid. (Token đã bị thu hồi)', 401, 9998);
-      }
-
-      if (decoded?.ma_tai_khoan) {
-        const resetCutoff = await prisma.tokenBlacklist.findUnique({
-          where: { token: `RESET_ALL_${decoded.ma_tai_khoan}` },
-        });
-        if (resetCutoff) {
-          const tokenIssuedMs = decoded.iat_ms !== undefined ? Number(decoded.iat_ms) : Number(decoded.iat || 0) * 1000;
-          if (tokenIssuedMs < new Date(resetCutoff.thoiDiemHetHan).getTime()) {
-            return sheetError(res, 'Token is invalid. (Phiên đã bị thu hồi sau khi đặt lại mật khẩu)', 401, 9998);
+    const [blacklistRows, accRes] = await Promise.all([
+      prisma.tokenBlacklist
+        .findMany({
+          where: { token: { in: blacklistKeys } },
+        })
+        .catch((dbErr) => {
+          if (process.env.NODE_ENV === 'development') {
+            console.warn('[Token Blacklist Warning]', dbErr.message);
           }
+          return [];
+        }),
+      db
+        .query(
+          `SELECT tk.ma_tai_khoan, tk.trang_thai_hoat_dong, tk.ten_dang_nhap, ng.so_dien_thoai
+           FROM public.taikhoan tk
+           LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
+           WHERE tk.ma_tai_khoan = $1
+           LIMIT 1`,
+          [decoded.ma_tai_khoan]
+        )
+        .catch((accErr) => {
+          if (process.env.NODE_ENV === 'development') {
+            console.warn('[Auth Account Check Warning]', accErr.message);
+          }
+          return null;
+        }),
+    ]);
+
+    const exactBlacklisted = blacklistRows.find((r) => r.token === token);
+    if (exactBlacklisted) {
+      return sheetError(res, 'Token is invalid. (Token đã bị thu hồi)', 401, 9998);
+    }
+
+    if (decoded?.ma_tai_khoan) {
+      const resetCutoff = blacklistRows.find((r) => r.token === `RESET_ALL_${decoded.ma_tai_khoan}`);
+      if (resetCutoff) {
+        const tokenIssuedMs = decoded.iat_ms !== undefined ? Number(decoded.iat_ms) : Number(decoded.iat || 0) * 1000;
+        if (tokenIssuedMs < new Date(resetCutoff.thoiDiemHetHan).getTime()) {
+          return sheetError(res, 'Token is invalid. (Phiên đã bị thu hồi sau khi đặt lại mật khẩu)', 401, 9998);
         }
-      }
-    } catch (dbErr) {
-      if (process.env.NODE_ENV === 'development') {
-        console.warn('[Token Blacklist Warning]', dbErr.message);
       }
     }
 
-    try {
-      const accRes = await db.query(
-        `SELECT tk.ma_tai_khoan, tk.trang_thai_hoat_dong, tk.ten_dang_nhap, ng.so_dien_thoai
-         FROM public.taikhoan tk
-         LEFT JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
-         WHERE tk.ma_tai_khoan = $1
-         LIMIT 1`,
-        [decoded.ma_tai_khoan]
-      );
+    if (accRes) {
       const account = accRes.rows[0];
       if (!account) {
         return sheetError(res, 'Token is invalid. (Tài khoản không tồn tại)', 401, 9998);
@@ -73,10 +86,6 @@ const authenticate = async (req, res, next) => {
           return sheetError(res, 'Token is invalid. (Tài khoản đã bị xóa)', 401, 9998);
         }
         return sheetError(res, 'Tài khoản hiện đang bị vô hiệu hóa', 403, 1009);
-      }
-    } catch (accErr) {
-      if (process.env.NODE_ENV === 'development') {
-        console.warn('[Auth Account Check Warning]', accErr.message);
       }
     }
 

@@ -1,3 +1,5 @@
+import Select from '../ui/Select';
+
 export default function Pagination({
   currentPage = 1,
   totalPages = 1,
@@ -29,17 +31,19 @@ export default function Pagination({
         {onPageSizeChange && (
           <div className="flex items-center gap-1.5 pl-3 border-l border-[var(--base-border-opaque)]">
             <span className="text-xs">Số dòng:</span>
-            <select
+            <Select
               value={pageSize}
               onChange={(e) => onPageSizeChange(Number(e.target.value))}
-              className="py-1 px-2.5 border border-[var(--base-border-opaque)] rounded-md font-semibold text-xs bg-white text-[var(--base-content-primary)] cursor-pointer focus:outline-none focus:border-[var(--base-brand-blue)]"
+              wrapperClassName="!w-auto"
+              className="!h-7 !py-1 !pl-2.5 !pr-7 font-semibold text-xs rounded-md"
+              style={{ minWidth: 64 }}
             >
               {pageSizeOptions.map((opt) => (
                 <option key={opt} value={opt}>
                   {opt}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         )}
       </div>
