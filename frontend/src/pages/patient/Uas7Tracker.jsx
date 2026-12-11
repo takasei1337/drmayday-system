@@ -40,6 +40,7 @@ export default function Uas7Tracker() {
 
   const todayIso = getLocalTodayIso();
   const [eligible, setEligible] = useState(true);
+  const [ineligibleReason, setIneligibleReason] = useState("none"); // 'none' | 'pending_chronic' | 'acute_only' | 'closed'
   const [eligibleRecordId, setEligibleRecordId] = useState(null);
   const [scores, setScores] = useState([]);
   const [aasScores, setAasScores] = useState([]);
@@ -86,9 +87,37 @@ export default function Uas7Tracker() {
         uid ? apiClient.get(`/aas-scores/patient/${uid}`, { silent: true }).catch(() => ({ data: [] })) : { data: [] },
       ]);
 
-      setEligible(String(eligRes.data?.eligible) !== "false");
+      const isEligible = String(eligRes.data?.eligible) !== "false";
+      setEligible(isEligible);
       if (eligRes.data?.medical_record_id) {
         setEligibleRecordId(String(eligRes.data.medical_record_id));
+      }
+
+      if (!isEligible) {
+        const recRes = await apiClient
+          .get("/medical_records", { silent: true })
+          .catch(() => ({ data: [] }));
+        const records = Array.isArray(recRes.data)
+          ? recRes.data
+          : Array.isArray(recRes.data?.items)
+          ? recRes.data.items
+          : [];
+        const isChronicRec = (r) =>
+          !String(r?.template_id || "").toUpperCase().includes("ACUTE");
+        const hasPendingChronic = records.some(
+          (r) => isChronicRec(r) && ["pending", "draft"].includes(String(r?.status || "").toLowerCase())
+        );
+        const hasAnyChronic = records.some(isChronicRec);
+
+        if (records.length === 0) {
+          setIneligibleReason("none");
+        } else if (hasPendingChronic) {
+          setIneligibleReason("pending_chronic");
+        } else if (!hasAnyChronic) {
+          setIneligibleReason("acute_only");
+        } else {
+          setIneligibleReason("closed");
+        }
       }
 
       const rawUas = Array.isArray(uasRes.data) ? uasRes.data : [];
@@ -235,15 +264,23 @@ export default function Uas7Tracker() {
               <div className="flex items-center gap-2">
                 <span className="isax-b icon-warning-2 text-base text-amber-600 shrink-0"></span>
                 <span>
-                  Bạn cần có hồ sơ Mày đay mạn tính đang theo dõi để kích hoạt đầy đủ nhật ký theo dõi.
+                  {ineligibleReason === "pending_chronic"
+                    ? "Hồ sơ Mày đay mạn tính của bạn đang chờ Bác sĩ tiếp nhận. Sau khi được tiếp nhận, nhật ký theo dõi sẽ tự động kích hoạt."
+                    : ineligibleReason === "acute_only"
+                    ? "Nhật ký UAS7/AAS7 chỉ áp dụng cho hồ sơ Mày đay mạn tính đang theo dõi (hồ sơ hiện tại là Mày đay cấp tính)."
+                    : ineligibleReason === "closed"
+                    ? "Hồ sơ Mày đay mạn tính trước đó đã kết thúc. Nếu cần theo dõi đợt mới, bạn có thể tạo hồ sơ mới."
+                    : "Bạn chưa có hồ sơ bệnh án. Hãy thực hiện sàng lọc ban đầu để kích hoạt nhật ký theo dõi."}
                 </span>
               </div>
-              <Link
-                to="/patient/screening"
-                className="base-btn base-btn-primary base-btn-sm shrink-0 font-medium"
-              >
-                Tạo hồ sơ ngay
-              </Link>
+              {(ineligibleReason === "none" || ineligibleReason === "closed") && (
+                <Link
+                  to="/patient/screening"
+                  className="base-btn base-btn-primary base-btn-sm shrink-0 font-medium"
+                >
+                  Tạo hồ sơ ngay
+                </Link>
+              )}
             </div>
           )}
 
