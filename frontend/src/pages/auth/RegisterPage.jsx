@@ -233,7 +233,7 @@ export default function RegisterPage() {
       )}
 
       {/* Main Registration Form */}
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} autoComplete="off" className="space-y-6">
         {/* Section 1: Demographics */}
         <div className="space-y-4 pt-2 border-t border-[var(--base-border-opaque)]">
           <h3 className="text-xs font-bold text-gray-900">
@@ -263,6 +263,8 @@ export default function RegisterPage() {
               </label>
               <input
                 type="tel"
+                name="reg_phone"
+                autoComplete="off"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="Ví dụ: 0988 776 655"
@@ -386,6 +388,8 @@ export default function RegisterPage() {
               </label>
               <input
                 type="text"
+                name="reg_bhyt"
+                autoComplete="off"
                 value={bhyt}
                 onChange={(e) => setBhyt(e.target.value)}
                 placeholder="Ví dụ: DN4010120894567"
@@ -400,6 +404,8 @@ export default function RegisterPage() {
               </label>
               <input
                 type="text"
+                name="reg_address"
+                autoComplete="street-address"
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
                 placeholder="Ví dụ: Hà Nội"
@@ -423,6 +429,8 @@ export default function RegisterPage() {
               <div className="relative">
                 <input
                   type={showPassword ? "text" : "password"}
+                  name="reg_password"
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Tối thiểu 6 ký tự"
@@ -446,6 +454,8 @@ export default function RegisterPage() {
               <div className="relative">
                 <input
                   type={showConfirmPassword ? "text" : "password"}
+                  name="reg_confirm_password"
+                  autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Nhập lại mật khẩu"

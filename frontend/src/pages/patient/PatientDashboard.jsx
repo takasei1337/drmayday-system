@@ -282,7 +282,14 @@ export default function PatientDashboard() {
                     {recentRecord?.record_code ||
                       (recentRecord?.medical_record_id ? `HS-${recentRecord.medical_record_id}` : "Chưa có mã BA")}
                   </div>
-                  <p className="text-xs text-[var(--color-text-muted)] line-clamp-1">
+                  <p
+                    className="text-xs text-[var(--color-text-muted)] line-clamp-2"
+                    title={
+                      recentRecord?.diagnosis ||
+                      recentRecord?.instructions ||
+                      (recentRecord ? "Hồ sơ theo dõi mày đay" : "Chưa có hồ sơ bệnh án")
+                    }
+                  >
                     {recentRecord?.diagnosis ||
                       recentRecord?.instructions ||
                       (recentRecord ? "Hồ sơ theo dõi mày đay" : "Chưa có hồ sơ bệnh án")}

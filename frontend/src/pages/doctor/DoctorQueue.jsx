@@ -68,13 +68,27 @@ export default function DoctorQueue() {
       return;
     }
     const timer = setTimeout(() => {
+      const ql = q.toLowerCase();
+      const localMatches = records.filter(
+        (r) =>
+          r.record_code.toLowerCase().includes(ql) ||
+          String(r.medical_record_id || "").toLowerCase().includes(ql) ||
+          r.patient_name.toLowerCase().includes(ql) ||
+          r.patient_phone.toLowerCase().includes(ql)
+      );
+
       apiClient
         .get("/doctor/patients/search", { params: { keyword: q } })
         .then((res) => {
           const rows = Array.isArray(res.data) ? res.data : [];
           const matchedPatientIds = new Set(rows.map((x) => String(x.user_id || x.patient_id)));
           const matchedFromQueue = records.filter((r) => matchedPatientIds.has(String(r.patient_id)));
-          const queuePidSet = new Set(matchedFromQueue.map((r) => String(r.patient_id)));
+          const mergedQueueMap = new Map();
+          for (const r of [...localMatches, ...matchedFromQueue]) {
+            mergedQueueMap.set(String(r.id), r);
+          }
+          const mergedQueue = Array.from(mergedQueueMap.values());
+          const queuePidSet = new Set(mergedQueue.map((r) => String(r.patient_id)));
           const extraPatients = rows
             .filter((x) => !queuePidSet.has(String(x.user_id || x.patient_id)))
             .map((x) =>
@@ -84,10 +98,10 @@ export default function DoctorQueue() {
                 patient_name: x.patient_name || x.full_name,
               })
             );
-          setSearchResults([...matchedFromQueue, ...extraPatients]);
+          setSearchResults([...mergedQueue, ...extraPatients]);
         })
         .catch(() => {
-          setSearchResults(null);
+          setSearchResults(localMatches);
         });
     }, 250);
     return () => clearTimeout(timer);
@@ -233,7 +247,7 @@ export default function DoctorQueue() {
               type="text"
               value={search}
               onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Tìm tên, SĐT, HIS, BHYT..."
+              placeholder="Tìm mã HS, tên, SĐT, HIS, BHYT..."
               style={{ paddingLeft: 36 }}
               className="base-input !pl-9 text-xs w-full"
             />
