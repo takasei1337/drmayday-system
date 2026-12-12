@@ -70,7 +70,7 @@ export default function LoginPage() {
       </div>
 
       {/* Form */}
-      <form onSubmit={handleLogin} className="space-y-4">
+      <form onSubmit={handleLogin} autoComplete="off" className="space-y-4">
         <div>
           <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
             Số điện thoại
@@ -79,6 +79,8 @@ export default function LoginPage() {
             <span className="isax icon-call text-base absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--base-content-tertiary)]"></span>
             <input
               type="text"
+              name="login_phone"
+              autoComplete="off"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="0912 345 678"
@@ -96,6 +98,8 @@ export default function LoginPage() {
             <span className="isax icon-lock text-base absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--base-content-tertiary)]"></span>
             <input
               type={showPassword ? "text" : "password"}
+              name="login_password"
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"

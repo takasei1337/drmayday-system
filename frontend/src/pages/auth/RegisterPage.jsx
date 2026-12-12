@@ -15,13 +15,13 @@ export default function RegisterPage() {
   // Form State
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
-  const [yearOfBirth, setYearOfBirth] = useState("1995");
+  const [yearOfBirth, setYearOfBirth] = useState("");
   const [gender, setGender] = useState("female");
-  const [heightCm, setHeightCm] = useState("162");
-  const [weightKg, setWeightKg] = useState("54");
-  const [career, setCareer] = useState("Nhân viên văn phòng");
+  const [heightCm, setHeightCm] = useState("");
+  const [weightKg, setWeightKg] = useState("");
+  const [career, setCareer] = useState("");
   const [bhyt, setBhyt] = useState("");
-  const [address, setAddress] = useState("Hà Nội");
+  const [address, setAddress] = useState("");
 
   // Passwords
   const [password, setPassword] = useState("");
@@ -58,10 +58,13 @@ export default function RegisterPage() {
       setHisCodeInput("");
       setFullName("");
       setPhone("");
-      setYearOfBirth("1995");
+      setYearOfBirth("");
       setGender("female");
+      setHeightCm("");
+      setWeightKg("");
+      setCareer("");
       setBhyt("");
-      setAddress("Hà Nội");
+      setAddress("");
     }
   };
 
@@ -115,9 +118,9 @@ export default function RegisterPage() {
         full_name: fullName.trim(),
         phone: cleanPhone,
         password,
-        year_of_birth: Number(yearOfBirth),
+        year_of_birth: yearOfBirth ? Number(yearOfBirth) : undefined,
         gender,
-        career,
+        career: career.trim() || undefined,
         health_insurance_number: bhyt.trim() || undefined,
         city_address: address.trim() || undefined,
         ma_his: regMode === "has_his" && hisCodeInput.trim() ? hisCodeInput.trim() : undefined,
