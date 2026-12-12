@@ -84,10 +84,12 @@ export default function ScreeningForm() {
           : Array.isArray(histRes.data?.items)
           ? histRes.data.items
           : [];
+        const uid = prof.user_id || stored.user_id;
+        const screenedKey = uid ? `has_screened_${uid}` : null;
         const isScreened =
           records.length > 0 ||
           Boolean(prof.ma_his) ||
-          localStorage.getItem("has_screened") === "true";
+          Boolean(screenedKey && localStorage.getItem(screenedKey) === "true");
 
         setHasBaselineRecord(isScreened);
         setPatientState(isScreened ? "routine" : "baseline");
@@ -159,7 +161,12 @@ export default function ScreeningForm() {
         trieu_chung_chinh: `Biểu hiện: ${hasAngioedema}; Thời gian sẩn: ${whealDuration}; Xu hướng: ${lesionTrend}`,
       });
 
-      localStorage.setItem("has_screened", "true");
+      try {
+        const uid = JSON.parse(localStorage.getItem("user") || "{}")?.user_id;
+        if (uid) localStorage.setItem(`has_screened_${uid}`, "true");
+      } catch {
+        // Ignore storage error
+      }
       toast.success("Đã hoàn thành sàng lọc ban đầu và chuyển hồ sơ vào hàng đợi Bác sĩ");
       setHasBaselineRecord(true);
       setPatientState("routine");

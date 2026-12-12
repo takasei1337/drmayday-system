@@ -216,15 +216,29 @@ export default function DoctorPrescription() {
         await apiClient.post(`/doctor/medical-records/${record.medical_record_id}/accept`);
       }
 
-      await apiClient.post(`/doctor/medical-records/${record.medical_record_id}/prescriptions`, {
-        diagnosis: diagnosis.trim() || "Mày đay mạn tính tự phát (CSU)",
-        treatment_note: doctorNotes.trim(),
-        items: prescriptions.map((p) => ({
-          drug_name: p.drug_name,
-          dosage: p.dosage,
-          duration: p.quantity || "14 ngày",
-        })),
-      });
+      const finalDiagnosis = diagnosis.trim() || "Mày đay mạn tính tự phát (CSU)";
+      await Promise.all([
+        apiClient.post(`/doctor/medical-records/${record.medical_record_id}/prescriptions`, {
+          diagnosis: finalDiagnosis,
+          treatment_note: doctorNotes.trim(),
+          items: prescriptions.map((p) => ({
+            drug_name: p.drug_name,
+            dosage: p.dosage,
+            duration: p.quantity || "14 ngày",
+          })),
+        }),
+        apiClient
+          .put(
+            `/medical_records/${record.medical_record_id}`,
+            {
+              chan_doan_ban_dau_phong_kham: finalDiagnosis,
+              doctor_conclusion: finalDiagnosis,
+              instructions: finalDiagnosis,
+            },
+            { silent: true }
+          )
+          .catch(() => null),
+      ]);
 
       setRxSavedOnce(true);
       toast.success("Đã lưu đơn thuốc điện tử vào hệ thống!");

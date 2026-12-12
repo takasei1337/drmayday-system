@@ -43,10 +43,18 @@ export default function PatientDashboard() {
 
           if (cancelled) return;
 
-          const recList = Array.isArray(histRes.data) ? histRes.data : [];
+          const recList = Array.isArray(histRes.data)
+            ? histRes.data
+            : Array.isArray(histRes.data?.items)
+            ? histRes.data.items
+            : [];
           setRecords(recList);
 
-          const rawScores = Array.isArray(uasRes.data) ? uasRes.data : [];
+          const rawScores = Array.isArray(uasRes.data)
+            ? uasRes.data
+            : Array.isArray(uasRes.data?.items)
+            ? uasRes.data.items
+            : [];
           const normalized = rawScores
             .map((s) => ({
               score_date: String(s.score_date || "").slice(0, 10),
@@ -240,25 +248,32 @@ export default function PatientDashboard() {
                 Bệnh án gần nhất
               </div>
               <div className="text-xl font-bold font-mono text-[var(--color-primary-600)]">
-                {recentRecord?.record_code || "Chưa có mã BA"}
+                {recentRecord?.record_code ||
+                  (recentRecord?.medical_record_id ? `HS-${recentRecord.medical_record_id}` : "Chưa có mã BA")}
               </div>
               <p className="text-xs text-[var(--color-text-muted)] line-clamp-1">
-                {recentRecord?.diagnosis || "Chưa có hồ sơ bệnh án"}
+                {recentRecord?.diagnosis ||
+                  recentRecord?.instructions ||
+                  (recentRecord ? "Hồ sơ theo dõi mày đay" : "Chưa có hồ sơ bệnh án")}
               </p>
             </div>
 
             <div className="pt-3">
-              <StatusBadge
-                variant={
-                  (recentRecord?.status || "in_progress") === "completed"
-                    ? "completed"
-                    : (recentRecord?.status || "in_progress") === "in_progress"
-                    ? "in_progress"
-                    : "pending"
-                }
-                label={getRecordStatusBadge(recentRecord?.status || "in_progress").label}
-                dot
-              />
+              {recentRecord ? (
+                <StatusBadge
+                  variant={
+                    recentRecord.status === "completed"
+                      ? "completed"
+                      : recentRecord.status === "in_progress"
+                      ? "in_progress"
+                      : "pending"
+                  }
+                  label={getRecordStatusBadge(recentRecord.status || "pending").label}
+                  dot
+                />
+              ) : (
+                <StatusBadge variant="neutral" label="Chưa có hồ sơ" dot />
+              )}
             </div>
           </div>
         </div>

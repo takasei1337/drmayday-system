@@ -157,6 +157,33 @@ export default function Uas7Tracker() {
     loadAllScores();
   }, [loadAllScores]);
 
+  useEffect(() => {
+    const existing = scores.find((s) => s.score_date === scoreDate);
+    if (existing) {
+      setHss(existing.hss7);
+      setIss(existing.iss7);
+    }
+  }, [scores, scoreDate]);
+
+  useEffect(() => {
+    const existing = aasScores.find((a) => a.date === aasDate);
+    if (existing) {
+      setHasAngioedema(existing.has_swelling);
+      if (existing.discomfort !== undefined && existing.discomfort !== null) {
+        setAasDiscomfort(Number(existing.discomfort));
+      }
+      if (existing.activity !== undefined && existing.activity !== null) {
+        setAasActivity(Number(existing.activity));
+      }
+      if (existing.appearance !== undefined && existing.appearance !== null) {
+        setAasAppearance(Number(existing.appearance));
+      }
+      if (existing.overall !== undefined && existing.overall !== null) {
+        setAasOverall(Number(existing.overall));
+      }
+    }
+  }, [aasScores, aasDate]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSavingUas(true);
