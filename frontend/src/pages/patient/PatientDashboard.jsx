@@ -16,6 +16,7 @@ export default function PatientDashboard() {
   const [fullName, setFullName] = useState(storedUser.full_name || "Nguyễn Thị Mai");
   const [records, setRecords] = useState([]);
   const [scores, setScores] = useState([]);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let cancelled = false;
@@ -69,6 +70,8 @@ export default function PatientDashboard() {
         }
       } catch {
         // Fallback gracefully
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     }
 
@@ -200,18 +203,31 @@ export default function PatientDashboard() {
                   {todayShortDate}
                 </span>
               </div>
-              <div className="text-2xl font-bold font-mono text-[var(--color-primary-600)] pt-0.5">
-                {todayScore ? `${todayScore.daily_score}` : "—"} <span className="text-xs font-normal text-gray-400">/ 6 điểm</span>
-              </div>
+              {loading ? (
+                <div className="h-8 w-28 rounded bg-slate-200/80 animate-pulse mt-1" />
+              ) : (
+                <div className="text-2xl font-bold font-mono text-[var(--color-primary-600)] pt-0.5">
+                  {todayScore ? `${todayScore.daily_score}` : "—"} <span className="text-xs font-normal text-gray-400">/ 6 điểm</span>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center gap-2 pt-3">
-              <span className="base-tag base-tag-info font-mono">
-                HSS: <strong>{todayScore ? todayScore.hss7 : "—"}</strong>/3
-              </span>
-              <span className="base-tag base-tag-info font-mono">
-                ISS: <strong>{todayScore ? todayScore.iss7 : "—"}</strong>/3
-              </span>
+              {loading ? (
+                <>
+                  <span className="h-5 w-16 rounded-full bg-slate-100 animate-pulse" />
+                  <span className="h-5 w-16 rounded-full bg-slate-100 animate-pulse" />
+                </>
+              ) : (
+                <>
+                  <span className="base-tag base-tag-info font-mono">
+                    HSS: <strong>{todayScore ? todayScore.hss7 : "—"}</strong>/3
+                  </span>
+                  <span className="base-tag base-tag-info font-mono">
+                    ISS: <strong>{todayScore ? todayScore.iss7 : "—"}</strong>/3
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -229,15 +245,23 @@ export default function PatientDashboard() {
                   {getWeekRange()}
                 </span>
               </div>
-              <div className="text-2xl font-bold font-mono text-[var(--color-primary-600)] pt-0.5">
-                {scores.length > 0 ? weeklyTotal : "—"} <span className="text-xs font-normal text-gray-400">/ 42 điểm</span>
-              </div>
+              {loading ? (
+                <div className="h-8 w-28 rounded bg-slate-200/80 animate-pulse mt-1" />
+              ) : (
+                <div className="text-2xl font-bold font-mono text-[var(--color-primary-600)] pt-0.5">
+                  {scores.length > 0 ? weeklyTotal : "—"} <span className="text-xs font-normal text-gray-400">/ 42 điểm</span>
+                </div>
+              )}
             </div>
 
             <div className="pt-3">
-              <span className={scores.length > 0 ? currentSeverity.tagClass : "base-tag base-tag-neutral"}>
-                {scores.length > 0 ? currentSeverity.label : "Chưa có dữ liệu 7 ngày"}
-              </span>
+              {loading ? (
+                <span className="inline-block h-5 w-28 rounded-full bg-slate-100 animate-pulse" />
+              ) : (
+                <span className={scores.length > 0 ? currentSeverity.tagClass : "base-tag base-tag-neutral"}>
+                  {scores.length > 0 ? currentSeverity.label : "Chưa có dữ liệu 7 ngày"}
+                </span>
+              )}
             </div>
           </div>
 
@@ -247,19 +271,30 @@ export default function PatientDashboard() {
               <div className="text-xs font-semibold text-gray-700">
                 Bệnh án gần nhất
               </div>
-              <div className="text-xl font-bold font-mono text-[var(--color-primary-600)]">
-                {recentRecord?.record_code ||
-                  (recentRecord?.medical_record_id ? `HS-${recentRecord.medical_record_id}` : "Chưa có mã BA")}
-              </div>
-              <p className="text-xs text-[var(--color-text-muted)] line-clamp-1">
-                {recentRecord?.diagnosis ||
-                  recentRecord?.instructions ||
-                  (recentRecord ? "Hồ sơ theo dõi mày đay" : "Chưa có hồ sơ bệnh án")}
-              </p>
+              {loading ? (
+                <>
+                  <div className="h-7 w-24 rounded bg-slate-200/80 animate-pulse mt-1" />
+                  <div className="h-4 w-44 rounded bg-slate-100 animate-pulse" />
+                </>
+              ) : (
+                <>
+                  <div className="text-xl font-bold font-mono text-[var(--color-primary-600)]">
+                    {recentRecord?.record_code ||
+                      (recentRecord?.medical_record_id ? `HS-${recentRecord.medical_record_id}` : "Chưa có mã BA")}
+                  </div>
+                  <p className="text-xs text-[var(--color-text-muted)] line-clamp-1">
+                    {recentRecord?.diagnosis ||
+                      recentRecord?.instructions ||
+                      (recentRecord ? "Hồ sơ theo dõi mày đay" : "Chưa có hồ sơ bệnh án")}
+                  </p>
+                </>
+              )}
             </div>
 
             <div className="pt-3">
-              {recentRecord ? (
+              {loading ? (
+                <span className="inline-block h-5 w-24 rounded-full bg-slate-100 animate-pulse" />
+              ) : recentRecord ? (
                 <StatusBadge
                   variant={
                     recentRecord.status === "completed"
@@ -329,7 +364,19 @@ export default function PatientDashboard() {
         </div>
 
         <div className="pt-4">
-          {scores.length === 0 ? (
+          {loading ? (
+            <div className="flex items-end gap-2 h-36 pt-4 px-4 bg-[var(--color-neutral-50)] rounded-lg border border-[var(--color-border-default)]">
+              {[35, 55, 45, 70, 50, 60, 40].map((h, i) => (
+                <div key={i} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+                  <div
+                    className="w-full max-w-[40px] rounded-t-sm bg-slate-200/80 animate-pulse"
+                    style={{ height: `${h}%` }}
+                  />
+                  <div className="h-3 w-10 rounded bg-slate-200/70 animate-pulse" />
+                </div>
+              ))}
+            </div>
+          ) : scores.length === 0 ? (
             <div className="p-6 text-center text-xs text-[var(--color-text-muted)] bg-[var(--color-neutral-50)] rounded-lg border border-[var(--color-border-default)]">
               Chưa có dữ liệu điểm tuần này. Hãy bấm{" "}
               <Link to="/patient/uas7" className="text-[var(--color-primary-600)] font-bold underline">

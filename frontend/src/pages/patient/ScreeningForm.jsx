@@ -9,6 +9,15 @@ export default function ScreeningForm() {
   // Trạng thái bệnh nhân: 'loading' | 'routine' (đã có hồ sơ) | 'baseline' (chưa sàng lọc lần đầu)
   const [patientState, setPatientState] = useState("loading");
   const [hasBaselineRecord, setHasBaselineRecord] = useState(false);
+  const [latestRecordCode, setLatestRecordCode] = useState("");
+  const [justCreatedCode, setJustCreatedCode] = useState("");
+
+  const extractRecordCode = (rec) => {
+    if (!rec) return "";
+    if (rec.record_code) return String(rec.record_code);
+    const id = rec.medical_record_id || rec.ma_ho_so || rec.id;
+    return id ? `HS-${id}` : "";
+  };
 
   // Dữ liệu định danh
   const [patientName, setPatientName] = useState("");
@@ -91,6 +100,9 @@ export default function ScreeningForm() {
           Boolean(prof.ma_his) ||
           Boolean(screenedKey && localStorage.getItem(screenedKey) === "true");
 
+        if (records.length > 0) {
+          setLatestRecordCode(extractRecordCode(records[0]));
+        }
         setHasBaselineRecord(isScreened);
         setPatientState(isScreened ? "routine" : "baseline");
       } catch {
@@ -151,7 +163,7 @@ export default function ScreeningForm() {
         classifyRes.data?.template_id ||
         (isChronic ? "TMPL_URTICARIA_CHRONIC_INIT" : "TMPL_URTICARIA_ACUTE");
 
-      await apiClient.post("/medical_records", {
+      const createRes = await apiClient.post("/medical_records", {
         template_id: templateId,
         loai_benh_an: isChronic ? "MAN" : "CAP",
         thoi_gian_khoi_phat_tuan: isChronic ? 8 : 2,
@@ -161,13 +173,36 @@ export default function ScreeningForm() {
         trieu_chung_chinh: `Biểu hiện: ${hasAngioedema}; Thời gian sẩn: ${whealDuration}; Xu hướng: ${lesionTrend}`,
       });
 
+      let createdCode = extractRecordCode(createRes?.data);
+      if (!createdCode) {
+        const latestRes = await apiClient
+          .get("/medical_records", { silent: true })
+          .catch(() => ({ data: [] }));
+        const latestList = Array.isArray(latestRes.data)
+          ? latestRes.data
+          : Array.isArray(latestRes.data?.items)
+          ? latestRes.data.items
+          : [];
+        if (latestList.length > 0) {
+          createdCode = extractRecordCode(latestList[0]);
+        }
+      }
+
       try {
         const uid = JSON.parse(localStorage.getItem("user") || "{}")?.user_id;
         if (uid) localStorage.setItem(`has_screened_${uid}`, "true");
       } catch {
         // Ignore storage error
       }
-      toast.success("Đã hoàn thành sàng lọc ban đầu và chuyển hồ sơ vào hàng đợi Bác sĩ");
+      if (createdCode) {
+        setLatestRecordCode(createdCode);
+        setJustCreatedCode(createdCode);
+      }
+      toast.success(
+        createdCode
+          ? `Đã tạo hồ sơ ${createdCode} và chuyển vào hàng đợi Bác sĩ`
+          : "Đã hoàn thành sàng lọc ban đầu và chuyển hồ sơ vào hàng đợi Bác sĩ"
+      );
       setHasBaselineRecord(true);
       setPatientState("routine");
     } catch (err) {
@@ -198,7 +233,9 @@ export default function ScreeningForm() {
               Khảo sát lâm sàng định kỳ
             </h1>
             <span className="base-tag base-tag-positive text-xs font-bold">
-              Đã có hồ sơ bệnh án
+              {latestRecordCode
+                ? `Đã có hồ sơ bệnh án (${latestRecordCode})`
+                : "Đã có hồ sơ bệnh án"}
             </span>
           </div>
 
@@ -220,6 +257,23 @@ export default function ScreeningForm() {
             </button>
           </div>
         </div>
+
+        {justCreatedCode && (
+          <div className="p-3.5 rounded-2xl bg-emerald-50/90 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="isax-b icon-tick-circle text-base text-emerald-600 shrink-0"></span>
+              <span>
+                Đã tạo thành công hồ sơ bệnh án <strong className="font-mono">{justCreatedCode}</strong> và chuyển vào hàng đợi Bác sĩ. Bạn có thể thực hiện thêm khảo sát UCT định kỳ bên dưới.
+              </span>
+            </div>
+            <Link
+              to="/patient"
+              className="base-btn base-btn-secondary base-btn-sm shrink-0 font-medium"
+            >
+              Về trang chủ
+            </Link>
+          </div>
+        )}
 
         {/* Khối chính: Bảng trắc nghiệm UCT chuẩn quốc tế (0-16đ) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">

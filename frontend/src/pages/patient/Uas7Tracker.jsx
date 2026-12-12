@@ -14,6 +14,23 @@ function getLocalTodayIso() {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+function toIsoDate(raw) {
+  const str = String(raw || "").trim();
+  if (!str) return "";
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+  const dmyMatch = str.match(/^(\d{2})[/-](\d{2})[/-](\d{4})/);
+  if (dmyMatch) return `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+  return str.slice(0, 10);
+}
+
+function formatDisplayDate(raw) {
+  const iso = toIsoDate(raw);
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+  return String(raw || "—");
+}
+
 const HSS_OPTIONS = [
   { val: 0, title: "0 - Không có", desc: "Không xuất hiện nốt sẩn" },
   { val: 1, title: "1 - Nhẹ", desc: "Dưới 20 nốt / 24 giờ" },
@@ -44,6 +61,7 @@ export default function Uas7Tracker() {
   const [eligibleRecordId, setEligibleRecordId] = useState(null);
   const [scores, setScores] = useState([]);
   const [aasScores, setAasScores] = useState([]);
+  const [loading, setLoading] = useState(true);
   const [savingUas, setSavingUas] = useState(false);
   const [savingAas, setSavingAas] = useState(false);
 
@@ -123,7 +141,7 @@ export default function Uas7Tracker() {
       const rawUas = Array.isArray(uasRes.data) ? uasRes.data : [];
       const normUas = rawUas
         .map((s) => ({
-          score_date: String(s.score_date || "").slice(0, 10),
+          score_date: toIsoDate(s.score_date),
           daily_score: Number(s.daily_score || 0),
           hss7: Number(s.hss7 || 0),
           iss7: Number(s.iss7 || 0),
@@ -138,7 +156,7 @@ export default function Uas7Tracker() {
         : [];
       const normAas = rawAas
         .map((a) => ({
-          date: String(a.ngay_theo_doi || a.score_date || "").slice(0, 10),
+          date: toIsoDate(a.ngay_theo_doi || a.score_date),
           has_swelling: Boolean(a.co_dot_sung_phu),
           daily_score: Number(a.diem_aas_ngay || 0),
           discomfort: a.muc_kho_chiu,
@@ -150,6 +168,8 @@ export default function Uas7Tracker() {
       setAasScores(normAas);
     } catch {
       // Non-fatal
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -197,7 +217,7 @@ export default function Uas7Tracker() {
         payload.medical_record_id = eligibleRecordId;
       }
       await apiClient.post("/uas7-scores", payload);
-      toast.success(`Đã ghi nhận điểm UAS ngày ${scoreDate}: ${dailyScore} / 6 điểm!`);
+      toast.success(`Đã ghi nhận điểm UAS ngày ${formatDisplayDate(scoreDate)}: ${dailyScore} / 6 điểm!`);
       await loadAllScores();
     } catch (err) {
       toast.error(err.message || "Không thể ghi nhận điểm UAS7");
@@ -222,7 +242,7 @@ export default function Uas7Tracker() {
       }
 
       await apiClient.post("/aas-scores", payload);
-      toast.success(`Đã lưu điểm phù mạch AAS ngày ${aasDate}: ${dailyAasScore} / 12 điểm!`);
+      toast.success(`Đã lưu điểm phù mạch AAS ngày ${formatDisplayDate(aasDate)}: ${dailyAasScore} / 12 điểm!`);
       await loadAllScores();
     } catch (err) {
       toast.error(err.message || "Không thể lưu điểm AAS7");
@@ -285,6 +305,48 @@ export default function Uas7Tracker() {
 
       {/* NỘI DUNG SECTION 1: CHẤM ĐIỂM HOẠT TÍNH */}
       {activeSection === "scoring" && (
+        loading ? (
+          <div className="space-y-4">
+            <div className="h-9 w-72 rounded-full bg-slate-200/70 animate-pulse" />
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-7 base-card p-5 rounded-2xl space-y-4">
+                <div className="flex items-center justify-between pb-3.5 border-b border-[var(--base-border-opaque)]">
+                  <div className="space-y-2">
+                    <div className="h-4 w-44 rounded bg-slate-200/80 animate-pulse" />
+                    <div className="h-3 w-32 rounded bg-slate-100 animate-pulse" />
+                  </div>
+                  <div className="h-7 w-28 rounded-2xl bg-slate-100 animate-pulse" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="h-16 rounded-2xl bg-slate-100 animate-pulse" />
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div key={i} className="h-16 rounded-2xl bg-slate-100 animate-pulse" />
+                  ))}
+                </div>
+              </div>
+              <div className="lg:col-span-5 base-card p-5 rounded-2xl space-y-4">
+                <div className="flex items-center justify-between pb-3 border-b border-[var(--base-border-opaque)]">
+                  <div className="h-4 w-36 rounded bg-slate-200/80 animate-pulse" />
+                  <div className="h-6 w-28 rounded-full bg-slate-100 animate-pulse" />
+                </div>
+                <div className="grid grid-cols-7 gap-1.5">
+                  {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+                    <div key={i} className="h-14 rounded-lg bg-slate-100 animate-pulse" />
+                  ))}
+                </div>
+                <div className="space-y-2.5 pt-2">
+                  {[0, 1, 2].map((i) => (
+                    <div key={i} className="h-11 rounded-lg bg-slate-100 animate-pulse" />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
         <div className="space-y-4">
           {!eligible && (
             <div className="p-3.5 rounded-2xl bg-amber-50/90 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-3">
@@ -513,7 +575,7 @@ export default function Uas7Tracker() {
                           <div key={s.score_date} className="py-2.5 flex items-center justify-between">
                             <div>
                               <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-gray-900">
-                                <span>{s.score_date}</span>
+                                <span>{formatDisplayDate(s.score_date)}</span>
                                 {isToday && (
                                   <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-blue-50 text-[var(--base-brand-navy)] border border-blue-100">
                                     Hôm nay
@@ -721,7 +783,7 @@ export default function Uas7Tracker() {
                       {aasScores.map((item) => (
                         <div key={item.date} className="py-2.5 flex items-center justify-between text-xs">
                           <div>
-                            <div className="font-mono font-semibold text-gray-900">{item.date}</div>
+                            <div className="font-mono font-semibold text-gray-900">{formatDisplayDate(item.date)}</div>
                             <div className="text-xs text-gray-500 mt-0.5">
                               {item.has_swelling ? "Có đợt sưng phù mạch" : "Không có phù mạch"}
                             </div>
@@ -744,6 +806,7 @@ export default function Uas7Tracker() {
             </div>
           )}
         </div>
+        )
       )}
     </div>
   );
