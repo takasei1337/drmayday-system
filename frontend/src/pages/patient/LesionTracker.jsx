@@ -414,7 +414,7 @@ export default function LesionTracker({ embedded = false }) {
             >
               <span className="isax icon-document-upload text-sm"></span>
               <span>
-                {uploading ? "Đang tải lên & chạy AI..." : "Lưu Ảnh Tổn Thương Vào Hồ Sơ"}
+                {uploading ? "Đang tải lên." : "Lưu Ảnh Tổn Thương Vào Hồ Sơ"}
               </span>
             </button>
           </form>
