@@ -31,9 +31,14 @@ script:pre-request {
 }
 
 script:post-response {
-  const token = res.getBody().data && (res.getBody().data.access_token || res.getBody().data.token);
+  const data = res.getBody().data || {};
+  const token = data.access_token || data.token;
   if (res.getStatus() === 200 && token) {
     bru.setEnvVar("patientToken", token);
+    if (data.refresh_token) {
+      bru.setEnvVar("patientRefreshToken", data.refresh_token);
+      bru.setEnvVar("refreshToken", data.refresh_token);
+    }
     console.log("✅ Đăng nhập Bệnh nhân thành công!");
     console.log("🔑 Đã lưu access_token Bệnh nhân vào biến {{patientToken}}");
   } else {

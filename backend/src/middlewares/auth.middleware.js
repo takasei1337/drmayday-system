@@ -22,6 +22,9 @@ const authenticate = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET || 'mayday_super_secret_jwt_key_2026');
+    if (decoded?.token_type === 'refresh') {
+      return sheetError(res, 'Token is invalid. (Không thể dùng refresh_token làm Access Token)', 401, 9998);
+    }
 
     const blacklistKeys = decoded?.ma_tai_khoan
       ? [token, `RESET_ALL_${decoded.ma_tai_khoan}`]

@@ -11,6 +11,10 @@ router.post('/register-patient', authController.signup);
 // 1.2 Đăng nhập (Sheet 1.2 login)
 router.post('/login', authController.login);
 
+// 1.2b Làm mới Access Token (Sheet POST /api/auth/refresh-token)
+router.post('/refresh-token', authController.refreshToken);
+router.post('/refresh_token', authController.refreshToken);
+
 // 1.3 Đăng xuất (Sheet 1.3 logout)
 router.post('/logout', authenticate, authController.logout);
 

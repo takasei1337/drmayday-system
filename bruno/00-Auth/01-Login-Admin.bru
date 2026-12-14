@@ -22,9 +22,14 @@ body:json {
 }
 
 script:post-response {
-  const token = res.getBody().data && (res.getBody().data.access_token || res.getBody().data.token);
+  const data = res.getBody().data || {};
+  const token = data.access_token || data.token;
   if (res.getStatus() === 200 && token) {
     bru.setEnvVar("adminToken", token);
+    if (data.refresh_token) {
+      bru.setEnvVar("adminRefreshToken", data.refresh_token);
+      bru.setEnvVar("refreshToken", data.refresh_token);
+    }
     console.log("✅ Đăng nhập Admin thành công!");
     console.log("🔑 Đã lưu access_token Admin vào biến {{adminToken}}");
   } else {

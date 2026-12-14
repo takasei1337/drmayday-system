@@ -115,6 +115,63 @@ async function isPhoneSoftDeleted(phone) {
   return Boolean(row);
 }
 
+function getAccessSecret() {
+  return process.env.JWT_SECRET || 'mayday_super_secret_jwt_key_2026';
+}
+
+function getRefreshSecret() {
+  return process.env.JWT_REFRESH_SECRET || `${getAccessSecret()}_refresh`;
+}
+
+/**
+ * Ký cặp Access Token & Refresh Token chuẩn Sheet 1.2 & POST /api/auth/refresh-token.
+ */
+function issueTokenPair(basePayload) {
+  const accessExpiresIn = process.env.JWT_EXPIRES_IN || '7d';
+  const refreshExpiresIn = process.env.JWT_REFRESH_EXPIRES_IN || '30d';
+  const nowMs = Date.now();
+
+  const accessPayload = { ...basePayload, token_type: 'access', iat_ms: nowMs };
+  const refreshPayload = {
+    ma_tai_khoan: basePayload.ma_tai_khoan,
+    ten_dang_nhap: basePayload.ten_dang_nhap,
+    token_type: 'refresh',
+    iat_ms: nowMs,
+  };
+
+  const token = jwt.sign(accessPayload, getAccessSecret(), {
+    expiresIn: accessExpiresIn,
+    jwtid: crypto.randomUUID(),
+  });
+  const refresh_token = jwt.sign(refreshPayload, getRefreshSecret(), {
+    expiresIn: refreshExpiresIn,
+    jwtid: crypto.randomUUID(),
+  });
+
+  const decodedAccess = jwt.decode(token);
+  const expiredSeconds =
+    decodedAccess && decodedAccess.exp && decodedAccess.iat
+      ? Math.max(1, Number(decodedAccess.exp) - Number(decodedAccess.iat))
+      : 7 * 24 * 60 * 60;
+
+  return {
+    token,
+    expired: String(expiredSeconds),
+    refresh_token,
+  };
+}
+
+async function getRolePermissions(maVaiTro) {
+  const permQuery = `
+    SELECT qh.ten_quyen_han
+    FROM public.vaitroquyenhan vtqh
+    JOIN public.quyenhan qh ON vtqh.ma_quyen_han = qh.ma_quyen_han
+    WHERE vtqh.ma_vai_tro = $1
+  `;
+  const permResult = await db.query(permQuery, [maVaiTro]);
+  return permResult.rows.map((r) => r.ten_quyen_han);
+}
+
 class AuthService {
   /**
    * 1.1 Đăng ký tài khoản (Sheet 1.1 signup)
@@ -394,19 +451,12 @@ class AuthService {
     loginFailureMap.delete(lockKey);
 
     // Lấy quyền hạn của vai trò
-    const permQuery = `
-      SELECT qh.ten_quyen_han, qh.nhom_quyen
-      FROM public.vaitroquyenhan vtqh
-      JOIN public.quyenhan qh ON vtqh.ma_quyen_han = qh.ma_quyen_han
-      WHERE vtqh.ma_vai_tro = $1
-    `;
-    const permResult = await db.query(permQuery, [user.ma_vai_tro]);
-    const permissions = permResult.rows.map(r => r.ten_quyen_han);
+    const permissions = await getRolePermissions(user.ma_vai_tro);
 
     const maBenhNhan = user.ma_benh_nhan ? Number(user.ma_benh_nhan) : null;
 
-    // Ký JWT Token
-    const payload = {
+    // Ký cặp Access Token & Refresh Token
+    const basePayload = {
       ma_tai_khoan: Number(user.ma_tai_khoan),
       ma_nguoi: Number(user.ma_nguoi),
       ma_benh_nhan: maBenhNhan,
@@ -416,13 +466,9 @@ class AuthService {
       ho_ten: user.ho_ten,
       so_dien_thoai: user.so_dien_thoai,
       quyen_han: permissions,
-      iat_ms: Date.now(),
     };
 
-    const token = jwt.sign(payload, process.env.JWT_SECRET || 'mayday_super_secret_jwt_key_2026', {
-      expiresIn: process.env.JWT_EXPIRES_IN || '7d',
-      jwtid: crypto.randomUUID(),
-    });
+    const { token, expired, refresh_token } = issueTokenPair(basePayload);
 
     const userInfo = {
       user_id: String(user.ma_tai_khoan),
@@ -433,14 +479,132 @@ class AuthService {
 
     return {
       token,
+      expired,
+      refresh_token,
       user_info: userInfo,
     };
   }
 
   /**
+   * 1.2b Cấp lại Access Token từ Refresh Token (POST /api/auth/refresh-token)
+   */
+  async refreshToken(rawRefreshToken, currentAccessToken = null) {
+    if (rawRefreshToken === undefined || rawRefreshToken === null) {
+      throw makeServiceError('Thiếu refresh_token', 1002, 400);
+    }
+    if (typeof rawRefreshToken !== 'string') {
+      throw makeServiceError('refresh_token phải là chuỗi ký tự', 1003, 400);
+    }
+    const refreshTokenStr = rawRefreshToken.trim();
+    if (!refreshTokenStr) {
+      throw makeServiceError('Thiếu refresh_token', 1002, 400);
+    }
+    if (hasInvalidHtmlOrControl(refreshTokenStr) || refreshTokenStr.split('.').length !== 3) {
+      throw makeServiceError('Giá trị refresh_token không hợp lệ', 1004, 400);
+    }
+
+    let decoded;
+    try {
+      decoded = jwt.verify(refreshTokenStr, getRefreshSecret());
+    } catch {
+      throw makeServiceError('refresh_token không hợp lệ hoặc đã hết hạn', 9998, 401);
+    }
+
+    if (!decoded || decoded.token_type !== 'refresh' || !decoded.ma_tai_khoan) {
+      throw makeServiceError('refresh_token không hợp lệ', 9998, 401);
+    }
+
+    const maTaiKhoan = Number(decoded.ma_tai_khoan);
+    const blacklistRows = await prisma.tokenBlacklist
+      .findMany({
+        where: { token: { in: [refreshTokenStr, `RESET_ALL_${maTaiKhoan}`] } },
+      })
+      .catch(() => []);
+
+    if (blacklistRows.some((r) => r.token === refreshTokenStr)) {
+      throw makeServiceError('refresh_token đã hết hạn hoặc đã đăng xuất', 9998, 401);
+    }
+
+    const resetCutoff = blacklistRows.find((r) => r.token === `RESET_ALL_${maTaiKhoan}`);
+    if (resetCutoff) {
+      const issuedMs = decoded.iat_ms !== undefined ? Number(decoded.iat_ms) : Number(decoded.iat || 0) * 1000;
+      if (issuedMs < new Date(resetCutoff.thoiDiemHetHan).getTime()) {
+        throw makeServiceError('refresh_token đã bị thu hồi sau khi đặt lại mật khẩu', 9998, 401);
+      }
+    }
+
+    const userRes = await db.query(
+      `SELECT tk.ma_tai_khoan, tk.ma_nguoi, tk.ma_vai_tro, tk.ten_dang_nhap, tk.trang_thai_hoat_dong,
+              ng.ho_ten, ng.so_dien_thoai,
+              vt.ten_vai_tro, vt.ten_hien_thi,
+              bn.ma_benh_nhan
+       FROM public.taikhoan tk
+       JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
+       JOIN public.vaitro vt ON tk.ma_vai_tro = vt.ma_vai_tro
+       LEFT JOIN public.benhnhan bn ON ng.ma_nguoi = bn.ma_benh_nhan
+       WHERE tk.ma_tai_khoan = $1
+       LIMIT 1`,
+      [maTaiKhoan]
+    );
+    const user = userRes.rows[0];
+    if (!user || !user.trang_thai_hoat_dong) {
+      throw makeServiceError('Tài khoản không tồn tại hoặc đã bị vô hiệu hóa', 9998, 401);
+    }
+
+    const permissions = await getRolePermissions(user.ma_vai_tro);
+
+    // Thu hồi refresh_token cũ (Refresh Token Rotation) và access token cũ nếu có
+    const refreshExpDate = decoded.exp
+      ? new Date(decoded.exp * 1000)
+      : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    await prisma.tokenBlacklist
+      .create({
+        data: {
+          token: refreshTokenStr,
+          maTaiKhoan: BigInt(maTaiKhoan),
+          lyDoThuHoi: 'REFRESH_ROTATION',
+          thoiDiemHetHan: refreshExpDate,
+        },
+      })
+      .catch(() => null);
+
+    if (currentAccessToken && typeof currentAccessToken === 'string') {
+      const decAccess = jwt.decode(currentAccessToken);
+      const accessExpDate =
+        decAccess && decAccess.exp
+          ? new Date(decAccess.exp * 1000)
+          : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      await prisma.tokenBlacklist
+        .create({
+          data: {
+            token: currentAccessToken,
+            maTaiKhoan: BigInt(maTaiKhoan),
+            lyDoThuHoi: 'REFRESH',
+            thoiDiemHetHan: accessExpDate,
+          },
+        })
+        .catch(() => null);
+    }
+
+    const basePayload = {
+      ma_tai_khoan: Number(user.ma_tai_khoan),
+      ma_nguoi: Number(user.ma_nguoi),
+      ma_benh_nhan: user.ma_benh_nhan ? Number(user.ma_benh_nhan) : null,
+      ten_dang_nhap: user.ten_dang_nhap,
+      vai_tro: user.ten_vai_tro,
+      ten_vai_tro_hien_thi: user.ten_hien_thi,
+      ho_ten: user.ho_ten,
+      so_dien_thoai: user.so_dien_thoai,
+      quyen_han: permissions,
+    };
+
+    return issueTokenPair(basePayload);
+  }
+
+  /**
    * 1.3 Đăng xuất (Sheet 1.3 logout)
    */
-  async logout(token, userPayload) {
+  async logout(token, userPayload, rawRefreshToken = null) {
     let thoiDiemHetHan = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     try {
       const decoded = jwt.decode(token);
@@ -458,6 +622,25 @@ class AuthService {
           thoiDiemHetHan,
         },
       });
+
+      if (rawRefreshToken && typeof rawRefreshToken === 'string' && rawRefreshToken.trim()) {
+        const rt = rawRefreshToken.trim();
+        let rtExp = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        try {
+          const decRt = jwt.decode(rt);
+          if (decRt && decRt.exp) rtExp = new Date(decRt.exp * 1000);
+        } catch {}
+        await prisma.tokenBlacklist
+          .create({
+            data: {
+              token: rt,
+              maTaiKhoan: userPayload ? BigInt(userPayload.ma_tai_khoan) : null,
+              lyDoThuHoi: 'LOGOUT',
+              thoiDiemHetHan: rtExp,
+            },
+          })
+          .catch(() => null);
+      }
       return true;
     } catch (err) {
       console.error('[Logout Error] Không thể lưu vào Token Blacklist:', err.message);

@@ -37,11 +37,30 @@ class AuthController {
   }
 
   /**
+   * 1.2b Cấp lại Access Token (POST /api/auth/refresh-token)
+   */
+  async refreshToken(req, res, next) {
+    try {
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const authHeader = req.headers['authorization'] || '';
+      const currentAccessToken =
+        typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+          ? authHeader.slice(7).trim()
+          : null;
+      const data = await authService.refreshToken(body.refresh_token, currentAccessToken);
+      return sheetSuccess(res, data, 'Làm mới token thành công', 200, 1000);
+    } catch (err) {
+      return handleControllerError(res, next, err);
+    }
+  }
+
+  /**
    * 1.3 Đăng xuất (Sheet 1.3 logout)
    */
   async logout(req, res, next) {
     try {
-      await authService.logout(req.token, req.user);
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      await authService.logout(req.token, req.user, body.refresh_token);
       return sheetSuccess(res, {}, 'Đăng xuất thành công', 200, 1000);
     } catch (err) {
       return handleControllerError(res, next, err);
