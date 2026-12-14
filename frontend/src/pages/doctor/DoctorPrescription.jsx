@@ -141,14 +141,7 @@ export default function DoctorPrescription() {
           setPrescriptions(flatItems);
           setRxSavedOnce(true);
         } else {
-          setPrescriptions([
-            {
-              drug_name: "Fexofenadine 180mg (Telfast)",
-              dosage: "Uống 1 viên vào buổi sáng sau ăn",
-              quantity: "14 ngày",
-              instructions: "Kháng H1 thế hệ 2 không gây buồn ngủ",
-            },
-          ]);
+          setPrescriptions([]);
           setRxSavedOnce(false);
         }
 
@@ -704,6 +697,11 @@ export default function DoctorPrescription() {
 
                   {/* Danh mục thuốc */}
                   <div className="space-y-3">
+                    {prescriptions.length === 0 && (
+                      <div className="p-4 border border-dashed border-[var(--base-border-opaque)] rounded-lg text-center text-xs text-gray-400 italic">
+                        Chưa có thuốc nào trong đơn. {record.status !== "completed" ? "Bấm \"Thêm Thuốc\" để kê đơn." : ""}
+                      </div>
+                    )}
                     {prescriptions.map((p, idx) => (
                       <div
                         key={idx}

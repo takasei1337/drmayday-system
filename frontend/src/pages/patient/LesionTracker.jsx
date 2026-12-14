@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { ImageOff } from "lucide-react";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
 import { TabBar, Select } from "../../components/ui";
@@ -70,14 +71,8 @@ export default function LesionTracker({ embedded = false }) {
                 })
               : "—",
             location: bodyPart || "Vùng da tổn thương",
-            url:
-              p.annotated_url ||
-              p.attachment?.file_url ||
-              "/images/clinic/clinic-urticaria-rash.jpg",
-            notes:
-              locNote ||
-              ep.description ||
-              "Ảnh chụp đối chiếu tiến triển lâm sàng 3 mốc",
+            url: p.annotated_url || p.attachment?.file_url || "",
+            notes: locNote || ep.description || "Không có ghi chú",
             hives_count: p.hives_count !== null && p.hives_count !== undefined ? Number(p.hives_count) : null,
             local_auas: p.local_auas !== null && p.local_auas !== undefined ? Number(p.local_auas) : null,
             itch_score: p.itch_score !== null && p.itch_score !== undefined ? Number(p.itch_score) : null,
@@ -446,15 +441,26 @@ export default function LesionTracker({ embedded = false }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {photos.map((item) => (
                 <div key={item.id} className="base-card overflow-hidden group rounded-lg">
-                  <div className="relative aspect-4/3 bg-gray-100 overflow-hidden">
-                    <img
-                      src={item.url}
-                      alt={item.notes}
-                      className="w-full h-full object-cover"
-                      onError={(e) => {
-                        e.target.src = "/images/clinic/clinic-urticaria-rash.jpg";
-                      }}
-                    />
+                  <div className="relative aspect-4/3 bg-slate-100 overflow-hidden">
+                    {item.url ? (
+                      <img
+                        src={item.url}
+                        alt={item.notes}
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none";
+                          const fallback = e.currentTarget.nextElementSibling;
+                          if (fallback) fallback.style.display = "flex";
+                        }}
+                      />
+                    ) : null}
+                    <div
+                      className="w-full h-full flex flex-col items-center justify-center gap-2 bg-slate-50 text-slate-400"
+                      style={{ display: item.url ? "none" : "flex" }}
+                    >
+                      <ImageOff className="w-6 h-6 text-slate-400" />
+                      <span className="text-xs font-medium text-slate-500">Không tải được ảnh</span>
+                    </div>
                     <span className="absolute top-2 left-2 base-tag base-tag-neutral text-xs font-bold rounded bg-white/90">
                       {item.phase_label}
                     </span>

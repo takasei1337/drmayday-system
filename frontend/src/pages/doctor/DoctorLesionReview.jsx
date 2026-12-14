@@ -9,20 +9,14 @@ const MILESTONE_META = {
   start: {
     label: "1. Khởi phát",
     tag: "base-tag-warning",
-    fallbackDesc: "Sẩn đỏ li ti mới xuất hiện kèm cảm giác châm chích",
-    fallbackUrl: "/images/clinic/clinic-urticaria-rash.jpg",
   },
   peak: {
     label: "2. Đỉnh điểm",
     tag: "base-tag-negative",
-    fallbackDesc: "Các nốt sẩn kết tụ thành mảng phù nề lớn, ngứa dữ dội",
-    fallbackUrl: "/images/clinic/clinic-examination.jpg",
   },
   resolved: {
     label: "3. Thuyên giảm",
     tag: "base-tag-positive",
-    fallbackDesc: "Nốt sẩn nhạt dần và lặn hoàn toàn không để lại vết thâm",
-    fallbackUrl: "/images/clinic/clinic-consultation-02.jpg",
   },
 };
 
@@ -405,8 +399,8 @@ export default function DoctorLesionReview() {
                   </div>
 
                   <div className="p-4 space-y-2">
-                    <p className="text-xs text-gray-600 line-clamp-2">
-                      {photo?.context_other || meta.fallbackDesc}
+                    <p className={`text-xs line-clamp-2 ${photo?.context_other ? "text-gray-600" : "text-gray-400 italic"}`}>
+                      {photo ? (photo.context_other || "Không có ghi chú") : "Chưa có ghi chú từ bệnh nhân"}
                     </p>
                     {photo?.itch_score !== null && photo?.itch_score !== undefined && (
                       <div className="text-xs font-mono text-gray-500">
