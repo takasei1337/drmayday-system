@@ -383,11 +383,11 @@ export default function DoctorLesionReview() {
                         e.target.src = meta.fallbackUrl;
                       }}
                     />
-                    {photo?.hives_count !== null && photo?.hives_count !== undefined && (
+                    {/* {photo?.hives_count !== null && photo?.hives_count !== undefined && (
                       <span className="absolute bottom-2 left-2 base-tag base-tag-info text-xs font-mono font-bold bg-white/95">
                         AI: {photo.hives_count} sẩn • AUAS {photo.local_auas ?? 0}
                       </span>
-                    )}
+                    )} */}
                   </div>
 
                   <div className="p-4 space-y-2">
@@ -402,7 +402,14 @@ export default function DoctorLesionReview() {
                   </div>
                 </div>
 
-                <div className="p-4 pt-0">
+                {!photo && (
+                  <div className="p-4 pt-0">
+                    <div className="text-center py-2 text-xs text-gray-400 italic">
+                      Bệnh nhân chưa tải ảnh mốc này
+                    </div>
+                  </div>
+                )}
+                {/* <div className="p-4 pt-0">
                   {photo ? (
                     <button
                       type="button"
@@ -418,7 +425,7 @@ export default function DoctorLesionReview() {
                       Bệnh nhân chưa tải ảnh mốc này
                     </div>
                   )}
-                </div>
+                </div> */}
               </div>
             ))}
           </div>
@@ -446,11 +453,11 @@ export default function DoctorLesionReview() {
                             className="w-full h-full object-cover"
                             onError={(e) => { e.target.src = msMeta.fallbackUrl; }}
                           />
-                          {p.hives_count !== null && p.hives_count !== undefined && (
+                          {/* {p.hives_count !== null && p.hives_count !== undefined && (
                             <span className="absolute bottom-2 left-2 base-tag base-tag-info text-xs font-mono font-bold bg-white/95">
                               AI: {p.hives_count} sẩn • AUAS {p.local_auas ?? 0}
                             </span>
-                          )}
+                          )} */}
                         </div>
                         <div className="p-3 space-y-1">
                           <div className="flex items-center justify-between gap-2">
@@ -465,7 +472,7 @@ export default function DoctorLesionReview() {
                           )}
                         </div>
                       </div>
-                      <div className="p-3 pt-0">
+                      {/* <div className="p-3 pt-0">
                         <button
                           type="button"
                           disabled={runningAiId === p.photo_id}
@@ -475,7 +482,7 @@ export default function DoctorLesionReview() {
                           <span className="isax icon-magicpen text-sm"></span>
                           <span>{runningAiId === p.photo_id ? "Đang chạy AI..." : "Chạy lại phân tích AI"}</span>
                         </button>
-                      </div>
+                      </div> */}
                     </div>
                   );
                 })}

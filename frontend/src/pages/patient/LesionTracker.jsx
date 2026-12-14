@@ -458,11 +458,11 @@ export default function LesionTracker({ embedded = false }) {
                     <span className="absolute top-2 left-2 base-tag base-tag-neutral text-xs font-bold rounded bg-white/90">
                       {item.phase_label}
                     </span>
-                    {item.hives_count !== null && (
+                    {/* {item.hives_count !== null && (
                       <span className="absolute bottom-2 right-2 base-tag base-tag-info text-xs font-mono font-bold rounded bg-white">
                         AI: {item.hives_count} nốt • AUAS {item.local_auas ?? 0}
                       </span>
-                    )}
+                    )} */}
                   </div>
                   <div className="p-3.5 space-y-1">
                     <div className="flex items-center justify-between text-xs">
