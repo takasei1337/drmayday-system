@@ -64,45 +64,7 @@ export default function PatientNotifications() {
       });
       setNotifications(items);
     } catch {
-      // Mock fallback if api fails
-      setNotifications([
-        {
-          id: 1,
-          title: "Đã đến giờ uống thuốc buổi tối",
-          message: "Fexofenadine 180mg x 01 viên sau ăn. Uống cùng nhiều nước.",
-          type: "PRESCRIPTION",
-          time: "15 phút trước",
-          unread: true,
-          link: "/patient/profile",
-        },
-        {
-          id: 2,
-          title: "Nhắc chấm điểm hoạt tính UAS7",
-          message: "Vui lòng ghi nhận mức ngứa và số lượng sẩn phù xuất hiện trong 24 giờ qua.",
-          type: "UAS7",
-          time: "2 giờ trước",
-          unread: true,
-          link: "/patient/uas7",
-        },
-        {
-          id: 3,
-          title: "Bác sĩ phụ trách đã xem ảnh tổn thương",
-          message: "TS.BS. Nguyễn Văn Hùng xác nhận tổn thương đang thuyên giảm tích cực.",
-          type: "DOCTOR",
-          time: "Hôm qua",
-          unread: false,
-          link: "/patient/uas7",
-        },
-        {
-          id: 4,
-          title: "Lịch hẹn tái khám chuyên khoa",
-          message: "Hẹn tái khám lúc 09:00 ngày 25/11/2026 tại Phòng khám Da liễu 204.",
-          type: "PRESCRIPTION",
-          time: "2 ngày trước",
-          unread: false,
-          link: "/patient/profile",
-        },
-      ]);
+      setNotifications([]);
     } finally {
       setLoading(false);
     }

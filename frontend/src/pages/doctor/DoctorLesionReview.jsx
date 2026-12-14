@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { ImageOff } from "lucide-react";
 import toast from "react-hot-toast";
 import apiClient from "../../services/apiClient";
 import { TabBar, Button, StatusBadge } from "../../components/ui";
@@ -36,9 +37,7 @@ export default function DoctorLesionReview() {
 
   const [photos, setPhotos] = useState([]);
   const [runningAiId, setRunningAiId] = useState(null);
-  const [doctorAssessment, setDoctorAssessment] = useState(
-    "Hình ảnh giai đoạn đỉnh điểm cho thấy nhiều sẩn phù dạng bản đồ rải rác, bờ rõ, không có dấu hiệu xuất huyết dưới da hay bọng nước. Giai đoạn thuyên giảm lặn hoàn toàn không để lại vết thâm hay sẹo, phù hợp bệnh cảnh mày đay mạn tự phát (CSU)."
-  );
+  const [doctorAssessment, setDoctorAssessment] = useState("");
 
   useEffect(() => {
     apiClient
@@ -374,15 +373,30 @@ export default function DoctorLesionReview() {
                     </span>
                   </div>
 
-                  <div className="relative aspect-4/3 bg-gray-100 overflow-hidden">
-                    <img
-                      src={photo?.attachment?.file_url || photo?.annotated_url || meta.fallbackUrl}
-                      alt={meta.label}
-                      className="w-full h-full object-cover"
-                      onError={(e) => {
-                        e.target.src = meta.fallbackUrl;
+                  <div className="relative aspect-4/3 bg-slate-100 overflow-hidden">
+                    {photo?.attachment?.file_url || photo?.annotated_url ? (
+                      <img
+                        src={photo.attachment?.file_url || photo.annotated_url}
+                        alt={meta.label}
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          e.currentTarget.style.display = "none";
+                          const fallback = e.currentTarget.nextElementSibling;
+                          if (fallback) fallback.style.display = "flex";
+                        }}
+                      />
+                    ) : null}
+                    <div
+                      className="w-full h-full flex flex-col items-center justify-center gap-2 bg-slate-50 text-slate-400 px-4 text-center"
+                      style={{
+                        display: photo?.attachment?.file_url || photo?.annotated_url ? "none" : "flex",
                       }}
-                    />
+                    >
+                      <div className="w-12 h-12 rounded-full bg-slate-200/70 flex items-center justify-center">
+                        <ImageOff className="w-6 h-6 text-slate-400" />
+                      </div>
+                      <span className="text-xs font-semibold text-slate-500">Chưa có ảnh tổn thương</span>
+                    </div>
                     {/* {photo?.hives_count !== null && photo?.hives_count !== undefined && (
                       <span className="absolute bottom-2 left-2 base-tag base-tag-info text-xs font-mono font-bold bg-white/95">
                         AI: {photo.hives_count} sẩn • AUAS {photo.local_auas ?? 0}
@@ -446,13 +460,28 @@ export default function DoctorLesionReview() {
                   return (
                     <div key={p.photo_id} className="border border-[var(--base-border-opaque)] rounded-lg overflow-hidden flex flex-col justify-between bg-white">
                       <div>
-                        <div className="relative aspect-4/3 bg-gray-100 overflow-hidden">
-                          <img
-                            src={p.attachment?.file_url || p.annotated_url || msMeta.fallbackUrl}
-                            alt={msMeta.label}
-                            className="w-full h-full object-cover"
-                            onError={(e) => { e.target.src = msMeta.fallbackUrl; }}
-                          />
+                        <div className="relative aspect-4/3 bg-slate-100 overflow-hidden">
+                          {p.attachment?.file_url || p.annotated_url ? (
+                            <img
+                              src={p.attachment?.file_url || p.annotated_url}
+                              alt={msMeta.label}
+                              className="w-full h-full object-cover"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                                const fallback = e.currentTarget.nextElementSibling;
+                                if (fallback) fallback.style.display = "flex";
+                              }}
+                            />
+                          ) : null}
+                          <div
+                            className="w-full h-full flex flex-col items-center justify-center gap-2 bg-slate-50 text-slate-400"
+                            style={{
+                              display: p.attachment?.file_url || p.annotated_url ? "none" : "flex",
+                            }}
+                          >
+                            <ImageOff className="w-6 h-6 text-slate-400" />
+                            <span className="text-xs font-medium text-slate-500">Không tải được ảnh</span>
+                          </div>
                           {/* {p.hives_count !== null && p.hives_count !== undefined && (
                             <span className="absolute bottom-2 left-2 base-tag base-tag-info text-xs font-mono font-bold bg-white/95">
                               AI: {p.hives_count} sẩn • AUAS {p.local_auas ?? 0}
@@ -516,7 +545,7 @@ export default function DoctorLesionReview() {
               value={doctorAssessment}
               onChange={(e) => setDoctorAssessment(e.target.value)}
               className="base-textarea text-xs leading-relaxed rounded-lg"
-              placeholder="Nhập nhận định đối chiếu tổn thương..."
+              placeholder="Nhập nhận định đối chiếu tổn thương (ví dụ: đặc điểm sẩn phù, thời gian lặn dưới 24h, có vết thâm/sẹo hay không)..."
             ></textarea>
           </div>
         </div>
