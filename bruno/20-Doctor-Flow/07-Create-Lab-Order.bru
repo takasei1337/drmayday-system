@@ -1,0 +1,22 @@
+meta {
+  name: 07 Create Lab Order
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/doctor/medical-records/{{recordId}}/lab-results
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}
+
+body:json {
+  {
+    "tests": ["Cong thuc mau toan bo (CBC)", "IgE toan phan"],
+    "note": "Kiem tra bach cau ai toan"
+  }
+}

@@ -1,0 +1,26 @@
+meta {
+  name: 07 Log AAS7 Score
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/aas-scores
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}
+
+body:json {
+  {
+    "ngay_theo_doi": "2026-12-14",
+    "co_dot_sung_phu": true,
+    "muc_kho_chiu": 2,
+    "han_che_hoat_dong": 1,
+    "anh_huong_ngoai_hinh": 2,
+    "do_nang_tong_the": 1
+  }
+}

@@ -1,0 +1,15 @@
+meta {
+  name: 02 Get Red Flag Screenings
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/red-flag-screening
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}

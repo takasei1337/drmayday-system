@@ -1,0 +1,46 @@
+meta {
+  name: 02. Phân loại bệnh án (Sheet POST /medical_records/classify)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/medical_records/classify
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "answers": [
+      {
+        "question_id": "Q_DURATION_WEEKS",
+        "option_value": "GE_6_WEEKS"
+      },
+      {
+        "question_id": "Q_VISIT_TYPE",
+        "option_value": "FIRST_VISIT"
+      }
+    ]
+  }
+}
+
+tests {
+  test("Chuẩn GoogleSheet: top-level keys & code 1000", function () {
+    expect(res.getStatus()).to.equal(200);
+    const body = res.getBody();
+    expect(body).to.be.an("object");
+    expect(Object.keys(body), "top-level").to.include.members(["code","data","message"]);
+    expect(String(body.code)).to.equal("1000");
+    expect(body.data).to.be.an("object");
+    expect(Object.keys(body.data), "data").to.include.members(["template_id","template_name"]);
+  });
+}

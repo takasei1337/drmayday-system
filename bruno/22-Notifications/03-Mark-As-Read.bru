@@ -1,0 +1,15 @@
+meta {
+  name: 03 Mark Notification As Read
+  type: http
+  seq: 3
+}
+
+patch {
+  url: {{baseUrl}}/notifications/{{notifId}}/read
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}

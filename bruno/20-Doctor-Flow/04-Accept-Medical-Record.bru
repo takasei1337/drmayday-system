@@ -1,0 +1,19 @@
+meta {
+  name: 04 Accept Medical Record
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/doctor/medical-records/{{doctorRecordId}}/accept
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}
+
+body:json {
+  {}
+}

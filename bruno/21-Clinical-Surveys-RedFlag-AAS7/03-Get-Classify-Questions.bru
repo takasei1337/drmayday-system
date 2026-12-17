@@ -1,0 +1,15 @@
+meta {
+  name: 03 Get Classify Questions
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/medical_records/classify-questions
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}

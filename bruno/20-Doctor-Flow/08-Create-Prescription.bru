@@ -1,0 +1,29 @@
+meta {
+  name: 08 Create Prescription (Doctor)
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/doctor/medical-records/{{recordId}}/prescriptions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}
+
+body:json {
+  {
+    "diagnosis": "May day man tinh tu phat",
+    "notes": "Uong sau an toi",
+    "items": [
+      {
+        "drug_name": "Fexofenadine 180mg",
+        "dosage": "1 vien/ngay",
+        "duration_days": 14
+      }
+    ]
+  }
+}

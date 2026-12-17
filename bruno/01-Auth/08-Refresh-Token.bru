@@ -1,0 +1,24 @@
+meta {
+  name: 08 Refresh Token
+  type: http
+  seq: 8
+}
+
+post {
+  url: {{baseUrl}}/auth/refresh-token
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "refresh_token": "{{refreshToken}}"
+  }
+}
+
+tests {
+  test("Refresh token succeeds with 200", function() {
+    expect(res.getStatus()).to.equal(200);
+    expect(res.getBody().code).to.equal("1000");
+  });
+}

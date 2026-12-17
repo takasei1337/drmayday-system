@@ -1,0 +1,26 @@
+meta {
+  name: 09 Create Permission
+  type: http
+  seq: 9
+}
+
+post {
+  url: {{baseUrl}}/permissions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "name": "{{uniquePermName}}",
+    "description": "Xem bao cao lam sang"
+  }
+}
+
+script:pre-request {
+  bru.setEnvVar("uniquePermName", "view_reports_" + String(Date.now()).slice(-5));
+}

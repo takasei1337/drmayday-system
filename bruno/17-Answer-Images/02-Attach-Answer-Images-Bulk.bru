@@ -1,0 +1,46 @@
+meta {
+  name: 02. Gắn nhiều ảnh vào câu trả lời (Sheet POST /answer-images/bulk)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/answer-images/bulk
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "answer_id": "{{answerId}}",
+    "attachments": [
+      {
+        "attachment_id": "{{attachmentId2}}"
+      }
+    ]
+  }
+}
+
+tests {
+  test("Chuẩn GoogleSheet: top-level keys & code 1000", function () {
+    expect(res.getStatus()).to.equal(201);
+    const body = res.getBody();
+    expect(body).to.be.an("object");
+    expect(Object.keys(body), "top-level").to.include.members(["code","data","message"]);
+    expect(String(body.code)).to.equal("1000");
+    expect(body.data).to.be.an("object");
+    const items = Array.isArray(body.data) ? body.data : (body.data.items || []);
+    expect(items).to.be.an("array");
+    if (items.length > 0) {
+      expect(Object.keys(items[0]), "items[0]").to.include.members(["answer_id","attachment_id","id"]);
+    }
+  });
+}

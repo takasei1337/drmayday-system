@@ -1,0 +1,22 @@
+meta {
+  name: 05 Register Device Token
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/notifications/register_token
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}
+
+body:json {
+  {
+    "token": "fcm-test-device-token-001",
+    "platform": "web"
+  }
+}

@@ -1,0 +1,35 @@
+meta {
+  name: 13. Đổi trạng thái bệnh án (Sheet PATCH /medical_records/:id/status)
+  type: http
+  seq: 7
+}
+
+patch {
+  url: {{baseUrl}}/medical_records/{{recordId}}/status
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "status": "cancelled"
+  }
+}
+
+tests {
+  test("Chuẩn GoogleSheet: top-level keys & code 1000/1010", function () {
+    expect([200, 409]).to.include(res.getStatus());
+    const body = res.getBody();
+    expect(body).to.be.an("object");
+    expect(Object.keys(body), "top-level").to.include.members(["code","data","message"]);
+    expect(["1000", "1010"]).to.include(String(body.code));
+  });
+}

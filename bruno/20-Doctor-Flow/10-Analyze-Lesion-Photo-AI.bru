@@ -1,0 +1,19 @@
+meta {
+  name: 10 Analyze Lesion Photo AI
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/doctor/lesion-photos/{{photoId}}/analyze-ai
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}
+
+body:json {
+  {}
+}

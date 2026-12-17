@@ -1,0 +1,45 @@
+meta {
+  name: 03. Tạo hồ sơ bệnh án (Sheet POST /medical_records)
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/medical_records
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}
+
+headers {
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "template_id": "{{templateId}}",
+    "loai_benh_an": "MAN",
+    "thoi_gian_khoi_phat_tuan": 8,
+    "chan_doan_ban_dau_phong_kham": "Mày đay mạn tính (>= 6 tuần)"
+  }
+}
+
+script:post-response {
+  const b = res.getBody();
+  if (b && b.data && b.data.medical_record_id) bru.setEnvVar("recordId", String(b.data.medical_record_id));
+}
+
+tests {
+  test("Chuẩn GoogleSheet: top-level keys & code 1000", function () {
+    expect(res.getStatus()).to.equal(201);
+    const body = res.getBody();
+    expect(body).to.be.an("object");
+    expect(Object.keys(body), "top-level").to.include.members(["code","data","message"]);
+    expect(String(body.code)).to.equal("1000");
+    expect(body.data).to.be.an("object");
+    expect(Object.keys(body.data), "data").to.include.members(["medical_record_id","patient_id","status","template_id"]);
+  });
+}

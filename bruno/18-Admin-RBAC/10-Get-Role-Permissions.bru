@@ -1,0 +1,15 @@
+meta {
+  name: 10 Get Role Permissions
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/role-permissions/2
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}

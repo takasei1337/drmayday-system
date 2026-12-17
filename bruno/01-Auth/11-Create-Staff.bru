@@ -1,0 +1,32 @@
+meta {
+  name: 11 Create Staff (Admin)
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/auth/create-staff
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "full_name": "BS. Nguyen Van Test",
+    "phone": "{{uniqueStaffPhone}}",
+    "password": "Doctor@123",
+    "gender": "male",
+    "role_id": 2,
+    "branch_id": 1,
+    "department_id": 1,
+    "room_id": 55
+  }
+}
+
+script:pre-request {
+  bru.setEnvVar("uniqueStaffPhone", "094" + String(Date.now()).slice(-7));
+}

@@ -1,0 +1,29 @@
+meta {
+  name: 02 Create Notification
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/notifications
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}
+
+body:json {
+  {
+    "user_id": "{{patientId}}",
+    "title": "Thong bao ket qua kham",
+    "message": "Bac si da cap nhat don thuoc moi",
+    "type": "prescription"
+  }
+}
+
+script:post-response {
+  const b = res.getBody();
+  if (b && b.data && b.data.id) bru.setEnvVar("notifId", String(b.data.id));
+}

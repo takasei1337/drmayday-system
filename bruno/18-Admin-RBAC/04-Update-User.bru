@@ -1,0 +1,22 @@
+meta {
+  name: 04 Update User (Admin)
+  type: http
+  seq: 4
+}
+
+put {
+  url: {{baseUrl}}/admin/users/{{testPatientId}}
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "full_name": "Benh Nhan Cap Nhat",
+    "is_active": 1
+  }
+}

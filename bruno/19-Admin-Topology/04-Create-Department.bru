@@ -1,0 +1,27 @@
+meta {
+  name: 04 Create Department
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{baseUrl}}/departments
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "name": "{{uniqueDeptName}}",
+    "branch_id": 1,
+    "description": "Dieu tri may day va di ung da"
+  }
+}
+
+script:pre-request {
+  bru.setEnvVar("uniqueDeptName", "Khoa Da lieu " + String(Date.now()).slice(-5));
+}

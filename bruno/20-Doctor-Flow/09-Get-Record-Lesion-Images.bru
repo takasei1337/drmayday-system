@@ -1,0 +1,15 @@
+meta {
+  name: 09 Get Record Lesion Images (Doctor)
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/doctor/medical-records/{{recordId}}/lesion-images
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}

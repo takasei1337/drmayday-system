@@ -1,0 +1,29 @@
+meta {
+  name: 04. Danh sách hồ sơ (Sheet GET /medical_records/all)
+  type: http
+  seq: 4
+}
+
+get {
+  url: {{baseUrl}}/medical_records/all?page=1&limit=10
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}
+
+tests {
+  test("Chuẩn GoogleSheet: top-level keys & code 1000", function () {
+    expect(res.getStatus()).to.equal(200);
+    const body = res.getBody();
+    expect(body).to.be.an("object");
+    expect(Object.keys(body), "top-level").to.include.members(["code","data","message"]);
+    expect(String(body.code)).to.equal("1000");
+    expect(body.data).to.be.an("array");
+    if (body.data.length > 0) {
+      expect(Object.keys(body.data[0]), "data[0]").to.include.members(["assigned_doctor_id","created_at","medical_record_id","patient_id","status","template_id"]);
+    }
+  });
+}

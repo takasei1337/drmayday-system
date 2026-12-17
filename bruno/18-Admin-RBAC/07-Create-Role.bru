@@ -1,0 +1,26 @@
+meta {
+  name: 07 Create Role
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{baseUrl}}/roles
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "name": "{{uniqueRoleName}}",
+    "description": "Tro ly nghien cuu lam sang"
+  }
+}
+
+script:pre-request {
+  bru.setEnvVar("uniqueRoleName", "research_assistant_" + String(Date.now()).slice(-5));
+}

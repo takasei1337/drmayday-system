@@ -1,0 +1,27 @@
+meta {
+  name: 05 Submit UCT Survey
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/clinical-surveys/uct
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}
+
+body:json {
+  {
+    "score_uct": 10,
+    "answers": {
+      "uct1": 2,
+      "uct2": 2,
+      "uct3": 3,
+      "uct4": 3
+    }
+  }
+}

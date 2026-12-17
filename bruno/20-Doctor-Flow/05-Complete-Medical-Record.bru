@@ -1,0 +1,21 @@
+meta {
+  name: 05 Complete Medical Record
+  type: http
+  seq: 5
+}
+
+post {
+  url: {{baseUrl}}/doctor/medical-records/{{doctorRecordId}}/complete
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}
+
+body:json {
+  {
+    "doctor_conclusion": "May day man tinh tu phat - On dinh"
+  }
+}

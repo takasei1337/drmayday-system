@@ -1,0 +1,15 @@
+meta {
+  name: 03 Get Doctor Queue
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/doctor/queue?status=all&include_completed=true
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{doctorToken}}
+}

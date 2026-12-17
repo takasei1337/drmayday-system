@@ -1,0 +1,21 @@
+meta {
+  name: 06 Delete Device Token
+  type: http
+  seq: 6
+}
+
+delete {
+  url: {{baseUrl}}/notifications/device-token
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}
+
+body:json {
+  {
+    "token": "fcm-test-device-token-001"
+  }
+}

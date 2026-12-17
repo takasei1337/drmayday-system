@@ -1,0 +1,34 @@
+meta {
+  name: 02 Create User (Admin)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/admin/users
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "full_name": "Nguyen Van Demo",
+    "phone": "{{uniqueStaffPhone}}",
+    "password": "Password@123",
+    "role_id": 2
+  }
+}
+
+script:pre-request {
+  const suffix = String(Date.now()).slice(-7);
+  bru.setEnvVar("uniqueStaffPhone", "093" + suffix);
+}
+
+script:post-response {
+  const b = res.getBody();
+  if (b && b.data && b.data.user_id) bru.setEnvVar("createdStaffId", String(b.data.user_id));
+}

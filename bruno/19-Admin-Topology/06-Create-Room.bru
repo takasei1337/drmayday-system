@@ -1,0 +1,27 @@
+meta {
+  name: 06 Create Room
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{baseUrl}}/rooms
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "name": "{{uniqueRoomName}}",
+    "department_id": 1,
+    "description": "Phong kham chuyen khoa may day"
+  }
+}
+
+script:pre-request {
+  bru.setEnvVar("uniqueRoomName", "Phong Kham " + String(Date.now()).slice(-5));
+}

@@ -14,7 +14,8 @@
     "prisma:push": "dotenv -e ../.env -- prisma db push",
     "prisma:studio": "dotenv -e ../.env -- prisma studio",
     "prisma:migrate": "dotenv -e ../.env -- prisma migrate dev",
-    "test": "echo \"Testing with Bruno CLI: bru run bruno\""
+    "test": "node --test --test-force-exit --test-timeout=5000 tests/unit/*.test.js",
+    "test:bruno": "echo \"Testing with Bruno CLI: bru run bruno\""
   },
   "keywords": [
     "drmayday",

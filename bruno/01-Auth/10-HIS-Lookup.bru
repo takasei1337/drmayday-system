@@ -1,0 +1,17 @@
+meta {
+  name: 10 HIS Lookup
+  type: http
+  seq: 10
+}
+
+get {
+  url: {{baseUrl}}/auth/his-lookup?code=DL-2026-0888
+  body: none
+  auth: none
+}
+
+tests {
+  test("HIS Lookup returns 200 or 404 when code not found", function() {
+    expect([200, 404]).to.include(res.getStatus());
+  });
+}

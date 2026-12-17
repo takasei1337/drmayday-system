@@ -1,0 +1,29 @@
+meta {
+  name: 03b Create Pending Record For Doctor
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{baseUrl}}/medical_records
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{patientToken}}
+}
+
+body:json {
+  {
+    "template_id": "{{templateId}}",
+    "loai_benh_an": "MAN",
+    "thoi_gian_khoi_phat_tuan": 8,
+    "chan_doan_ban_dau_phong_kham": "Mày đay mạn tính - Doctor Flow"
+  }
+}
+
+script:post-response {
+  const b = res.getBody();
+  if (b && b.data && b.data.medical_record_id) bru.setEnvVar("doctorRecordId", String(b.data.medical_record_id));
+}

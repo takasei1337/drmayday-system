@@ -1,0 +1,27 @@
+meta {
+  name: 02 Create Branch
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/branches
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "name": "{{uniqueBranchName}}",
+    "address": "15A Phuong Mai, Dong Da, Ha Noi",
+    "phone": "02438522661"
+  }
+}
+
+script:pre-request {
+  bru.setEnvVar("uniqueBranchName", "Co so Ha Noi " + String(Date.now()).slice(-5));
+}

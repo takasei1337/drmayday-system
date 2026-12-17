@@ -1,0 +1,22 @@
+meta {
+  name: 11 Assign Role Permissions
+  type: http
+  seq: 11
+}
+
+post {
+  url: {{baseUrl}}/role-permissions
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{adminToken}}
+}
+
+body:json {
+  {
+    "role_id": 2,
+    "permission_ids": [1]
+  }
+}
