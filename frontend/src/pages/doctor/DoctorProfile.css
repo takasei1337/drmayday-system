@@ -1,0 +1,120 @@
+.doctor-profile {
+  container-type: inline-size;
+}
+.doctor-identity {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  background: linear-gradient(110deg, #e0f7f3, #f4faff 60%, white);
+}
+.doctor-identity .v2-avatar {
+  width: 68px;
+  height: 68px;
+  flex: none;
+  font-size: 22px;
+  background: white;
+  color: var(--v2-accent);
+}
+.doctor-identity h2 {
+  font-size: clamp(19px, 2cqi, 24px);
+  font-weight: 670;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.doctor-identity p {
+  margin-top: 4px;
+  color: var(--v2-muted);
+}
+.doctor-identity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.doctor-identity-code {
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-muted);
+}
+.doctor-account-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.doctor-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--v2-gap);
+}
+.doctor-profile-grid h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+  font-weight: 640;
+}
+.doctor-profile-grid svg {
+  color: var(--v2-accent);
+}
+.doctor-profile-grid dl > div {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--v2-line);
+}
+.doctor-profile-grid dt {
+  font-size: 13px;
+  color: var(--v2-muted);
+}
+.doctor-profile-grid dd {
+  font-size: 15px;
+  font-weight: 560;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+@container (max-width:860px) {
+  .doctor-profile-grid {
+    grid-template-columns: 1fr;
+  }
+  .doctor-profile-grid dl > div {
+    display: grid;
+    grid-template-columns: 36% 1fr;
+    gap: 10px;
+  }
+  .doctor-profile-grid dd {
+    margin-top: 0;
+  }
+  .doctor-identity {
+    flex-wrap: wrap;
+    gap: 14px;
+  }
+  .doctor-identity > div:first-of-type {
+    flex: 1;
+    min-width: 0;
+  }
+  .doctor-identity .doctor-account-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+@container (max-width:480px) {
+  .doctor-identity .v2-avatar {
+    width: 48px;
+    height: 48px;
+    font-size: 16px;
+  }
+  .doctor-account-actions .v2-btn {
+    font-size: 13px;
+    padding-inline: 10px;
+    flex: 1 0 auto;
+  }
+  .doctor-profile-grid dl > div {
+    display: block;
+  }
+  .doctor-profile-grid dd {
+    margin-top: 4px;
+  }
+}

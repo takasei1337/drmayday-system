@@ -1,32 +1,85 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { Plus, Building2, HeartPulse, ChevronRight } from "lucide-react";
+import "./AdminDirectory.css";
+import { UnitStatus } from "./AdminStatus";
+import { useFormSubmit } from "../../hooks/useFormSubmit";
+import RecordDetailAction from "../../components/common/RecordDetailAction";
+import { useList } from "../../hooks/useList";
+import { withSource } from "../../utils/navigation";
+import LoadState from "../../components/common/LoadState";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import toast from "react-hot-toast";
-import apiClient from "../../services/apiClient";
-import Pagination from "../../components/common/Pagination";
-import { TableActionMenu, TabBar, StatusBadge, Select } from "../../components/ui";
+import { adminService } from "../../services";
+import Pagination from "../../components/ui/Pagination";
+import {
+
+  FilterPanel,
+  TableHeader,
+  StatusBadge,
+  Select,
+  Modal,
+  ConfirmDialog,
+  ExpandableSearchForm,
+  TruncatedText,
+  TableSkeleton,
+  EmptyState,
+  Button,
+} from "../../components/ui";
+import { filterAndRankEndToEnd, matchEndToEndSearch } from "../../utils/searchUtils";
+
+const DEPT_TYPES = [
+  "Lâm sàng",
+  "Cận lâm sàng",
+  "Tiếp đón & Hành chính",
+  "Hồi sức - Cấp cứu",
+];
 
 export default function TopologyManagement() {
+
+  const { saving, submit } = useFormSubmit();
   // Tab chế độ xem: 'all' (Tất cả cây phân cấp), 'branches' (Cơ sở), 'departments' (Khoa), 'rooms' (Phòng khám)
-  const [activeTab, setActiveTab] = useState("all");
+  const { params, page:currentPage, limit:pageSize, setPage:setCurrentPage, change } = useList();
+  const activeTab = params.get("tab") || "all";
+  const branchFilter = params.get("branch") || "all";
+  const deptFilter = params.get("department") || "all";
+  const deptTypeFilter = params.get("deptType") || "all";
+  const statusFilter = ["active", "inactive"].includes(params.get("status"))
+    ? params.get("status")
+    : "all";
+  const [draft, setDraft] = useState(null);
+  const activeFilterCount =
+    Number(activeTab !== "all") +
+    Number(branchFilter !== "all") +
+    Number(deptFilter !== "all") +
+    Number(deptTypeFilter !== "all") +
+    Number(statusFilter !== "all");
+  const clearFilters = () =>
+    change({ tab: "", branch: "", department: "", deptType: "", status: "" });
+  const matchesStatus = (u) =>
+    statusFilter === "all" ||
+    (statusFilter === "active"
+      ? Number(u.is_active) === 1
+      : u.is_active != null && Number(u.is_active) !== 1);
+  const [error,setError] = useState(null);
 
   const [branches, setBranches] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Pagination cho các tab phẳng
-  const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 10;
-
   // Trạng thái đóng/mở nhánh cây phân cấp (Cơ sở & Khoa)
-  const [expandedBranches, setExpandedBranches] = useState(new Set());
-  const [expandedDepts, setExpandedDepts] = useState(new Set());
+  // Preserve collapsed parents when following a detail link and returning.
+  const collapsedParam = params.get("closed") || "";
+  const collapsed = useMemo(() => new Set(collapsedParam.split(",").filter(Boolean)), [collapsedParam]);
+  const updateParents = (keys, close = false) => {
+    const next = new Set(collapsed);
+    for (const key of keys) close ? next.add(key) : next.delete(key);
+    change({ closed: [...next].join(","), page: currentPage }, true);
+  };
+  const toggleParent = key => updateParents([key], !collapsed.has(key));
 
   // Tìm kiếm nhanh trong cây phân cấp
-  const [searchQuery, setSearchQuery] = useState("");
-
-  // Kebab menu hành động thao tác (row action dropdown)
-  const [activeMenuId, setActiveMenuId] = useState(null);
-  const menuRef = useRef(null);
+  const searchQuery = params.get("q") || "";
+  const setSearchQuery = q => change({q},true);
 
   // Modal tạo mới đơn vị
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -34,7 +87,8 @@ export default function TopologyManagement() {
   const [createItem, setCreateItem] = useState({
     name: "",
     detail: "",
-    phone: "02432237777",
+    phone: "",
+    departmentType: "Lâm sàng",
     branchId: "",
     departmentId: "",
     lockedParent: false,
@@ -49,31 +103,31 @@ export default function TopologyManagement() {
     name: "",
     detail: "",
     phone: "",
+    departmentType: "Lâm sàng",
     branchId: "",
     departmentId: "",
   });
 
+  // Confirm xóa
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState(null);
+  const [deletingUnit, setDeletingUnit] = useState(false);
+
   // Tải dữ liệu toàn bộ cấu trúc hạ tầng y tế
   const loadTopology = useCallback(async () => {
+    setError(null);
     setLoading(true);
     try {
-      const [bRes, dRes, rRes] = await Promise.all([
-        apiClient.get("/branches"),
-        apiClient.get("/departments"),
-        apiClient.get("/rooms"),
+      const [brList, dpList, rmList] = await Promise.all([
+        adminService.listBranches(),
+        adminService.listDepartments(),
+        adminService.listRooms(),
       ]);
-      const brList = bRes.data || [];
-      const dpList = dRes.data || [];
-      const rmList = rRes.data || [];
       setBranches(brList);
       setDepartments(dpList);
       setRooms(rmList);
 
-      // Mặc định mở rộng tất cả cơ sở và khoa để thấy rõ toàn bộ cây phân cấp
-      setExpandedBranches(new Set(brList.map((b) => String(b.id))));
-      setExpandedDepts(new Set(dpList.map((d) => String(d.id))));
-    } catch {
-      // Handled by apiClient
+    } catch (err) {
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -83,45 +137,14 @@ export default function TopologyManagement() {
     loadTopology();
   }, [loadTopology]);
 
-  // Đóng dropdown thao tác khi click ra ngoài
-  useEffect(() => {
-    const handleClickOutside = (e) => {
-      if (menuRef.current && !menuRef.current.contains(e.target)) {
-        setActiveMenuId(null);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
-
-  // Điều khiển đóng/mở nhánh cây
-  const toggleBranch = (branchId) => {
-    const key = String(branchId);
-    setExpandedBranches((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
-  const toggleDept = (deptId) => {
-    const key = String(deptId);
-    setExpandedDepts((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
-
   // Mở modal thêm Cơ Sở mới (Cấp 1)
   const openAddBranchModal = () => {
     setCreateType("branch");
     setCreateItem({
       name: "",
       detail: "",
-      phone: "02432237777",
+      phone: "",
+      departmentType: "Lâm sàng",
       branchId: "",
       departmentId: "",
       lockedParent: false,
@@ -138,13 +161,13 @@ export default function TopologyManagement() {
       name: "",
       detail: "",
       phone: "",
+      departmentType: "Lâm sàng",
       branchId: parentB ? String(parentB.id) : "",
       departmentId: "",
       lockedParent: Boolean(targetBranch),
       parentName: parentB ? parentB.name : "",
     });
     setShowCreateModal(true);
-    setActiveMenuId(null);
   };
 
   // Mở modal thêm Phòng khám mới (Cấp 3)
@@ -155,13 +178,13 @@ export default function TopologyManagement() {
       name: "",
       detail: "",
       phone: "",
+      departmentType: "Lâm sàng",
       branchId: "",
       departmentId: parentD ? String(parentD.id) : "",
       lockedParent: Boolean(targetDept),
       parentName: parentD ? parentD.name : "",
     });
     setShowCreateModal(true);
-    setActiveMenuId(null);
   };
 
   // Mở modal chỉnh sửa
@@ -173,6 +196,7 @@ export default function TopologyManagement() {
         name: item.name || "",
         detail: item.address || "",
         phone: item.phone || "",
+        departmentType: "Lâm sàng",
         branchId: "",
         departmentId: "",
       });
@@ -182,6 +206,7 @@ export default function TopologyManagement() {
         name: item.name || "",
         detail: item.description || "",
         phone: "",
+        departmentType: item.type || "Lâm sàng",
         branchId: String(item.branch_id || ""),
         departmentId: "",
       });
@@ -189,14 +214,14 @@ export default function TopologyManagement() {
       setEditItem({
         id: item.id,
         name: item.name || "",
-        detail: item.description || "",
+        detail: "",
         phone: "",
-        branchId: "",
-        departmentId: String(item.department_id || ""),
+        departmentType: "Lâm sàng",
+        branchId: String(item.branch_id || ""),
+        departmentId: item.department_id ? String(item.department_id) : "",
       });
     }
     setShowEditModal(true);
-    setActiveMenuId(null);
   };
 
   // Xử lý tạo mới đơn vị
@@ -209,44 +234,39 @@ export default function TopologyManagement() {
 
     try {
       if (createType === "branch") {
-        const res = await apiClient.post("/branches", {
+        const created = await adminService.createBranch({
           name: createItem.name.trim(),
-          address: createItem.detail.trim() || "Hà Nội",
-          phone: createItem.phone.replace(/\s+/g, "").trim() || "02432237777",
+          address: createItem.detail.trim(),
+          phone: createItem.phone.replace(/\s+/g, "").trim(),
         });
-        const newBranchId = res.data?.id;
+        const newBranchId = created?.id;
         toast.success(`Đã thêm cơ sở bệnh viện mới: ${createItem.name.trim()}`);
         setShowCreateModal(false);
         await loadTopology();
-        if (newBranchId) {
-          setExpandedBranches((prev) => new Set(prev).add(String(newBranchId)));
-        }
+        if (newBranchId) updateParents([`b${newBranchId}`]);
       } else if (createType === "department") {
         const bId = Number(createItem.branchId || branches[0]?.id || 1);
-        const res = await apiClient.post("/departments", {
+        const created = await adminService.createDepartment({
           name: createItem.name.trim(),
+          type: createItem.departmentType || "Lâm sàng",
           description: createItem.detail.trim() || "Chuyên khoa lâm sàng",
           branch_id: bId,
         });
-        const newDeptId = res.data?.id;
-        toast.success(`Đã thêm khoa mới vào cơ sở!`);
+        const newDeptId = created?.id;
+        toast.success("Đã thêm khoa mới vào cơ sở!");
         setShowCreateModal(false);
         await loadTopology();
-        setExpandedBranches((prev) => new Set(prev).add(String(bId)));
-        if (newDeptId) {
-          setExpandedDepts((prev) => new Set(prev).add(String(newDeptId)));
-        }
+        updateParents([`b${bId}`, `d${newDeptId}`]);
       } else {
         const dId = Number(createItem.departmentId || departments[0]?.id || 1);
-        await apiClient.post("/rooms", {
+        await adminService.createRoom({
           name: createItem.name.trim(),
-          description: createItem.detail.trim() || "Phòng khám chuyên khoa",
           department_id: dId,
         });
-        toast.success(`Đã thêm phòng khám mới vào khoa!`);
+        toast.success("Đã thêm phòng khám mới vào khoa!");
         setShowCreateModal(false);
         await loadTopology();
-        setExpandedDepts((prev) => new Set(prev).add(String(dId)));
+        updateParents([`d${dId}`]);
       }
     } catch {
       // Handled by apiClient
@@ -263,25 +283,28 @@ export default function TopologyManagement() {
 
     try {
       if (editType === "branch") {
-        await apiClient.put(`/branches/${editItem.id}`, {
+        await adminService.updateBranch(editItem.id, {
           name: editItem.name.trim(),
-          address: editItem.detail.trim() || "Hà Nội",
-          phone: editItem.phone.replace(/\s+/g, "").trim() || "02432237777",
+          address: editItem.detail.trim(),
+          phone: editItem.phone.replace(/\s+/g, "").trim(),
         });
         toast.success(`Đã cập nhật cơ sở "${editItem.name.trim()}"`);
       } else if (editType === "department") {
-        await apiClient.put(`/departments/${editItem.id}`, {
+        await adminService.updateDepartment(editItem.id, {
           name: editItem.name.trim(),
+          type: editItem.departmentType || "Lâm sàng",
           description: editItem.detail.trim() || "Chuyên khoa lâm sàng",
           branch_id: Number(editItem.branchId || 1),
         });
         toast.success(`Đã cập nhật khoa "${editItem.name.trim()}"`);
       } else {
-        await apiClient.put(`/rooms/${editItem.id}`, {
+        const payload = {
           name: editItem.name.trim(),
-          description: editItem.detail.trim() || "Phòng khám chuyên khoa",
-          department_id: Number(editItem.departmentId || 1),
-        });
+        };
+        if (editItem.departmentId) {
+          payload.department_id = Number(editItem.departmentId);
+        }
+        await adminService.updateRoom(editItem.id, payload);
         toast.success(`Đã cập nhật phòng "${editItem.name.trim()}"`);
       }
       setShowEditModal(false);
@@ -291,67 +314,131 @@ export default function TopologyManagement() {
     }
   };
 
-  // Xóa đơn vị
-  const handleDelete = async (type, item) => {
+  // Yêu cầu xóa đơn vị (ConfirmDialog)
+  const requestDelete = (type, item) => {
     const typeLabel =
       type === "branches" ? "cơ sở" : type === "departments" ? "khoa" : "phòng khám";
-    if (!window.confirm(`Xác nhận xóa ${typeLabel} "${item.name}"?`)) return;
+    setConfirmDeleteTarget({ type, item, typeLabel });
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteTarget) return;
+    const { type, item } = confirmDeleteTarget;
+    setDeletingUnit(true);
     try {
-      await apiClient.delete(`/${type}/${item.id}`);
+      if (type === "branches") await adminService.deleteBranch(item.id);
+      else if (type === "departments") await adminService.deleteDepartment(item.id);
+      else await adminService.deleteRoom(item.id);
       toast.success(`Đã xóa ${item.name}`);
-      setActiveMenuId(null);
+      setConfirmDeleteTarget(null);
       await loadTopology();
     } catch {
       // Handled by apiClient
+    } finally {
+      setDeletingUnit(false);
     }
   };
 
   // Tra cứu tên cơ sở và khoa
   const getBranchName = (bId) =>
     branches.find((b) => Number(b.id) === Number(bId))?.name || `Cơ sở #${bId}`;
-  const getDeptName = (dId) =>
+  const getDeptName = (dId, bId = null) =>
     dId
       ? departments.find((d) => Number(d.id) === Number(dId))?.name || `Khoa #${dId}`
+      : bId
+      ? `Chưa phân khoa (${getBranchName(bId)})`
       : "Chưa phân khoa";
 
   // Tạo danh sách phẳng phân cấp hiển thị dạng cây liền mạch trong Bảng
   const treeRows = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
+    const query = searchQuery.trim();
+    const hasFilter =
+      branchFilter !== "all" ||
+      deptFilter !== "all" ||
+      deptTypeFilter !== "all" ||
+      statusFilter !== "all";
     const rows = [];
 
+    const roomMatchesFilters = (r) =>
+      (branchFilter === "all" || String(r.branch_id) === branchFilter) &&
+      (deptFilter === "all" ||
+        (deptFilter === "unassigned"
+          ? r.department_id == null
+          : String(r.department_id) === deptFilter)) &&
+      matchesStatus(r);
+
+    const roomMatchesQuery = (r) =>
+      roomMatchesFilters(r) &&
+      (!query ||
+        matchEndToEndSearch(
+          [r.name, `pk-${r.id}`, `pk-${String(r.id).padStart(3, "0")}`, getBranchName(r.branch_id)],
+          query
+        ).matched);
+
+    const deptMatchesFilters = (d) =>
+      (branchFilter === "all" || String(d.branch_id) === branchFilter) &&
+      (deptFilter === "all" ||
+        (deptFilter !== "unassigned" && String(d.id) === deptFilter)) &&
+      (deptTypeFilter === "all" || (d.type || "Lâm sàng") === deptTypeFilter) &&
+      matchesStatus(d);
+
     branches.forEach((branch, bIdx) => {
+      if (branchFilter !== "all" && String(branch.id) !== branchFilter) return;
       const isBranchLast = bIdx === branches.length - 1;
       const branchDepts = departments.filter((d) => Number(d.branch_id) === Number(branch.id));
-      const isBranchExpanded = expandedBranches.has(String(branch.id));
+      const unassignedRooms = rooms.filter(
+        (r) => r.department_id == null && Number(r.branch_id) === Number(branch.id)
+      );
+      const isBranchExpanded = !collapsed.has(`b${branch.id}`);
 
-      // Điều kiện lọc tìm kiếm
       const matchBranch =
-        !query ||
-        branch.name.toLowerCase().includes(query) ||
-        (branch.address && branch.address.toLowerCase().includes(query)) ||
-        `cs-${branch.id}`.toLowerCase().includes(query) ||
-        `cs-${String(branch.id).padStart(3, "0")}`.toLowerCase().includes(query);
+        matchesStatus(branch) &&
+        deptFilter === "all" &&
+        deptTypeFilter === "all" &&
+        (!query ||
+          matchEndToEndSearch(
+            [
+              branch.name,
+              branch.address,
+              branch.phone,
+              `cs-${branch.id}`,
+              `cs-${String(branch.id).padStart(3, "0")}`,
+            ],
+            query
+          ).matched);
 
       const matchingDepts = branchDepts.filter((dept) => {
         const deptRooms = rooms.filter((r) => Number(r.department_id) === Number(dept.id));
         const matchDept =
-          !query ||
-          dept.name.toLowerCase().includes(query) ||
-          (dept.description && dept.description.toLowerCase().includes(query)) ||
-          `kh-${dept.id}`.toLowerCase().includes(query) ||
-          `kh-${String(dept.id).padStart(3, "0")}`.toLowerCase().includes(query);
-        const matchRoom = deptRooms.some(
-          (r) =>
-            !query ||
-            r.name.toLowerCase().includes(query) ||
-            (r.description && r.description.toLowerCase().includes(query)) ||
-            `pk-${r.id}`.toLowerCase().includes(query) ||
-            `pk-${String(r.id).padStart(3, "0")}`.toLowerCase().includes(query)
-        );
+          deptMatchesFilters(dept) &&
+          (!query ||
+            matchEndToEndSearch(
+              [
+                dept.name,
+                dept.type,
+                dept.description,
+                `kh-${dept.id}`,
+                `kh-${String(dept.id).padStart(3, "0")}`,
+              ],
+              query
+            ).matched);
+        const matchRoom =
+          deptTypeFilter === "all" && deptRooms.some(roomMatchesQuery);
         return matchDept || matchRoom;
       });
 
-      if (!query || matchBranch || matchingDepts.length > 0) {
+      const matchingUnassignedRooms =
+        deptTypeFilter === "all"
+          ? unassignedRooms.filter(roomMatchesQuery)
+          : [];
+      const totalChildren = branchDepts.length + unassignedRooms.length;
+
+      if (
+        (!query && !hasFilter) ||
+        matchBranch ||
+        matchingDepts.length > 0 ||
+        matchingUnassignedRooms.length > 0
+      ) {
         // Hàng Cấp 1: Cơ sở (Branch)
         rows.push({
           id: `branch-${branch.id}`,
@@ -359,34 +446,31 @@ export default function TopologyManagement() {
           item: branch,
           level: 0,
           code: `CS-${String(branch.id).padStart(3, "0")}`,
-          badge: `CS-${branch.id}`,
           name: branch.name,
-          address: branch.address || "99 Phố Y Học, Hà Nội",
-          phone: branch.phone || "02432237777",
-          status: String(branch.is_active ?? "1") !== "0" && branch.is_active !== false ? "Hoạt động" : "Tạm dừng",
+          address: branch.address || "—",
+          phone: branch.phone || "—",
+
           isExpanded: isBranchExpanded,
-          hasChildren: branchDepts.length > 0,
-          childCount: branchDepts.length,
+          hasChildren: totalChildren > 0,
+          childCount: totalChildren,
           isLastInParent: isBranchLast,
         });
 
-        // Nếu mở rộng cơ sở hoặc đang tìm kiếm
-        if (isBranchExpanded || query) {
-          const deptsToRender = query ? matchingDepts : branchDepts;
+        // Nếu mở rộng cơ sở hoặc đang tìm kiếm/lọc
+        if (isBranchExpanded || query || hasFilter) {
+          const deptsToRender = query || hasFilter ? matchingDepts : branchDepts;
+          const unassignedToRender =
+            query || hasFilter
+              ? matchingUnassignedRooms
+              : deptTypeFilter === "all"
+                ? unassignedRooms
+                : [];
 
           deptsToRender.forEach((dept, dIdx) => {
-            const isDeptLast = dIdx === deptsToRender.length - 1;
+            const isDeptLast = dIdx === deptsToRender.length - 1 && unassignedToRender.length === 0;
             const deptRooms = rooms.filter((r) => Number(r.department_id) === Number(dept.id));
-            const isDeptExpanded = expandedDepts.has(String(dept.id));
-
-            const matchingRooms = deptRooms.filter(
-              (r) =>
-                !query ||
-                r.name.toLowerCase().includes(query) ||
-                (r.description && r.description.toLowerCase().includes(query)) ||
-                `pk-${r.id}`.toLowerCase().includes(query) ||
-                `pk-${String(r.id).padStart(3, "0")}`.toLowerCase().includes(query)
-            );
+            const isDeptExpanded = !collapsed.has(`d${dept.id}`);
+            const matchingRooms = deptRooms.filter(roomMatchesQuery);
 
             // Hàng Cấp 2: Khoa (Department)
             rows.push({
@@ -396,22 +480,19 @@ export default function TopologyManagement() {
               branch: branch,
               level: 1,
               code: `KH-${String(dept.id).padStart(3, "0")}`,
-              badge: `KH-${dept.id}`,
               name: dept.name,
-              address: dept.description || "Khu Chuyên Khoa Lâm Sàng",
-              status: "Hoạt động",
+              address: dept.description || dept.type || "Lâm sàng",
+
               isExpanded: isDeptExpanded,
               isLastInParent: isDeptLast,
               hasChildren: deptRooms.length > 0,
               childCount: deptRooms.length,
             });
 
-            // Nếu mở rộng khoa hoặc đang tìm kiếm
-            if (isDeptExpanded || query) {
-              const roomsToRender = query ? matchingRooms : deptRooms;
+            if (isDeptExpanded || query || hasFilter) {
+              const roomsToRender = query || hasFilter ? matchingRooms : deptRooms;
               roomsToRender.forEach((room, rIdx) => {
                 const isRoomLast = rIdx === roomsToRender.length - 1;
-                // Hàng Cấp 3: Phòng khám (Room)
                 rows.push({
                   id: `room-${room.id}`,
                   type: "room",
@@ -420,51 +501,131 @@ export default function TopologyManagement() {
                   branch: branch,
                   level: 2,
                   code: `PK-${String(room.id).padStart(3, "0")}`,
-                  badge: `PK-${room.id}`,
                   name: room.name,
-                  roomDetail: room.description || "Phòng khám lâm sàng",
-                  address: room.description || "Phòng khám lâm sàng",
-                  status: "Hoạt động",
+                  address: dept.name,
+
                   isParentLast: isDeptLast,
                   isLastInParent: isRoomLast,
                 });
               });
             }
           });
+
+          // Phòng trực thuộc cơ sở nhưng chưa gắn khoa (department_id == null)
+          unassignedToRender.forEach((room, rIdx) => {
+            const isRoomLast = rIdx === unassignedToRender.length - 1;
+            rows.push({
+              id: `room-${room.id}`,
+              type: "room",
+              isBranchChildRoom: true,
+              item: room,
+              branch: branch,
+              level: 1,
+              code: `PK-${String(room.id).padStart(3, "0")}`,
+              name: room.name,
+              address: "Chưa phân khoa",
+
+              isLastInParent: isRoomLast,
+            });
+          });
         }
       }
     });
 
     return rows;
-  }, [branches, departments, rooms, expandedBranches, expandedDepts, searchQuery]);
+  }, [
+    branches,
+    departments,
+    rooms,
+    collapsed,
+    searchQuery,
+    branchFilter,
+    deptFilter,
+    deptTypeFilter,
+    statusFilter,
+  ]);
 
-  // Danh sách phẳng cho từng tab riêng lẻ
-  const flatBranches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return branches.filter((b) => !q || b.name.toLowerCase().includes(q) || (b.address && b.address.toLowerCase().includes(q)));
-  }, [branches, searchQuery]);
+  // Danh sách phẳng cho từng tab riêng lẻ (tìm đối soát đầu–cuối)
+  const flatBranches = useMemo(
+    () =>
+      filterAndRankEndToEnd(
+        branches.filter(
+          (b) =>
+            (branchFilter === "all" || String(b.id) === branchFilter) &&
+            matchesStatus(b),
+        ),
+        searchQuery,
+        (b) => [
+          b.name,
+          b.address,
+          b.phone,
+          `CS-${b.id}`,
+          `CS-${String(b.id).padStart(3, "0")}`,
+        ],
+      ),
+    [branches, searchQuery, branchFilter, statusFilter]
+  );
 
-  const flatDepartments = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return departments.filter((d) => !q || d.name.toLowerCase().includes(q) || (d.description && d.description.toLowerCase().includes(q)));
-  }, [departments, searchQuery]);
+  const flatDepartments = useMemo(
+    () =>
+      filterAndRankEndToEnd(
+        departments.filter(
+          (d) =>
+            (branchFilter === "all" || String(d.branch_id) === branchFilter) &&
+            (deptFilter === "all" ||
+              (deptFilter !== "unassigned" && String(d.id) === deptFilter)) &&
+            (deptTypeFilter === "all" ||
+              (d.type || "Lâm sàng") === deptTypeFilter) &&
+            matchesStatus(d),
+        ),
+        searchQuery,
+        (d) => [
+          d.name,
+          d.type,
+          d.description,
+          getBranchName(d.branch_id),
+          `KH-${d.id}`,
+          `KH-${String(d.id).padStart(3, "0")}`,
+        ],
+      ),
+    [departments, branches, searchQuery, branchFilter, deptFilter, deptTypeFilter, statusFilter]
+  );
 
-  const flatRooms = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return rooms.filter((r) => !q || r.name.toLowerCase().includes(q) || (r.description && r.description.toLowerCase().includes(q)));
-  }, [rooms, searchQuery]);
+  const flatRooms = useMemo(
+    () =>
+      filterAndRankEndToEnd(
+        rooms.filter(
+          (r) =>
+            (branchFilter === "all" || String(r.branch_id) === branchFilter) &&
+            (deptFilter === "all" ||
+              (deptFilter === "unassigned"
+                ? r.department_id == null
+                : String(r.department_id) === deptFilter)) &&
+            matchesStatus(r),
+        ),
+        searchQuery,
+        (r) => [
+          r.name,
+          getDeptName(r.department_id, r.branch_id),
+          getBranchName(r.branch_id),
+          `PK-${r.id}`,
+          `PK-${String(r.id).padStart(3, "0")}`,
+        ],
+      ),
+    [rooms, departments, branches, searchQuery, branchFilter, deptFilter, statusFilter]
+  );
 
   const paginatedBranches = flatBranches.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const paginatedDepts = flatDepartments.slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const paginatedRooms = flatRooms.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
-    <div className="space-y-6">
+    <div className="admin-directory base-page-stack">
       {/* 1. Hero Banner (Chuẩn Design System đồng bộ Admin & Doctor) */}
       <div className="base-hero">
         <div className="base-hero-content">
           <div>
-            <h1 className="base-hero-title">Hạ tầng cơ sở y tế</h1>
+            <h1 className="base-hero-title">Cơ sở y tế</h1>
           </div>
           <div className="base-hero-actions">
             <button
@@ -472,137 +633,224 @@ export default function TopologyManagement() {
               onClick={openAddBranchModal}
               className="base-btn-hero-accent cursor-pointer"
             >
-              <span className="isax icon-add text-sm"></span>
+              <Plus size={17} aria-hidden />
               <span>Thêm cơ sở</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* 2. Thanh Tabs & Ô Tìm Kiếm */}
-      <div className="bg-white p-4 rounded-lg border border-[var(--base-border-opaque)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <TabBar
-          tabs={[
-            { id: "all", label: "Tất cả", icon: "buildings", badge: branches.length },
-            { id: "branches", label: "Cơ sở", icon: "hospital", badge: branches.length },
-            { id: "departments", label: "Khoa", icon: "health", badge: departments.length },
-            { id: "rooms", label: "Phòng khám", icon: "element-plus", badge: rooms.length },
-          ]}
-          activeTab={activeTab}
-          onChange={(tabId) => {
-            setActiveTab(tabId);
-            setCurrentPage(1);
-          }}
-          variant="underline"
-        />
+      <div className="ds-card">
+        <TableHeader title="Danh sách đơn vị">
+        <ExpandableSearchForm
+          value={searchQuery}
+          onChange={(val) => {
+            setSearchQuery(val);
 
-        {/* Ô Tìm kiếm */}
-        <div className="relative w-full lg:w-72">
-          <span className="isax icon-search-normal-1 text-xs text-gray-400 absolute left-3 top-1/2 -translate-y-1/2"></span>
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Tìm kiếm theo tên, mã, địa chỉ..."
-            style={{ paddingLeft: 36 }}
-            className="base-input !pl-9 pr-8 text-xs w-full"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-xs cursor-pointer"
-              aria-label="Xóa tìm kiếm"
-            >
-              ✕
-            </button>
+          }}
+          onSubmit={(val) => {
+            setSearchQuery(val);
+
+          }}
+          historyScope="admin_topology"
+          placeholder="Tên hoặc mã đơn vị"
+          helperHint="Có thể nhập tên không dấu."
+          ariaLabel="Tìm đơn vị y tế"
+        />
+          <FilterPanel
+            open={Boolean(draft)}
+            activeCount={activeFilterCount}
+            onOpen={() =>
+              setDraft({
+                tab: activeTab,
+                branch: branchFilter,
+                department: deptFilter,
+                deptType: deptTypeFilter,
+                status: statusFilter,
+              })
+            }
+            onCancel={() => setDraft(null)}
+            onReset={() =>
+              setDraft({
+                tab: "all",
+                branch: "all",
+                department: "all",
+                deptType: "all",
+                status: "all",
+              })
+            }
+            onApply={() => {
+              change({
+                tab: draft.tab === "all" ? "" : draft.tab,
+                branch: draft.branch === "all" ? "" : draft.branch,
+                department:
+                  draft.department === "all" ? "" : draft.department,
+                deptType: draft.deptType === "all" ? "" : draft.deptType,
+                status: draft.status === "all" ? "" : draft.status,
+              });
+              setDraft(null);
+            }}
+          >
+            <Select
+              label="Loại đơn vị"
+              value={draft?.tab ?? activeTab}
+              onChange={(e) => setDraft({ ...draft, tab: e.target.value })}
+              options={[
+                { value: "all", label: "Tất cả" },
+                { value: "branches", label: "Cơ sở" },
+                { value: "departments", label: "Khoa" },
+                { value: "rooms", label: "Phòng khám" },
+              ]}
+            />
+            <Select
+              label="Cơ sở trực thuộc"
+              value={draft?.branch ?? branchFilter}
+              onChange={(e) => {
+                const nextBranch = e.target.value;
+                const keepDept =
+                  draft.department === "all" ||
+                  draft.department === "unassigned" ||
+                  departments.some(
+                    (d) =>
+                      String(d.id) === draft.department &&
+                      (nextBranch === "all" ||
+                        String(d.branch_id) === nextBranch),
+                  );
+                setDraft({
+                  ...draft,
+                  branch: nextBranch,
+                  department: keepDept ? draft.department : "all",
+                });
+              }}
+              options={[
+                { value: "all", label: "Tất cả" },
+                ...branches.map((b) => ({
+                  value: String(b.id),
+                  label: b.name,
+                })),
+              ]}
+            />
+            <Select
+              label="Khoa phụ trách"
+              value={draft?.department ?? deptFilter}
+              onChange={(e) =>
+                setDraft({ ...draft, department: e.target.value })
+              }
+              options={[
+                { value: "all", label: "Tất cả" },
+                { value: "unassigned", label: "Chưa phân khoa" },
+                ...departments
+                  .filter(
+                    (d) =>
+                      (draft?.branch ?? branchFilter) === "all" ||
+                      String(d.branch_id) === (draft?.branch ?? branchFilter),
+                  )
+                  .map((d) => ({ value: String(d.id), label: d.name })),
+              ]}
+            />
+            <Select
+              label="Phân loại khoa"
+              value={draft?.deptType ?? deptTypeFilter}
+              onChange={(e) =>
+                setDraft({ ...draft, deptType: e.target.value })
+              }
+              options={[
+                { value: "all", label: "Tất cả" },
+                ...DEPT_TYPES.map((t) => ({ value: t, label: t })),
+              ]}
+            />
+            <Select
+              label="Trạng thái"
+              value={draft?.status ?? statusFilter}
+              onChange={(e) => setDraft({ ...draft, status: e.target.value })}
+              options={[
+                { value: "all", label: "Tất cả" },
+                { value: "active", label: "Hoạt động" },
+                { value: "inactive", label: "Tạm dừng" },
+              ]}
+            />
+          </FilterPanel>
+          {activeFilterCount > 0 && (
+            <Button variant="ghost" onClick={clearFilters}>
+              Xóa bộ lọc
+            </Button>
           )}
-        </div>
-      </div>
+        </TableHeader>
 
       {/* 3. Bảng Dữ Liệu */}
-      {loading ? (
-        <div className="base-card p-12 text-center text-xs text-gray-400 rounded-lg">
-          Đang tải dữ liệu cấu trúc hạ tầng cơ sở y tế...
-        </div>
+      {error ? <LoadState error={error} retry={loadTopology} /> : loading ? (
+        <TableSkeleton rows={6} cols={5} />
       ) : activeTab === "all" ? (
         /* ================= BẢNG CÂY PHÂN CẤP TỔNG HỢP ================= */
-        <div className="base-card rounded-lg overflow-hidden">
+        <div>
           <div className="overflow-x-auto base-table-container">
-            <table className="base-table w-full">
+            <table className="base-table w-full min-w-[980px]">
               <thead>
                 <tr>
-                  <th className="w-[40%] whitespace-nowrap">Tên đơn vị</th>
+                  <th className="w-[42%] whitespace-nowrap">Tên đơn vị</th>
                   <th className="whitespace-nowrap">Mã định danh</th>
-                  <th className="hidden md:table-cell whitespace-nowrap">Địa chỉ</th>
+                  <th className="whitespace-nowrap">Địa chỉ / Chức năng</th>
                   <th className="whitespace-nowrap">Trạng thái</th>
-                  <th className="text-right whitespace-nowrap sticky-action-col">Thao tác</th>
+                  <th className="text-right w-16 whitespace-nowrap sticky-action-col"><span className="sr-only">Thao tác</span></th>
                 </tr>
               </thead>
               <tbody>
                 {treeRows.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-12 text-center text-xs text-gray-400">
-                      Không tìm thấy cơ sở, khoa hay phòng khám nào khớp với từ khóa tìm kiếm.
+                    <td colSpan={5} className="py-8">
+                      <EmptyState
+                        icon="buildings"
+                        title="Không tìm thấy đơn vị phù hợp"
+                        description="Chưa có cơ sở, khoa hay phòng khám khớp với từ khóa tìm kiếm."
+                      />
                     </td>
                   </tr>
                 ) : (
                   treeRows.map((row) => {
                     if (row.type === "branch") {
-                      // --- CẤP 1: CƠ SỞ ---
                       return (
                         <tr key={row.id} className="hover:bg-blue-50/25 transition-colors group">
-                          <td>
+                          <td className="whitespace-nowrap">
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => toggleBranch(row.item.id)}
-                                className="w-6 h-6 flex items-center justify-center text-gray-400 hover:text-gray-900 cursor-pointer shrink-0 transition-colors"
-                                title={row.isExpanded ? "Thu gọn danh sách khoa" : "Mở rộng danh sách khoa"}
+                                onClick={() => toggleParent(`b${row.item.id}`)}
+                                className="w-6 h-6 flex items-center justify-center text-gray-500 hover:text-gray-900 cursor-pointer shrink-0 transition-colors"
+                                aria-expanded={Boolean(row.isExpanded || searchQuery.trim())}
+                                aria-label={`${row.isExpanded ? "Thu gọn" : "Mở rộng"} ${row.item.name}`}
+                                disabled={Boolean(searchQuery.trim()) || !row.hasChildren}
+                                title={row.isExpanded ? "Thu gọn danh sách" : "Mở rộng danh sách"}
                               >
-                                <span
-                                  className={`isax ${
-                                    row.isExpanded ? "icon-arrow-down-1" : "icon-arrow-right-3"
-                                  } text-sm font-bold`}
-                                ></span>
+                                <ChevronRight size={16} aria-hidden />
                               </button>
 
-                              <div className="w-7 h-7 rounded bg-blue-50 text-[#091F5B] flex items-center justify-center shrink-0">
-                                <span className="isax-b icon-buildings text-base"></span>
+                              <div className="w-7 h-7 rounded-lg bg-[var(--v2-soft)] text-[var(--v2-accent)] flex items-center justify-center shrink-0">
+                                <Building2 size={17} aria-hidden />
                               </div>
 
-                              <span className="base-tag base-tag-info font-mono font-bold text-xs shrink-0">
-                                {row.badge}
-                              </span>
 
-                              <div className="min-w-0">
-                                <p className="text-xs sm:text-sm font-bold text-gray-900 truncate">
-                                  {row.name}
-                                </p>
-                                {row.address && (
-                                  <p className="text-xs text-gray-500 flex items-center gap-1 mt-0.5 truncate">
-                                    <span className="isax icon-location text-xs text-gray-400"></span>
-                                    <span>{row.address}</span>
-                                  </p>
-                                )}
-                              </div>
+                              <TruncatedText
+                                text={row.name}
+                                maxWidthClass="max-w-[260px]"
+                                className="text-sm font-semibold text-[var(--v2-ink)]"
+                              />
                             </div>
                           </td>
 
-                          <td className="font-mono text-xs font-semibold text-gray-600 whitespace-nowrap">
+                          <td className="base-mono text-sm font-semibold text-[var(--dm-accent)] whitespace-nowrap">
                             {row.code}
                           </td>
 
-                          <td className="hidden md:table-cell text-xs text-gray-600 truncate max-w-[220px]">
-                            {row.address}
+                          <td className="text-sm text-[var(--v2-muted)] whitespace-nowrap">
+                            <TruncatedText text={row.address} maxWidthClass="max-w-[240px]" />
                           </td>
 
                           <td className="whitespace-nowrap">
-                            <StatusBadge variant="active" label={row.status} dot />
+                            <UnitStatus unit={row.item} />
                           </td>
 
                           <td className="text-right whitespace-nowrap sticky-action-col">
-                            <TableActionMenu
+                            <RecordDetailAction code={row.code} to={withSource(`/admin/topology/branches/${row.item.id}`)}
                               items={[
                                 {
                                   label: "Thêm khoa trực thuộc",
@@ -619,7 +867,7 @@ export default function TopologyManagement() {
                                   label: "Xóa cơ sở này",
                                   icon: "trash",
                                   variant: "destructive",
-                                  onClick: () => handleDelete("branches", row.item),
+                                  onClick: () => requestDelete("branches", row.item),
                                 },
                               ]}
                             />
@@ -629,10 +877,9 @@ export default function TopologyManagement() {
                     }
 
                     if (row.type === "department") {
-                      // --- CẤP 2: KHOA ---
                       return (
                         <tr key={row.id} className="hover:bg-indigo-50/20 transition-colors group">
-                          <td>
+                          <td className="whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <div className="flex items-center shrink-0 w-8 h-10 relative mr-1 self-stretch">
                                 <div
@@ -644,45 +891,43 @@ export default function TopologyManagement() {
 
                               <button
                                 type="button"
-                                onClick={() => toggleDept(row.item.id)}
-                                className="w-5 h-5 flex items-center justify-center text-gray-400 hover:text-gray-800 cursor-pointer shrink-0 transition-colors"
+                                onClick={() => toggleParent(`d${row.item.id}`)}
+                                className="w-5 h-5 flex items-center justify-center text-gray-500 hover:text-gray-900 cursor-pointer shrink-0 transition-colors"
+                                aria-expanded={Boolean(row.isExpanded || searchQuery.trim())}
+                                aria-label={`${row.isExpanded ? "Thu gọn" : "Mở rộng"} ${row.item.name}`}
+                                disabled={Boolean(searchQuery.trim()) || !row.hasChildren}
                                 title={row.isExpanded ? "Thu gọn phòng khám" : "Xem phòng khám của khoa"}
                               >
-                                <span
-                                  className={`isax ${
-                                    row.isExpanded ? "icon-arrow-down-1" : "icon-arrow-right-3"
-                                  } text-xs font-bold`}
-                                ></span>
+                                <ChevronRight size={16} aria-hidden />
                               </button>
 
-                              <div className="w-6 h-6 rounded bg-indigo-50 text-indigo-700 flex items-center justify-center shrink-0">
-                                <span className="isax icon-health text-sm"></span>
+                              <div className="w-6 h-6 rounded-lg bg-[var(--v2-soft)] text-[var(--v2-accent)] flex items-center justify-center shrink-0">
+                                <HeartPulse size={17} aria-hidden />
                               </div>
 
-                              <span className="base-tag base-tag-info font-mono font-bold text-xs shrink-0">
-                                {row.badge}
-                              </span>
 
-                              <span className="text-xs sm:text-sm font-semibold text-gray-900 truncate">
-                                {row.name}
-                              </span>
+                              <TruncatedText
+                                text={row.name}
+                                maxWidthClass="max-w-[230px]"
+                                className="text-sm font-semibold text-[var(--v2-ink)]"
+                              />
                             </div>
                           </td>
 
-                          <td className="font-mono text-xs font-semibold text-gray-600 whitespace-nowrap">
+                          <td className="base-mono text-sm font-semibold text-[var(--dm-accent)] whitespace-nowrap">
                             {row.code}
                           </td>
 
-                          <td className="hidden md:table-cell text-xs text-gray-600 truncate max-w-[220px]">
-                            {row.address}
+                          <td className="text-sm text-[var(--v2-muted)] whitespace-nowrap">
+                            <TruncatedText text={row.address} maxWidthClass="max-w-[240px]" />
                           </td>
 
                           <td className="whitespace-nowrap">
-                            <StatusBadge variant="active" label={row.status} dot />
+                            <UnitStatus unit={row.item} />
                           </td>
 
                           <td className="text-right whitespace-nowrap sticky-action-col">
-                            <TableActionMenu
+                            <RecordDetailAction code={row.code} to={withSource(`/admin/topology/departments/${row.item.id}`)}
                               items={[
                                 {
                                   label: "Thêm phòng khám",
@@ -699,7 +944,7 @@ export default function TopologyManagement() {
                                   label: "Xóa khoa này",
                                   icon: "trash",
                                   variant: "destructive",
-                                  onClick: () => handleDelete("departments", row.item),
+                                  onClick: () => requestDelete("departments", row.item),
                                 },
                               ]}
                             />
@@ -708,53 +953,55 @@ export default function TopologyManagement() {
                       );
                     }
 
-                    // --- CẤP 3: PHÒNG KHÁM ---
+                    // --- CẤP 3 (HOẶC PHÒNG CHƯA PHÂN KHOA TRỰC THUỘC CƠ SỞ): PHÒNG KHÁM ---
                     return (
                       <tr key={row.id} className="hover:bg-emerald-50/20 transition-colors group">
-                        <td>
+                        <td className="whitespace-nowrap">
                           <div className="flex items-center gap-1.5">
-                            <div className="flex items-center shrink-0 w-16 h-10 relative mr-1 self-stretch">
-                              {!row.isParentLast && (
-                                <div className="absolute left-3 top-0 bottom-0 w-px bg-gray-300" />
-                              )}
-                              <div
-                                className="absolute left-10 top-0 w-px bg-gray-300"
-                                style={{ height: row.isLastInParent ? "50%" : "100%" }}
-                              />
-                              <div className="absolute left-10 top-1/2 w-4 h-px bg-gray-300" />
-                            </div>
+                            {row.isBranchChildRoom ? (
+                              <div className="flex items-center shrink-0 w-8 h-10 relative mr-1 self-stretch">
+                                <div
+                                  className="absolute left-3 top-0 w-px bg-gray-300"
+                                  style={{ height: row.isLastInParent ? "50%" : "100%" }}
+                                />
+                                <div className="absolute left-3 top-1/2 w-4 h-px bg-gray-300" />
+                              </div>
+                            ) : (
+                              <div className="flex items-center shrink-0 w-16 h-10 relative mr-1 self-stretch">
+                                {!row.isParentLast && (
+                                  <div className="absolute left-3 top-0 bottom-0 w-px bg-gray-300" />
+                                )}
+                                <div
+                                  className="absolute left-10 top-0 w-px bg-gray-300"
+                                  style={{ height: row.isLastInParent ? "50%" : "100%" }}
+                                />
+                                <div className="absolute left-10 top-1/2 w-4 h-px bg-gray-300" />
+                              </div>
+                            )}
 
-                            <span className="base-tag base-tag-info font-mono font-bold text-xs shrink-0">
-                              {row.badge}
-                            </span>
 
-                            <div className="min-w-0">
-                              <span className="text-xs sm:text-sm font-medium text-gray-900 truncate block">
-                                {row.name}
-                              </span>
-                              {row.roomDetail && (
-                                <span className="text-xs text-gray-400 block font-mono">
-                                  {row.roomDetail}
-                                </span>
-                              )}
-                            </div>
+                            <TruncatedText
+                              text={row.name}
+                              maxWidthClass="max-w-[230px]"
+                              className="text-sm font-medium text-[var(--v2-ink)]"
+                            />
                           </div>
                         </td>
 
-                        <td className="font-mono text-xs font-semibold text-gray-600 whitespace-nowrap">
+                        <td className="base-mono text-sm font-semibold text-[var(--dm-accent)] whitespace-nowrap">
                           {row.code}
                         </td>
 
-                        <td className="hidden md:table-cell text-xs text-gray-600 truncate max-w-[220px]">
-                          {row.address}
+                        <td className="text-sm text-[var(--v2-muted)] whitespace-nowrap">
+                          <TruncatedText text={row.address} maxWidthClass="max-w-[240px]" />
                         </td>
 
                         <td className="whitespace-nowrap">
-                          <StatusBadge variant="active" label={row.status} dot />
+                          <UnitStatus unit={row.item} />
                         </td>
 
                         <td className="text-right whitespace-nowrap sticky-action-col">
-                          <TableActionMenu
+                          <RecordDetailAction code={row.code} to={withSource(`/admin/topology/rooms/${row.item.id}`)}
                             items={[
                               {
                                 label: "Chỉnh sửa phòng",
@@ -766,7 +1013,7 @@ export default function TopologyManagement() {
                                 label: "Xóa phòng này",
                                 icon: "trash",
                                 variant: "destructive",
-                                onClick: () => handleDelete("rooms", row.item),
+                                onClick: () => requestDelete("rooms", row.item),
                               },
                             ]}
                           />
@@ -781,415 +1028,540 @@ export default function TopologyManagement() {
         </div>
       ) : activeTab === "branches" ? (
         /* ================= TAB BẢNG CƠ SỞ (FLAT) ================= */
-        <div className="base-card rounded-lg overflow-hidden">
+        <div>
           <div className="overflow-x-auto base-table-container">
-            <table className="base-table w-full">
+            <table className="base-table w-full min-w-[960px]">
               <thead>
                 <tr>
                   <th className="whitespace-nowrap">Mã cơ sở</th>
                   <th className="whitespace-nowrap">Tên cơ sở bệnh viện</th>
-                  <th className="hidden md:table-cell whitespace-nowrap">Địa chỉ trụ sở</th>
-                  <th className="hidden lg:table-cell whitespace-nowrap">Hotline liên hệ</th>
+                  <th className="whitespace-nowrap">Địa chỉ trụ sở</th>
+                  <th className="whitespace-nowrap">Hotline liên hệ</th>
                   <th className="whitespace-nowrap">Trạng thái</th>
-                  <th className="text-right whitespace-nowrap sticky-action-col">Thao tác</th>
+                  <th className="text-right w-16 whitespace-nowrap sticky-action-col"><span className="sr-only">Thao tác</span></th>
                 </tr>
               </thead>
               <tbody>
-                {paginatedBranches.map((b) => (
-                  <tr key={b.id}>
-                    <td className="font-mono font-bold text-xs text-[var(--base-brand-navy)] whitespace-nowrap">
-                      CS-{String(b.id).padStart(3, "0")}
-                    </td>
-                    <td className="font-bold text-xs sm:text-sm text-gray-900">{b.name}</td>
-                    <td className="hidden md:table-cell text-xs text-gray-600">{b.address || "Hà Nội"}</td>
-                    <td className="hidden lg:table-cell text-xs font-mono text-gray-600 whitespace-nowrap">{b.phone}</td>
-                    <td className="whitespace-nowrap">
-                      <StatusBadge variant="active" label="Hoạt động" dot />
-                    </td>
-                    <td className="text-right whitespace-nowrap sticky-action-col">
-                      <TableActionMenu
-                        items={[
-                          {
-                            label: "Thêm khoa chuyên môn",
-                            icon: "add",
-                            onClick: () => openAddDeptModal(b),
-                          },
-                          {
-                            label: "Chỉnh sửa cơ sở",
-                            icon: "edit-2",
-                            onClick: () => openEditModal("branch", b),
-                          },
-                          { divider: true },
-                          {
-                            label: "Xóa cơ sở",
-                            icon: "trash",
-                            variant: "destructive",
-                            onClick: () => handleDelete("branches", b),
-                          },
-                        ]}
+                {paginatedBranches.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8">
+                      <EmptyState
+                        icon="hospital"
+                        title="Không có cơ sở phù hợp"
+                        description="Thử xóa từ khóa tìm kiếm để xem toàn bộ danh sách cơ sở."
                       />
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  paginatedBranches.map((b) => {
+                    return (
+                      <tr key={b.id}>
+                        <td data-field="Mã cơ sở" className="base-mono font-semibold text-sm text-[var(--dm-accent)] whitespace-nowrap">
+                          CS-{String(b.id).padStart(3, "0")}
+                        </td>
+                        <td data-field="Tên cơ sở bệnh viện" className="font-semibold text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                          <TruncatedText text={b.name} maxWidthClass="max-w-[260px]" />
+                        </td>
+                        <td data-field="Địa chỉ trụ sở" className="text-sm text-[var(--v2-muted)] whitespace-nowrap">
+                          <TruncatedText text={b.address || "—"} maxWidthClass="max-w-[240px]" />
+                        </td>
+                        <td data-field="Hotline liên hệ" className="text-sm base-mono text-[var(--v2-ink)] whitespace-nowrap">{b.phone || "—"}</td>
+                        <td data-field="Trạng thái" className="whitespace-nowrap">
+                          <UnitStatus unit={b} />
+                        </td>
+                        <td data-field="Thao tác" className="text-right whitespace-nowrap sticky-action-col">
+                          <RecordDetailAction code={`CS-${String(b.id).padStart(3, "0")}`} to={withSource(`/admin/topology/branches/${b.id}`)}
+                            items={[
+                              {
+                                label: "Thêm khoa chuyên môn",
+                                icon: "add",
+                                onClick: () => openAddDeptModal(b),
+                              },
+                              {
+                                label: "Chỉnh sửa cơ sở",
+                                icon: "edit-2",
+                                onClick: () => openEditModal("branch", b),
+                              },
+                              { divider: true },
+                              {
+                                label: "Xóa cơ sở",
+                                icon: "trash",
+                                variant: "destructive",
+                                onClick: () => requestDelete("branches", b),
+                              },
+                            ]}
+                          />
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
           <Pagination
             currentPage={currentPage}
             totalPages={Math.ceil(flatBranches.length / pageSize) || 1}
+            totalItems={flatBranches.length}
+            pageSize={pageSize}
             onPageChange={setCurrentPage}
           />
         </div>
       ) : activeTab === "departments" ? (
         /* ================= TAB BẢNG KHOA (FLAT) ================= */
-        <div className="base-card rounded-lg overflow-hidden">
+        <div>
           <div className="overflow-x-auto base-table-container">
-            <table className="base-table w-full">
+            <table className="base-table w-full min-w-[1040px]">
               <thead>
                 <tr>
                   <th className="whitespace-nowrap">Mã khoa</th>
                   <th className="whitespace-nowrap">Tên khoa chuyên môn</th>
-                  <th className="hidden md:table-cell whitespace-nowrap">Trực thuộc cơ sở</th>
-                  <th className="hidden lg:table-cell whitespace-nowrap">Mô tả lâm sàng</th>
+                  <th className="whitespace-nowrap">Phân loại khoa</th>
+                  <th className="whitespace-nowrap">Trực thuộc cơ sở</th>
+                  <th className="whitespace-nowrap">Mô tả lâm sàng</th>
                   <th className="whitespace-nowrap">Trạng thái</th>
-                  <th className="text-right whitespace-nowrap sticky-action-col">Thao tác</th>
+                  <th className="text-right w-16 whitespace-nowrap sticky-action-col"><span className="sr-only">Thao tác</span></th>
                 </tr>
               </thead>
               <tbody>
-                {paginatedDepts.map((d) => (
-                  <tr key={d.id}>
-                    <td className="font-mono font-bold text-xs text-[var(--base-brand-navy)] whitespace-nowrap">
-                      KH-{String(d.id).padStart(3, "0")}
-                    </td>
-                    <td className="font-bold text-xs sm:text-sm text-gray-900">{d.name}</td>
-                    <td className="hidden md:table-cell text-xs font-semibold text-gray-700">
-                      {getBranchName(d.branch_id)}
-                    </td>
-                    <td className="hidden lg:table-cell text-xs text-gray-600">
-                      {d.description || "Chuyên khoa lâm sàng"}
-                    </td>
-                    <td className="whitespace-nowrap">
-                      <StatusBadge variant="active" label="Hoạt động" dot />
-                    </td>
-                    <td className="text-right whitespace-nowrap sticky-action-col">
-                      <TableActionMenu
-                        items={[
-                          {
-                            label: "Thêm phòng khám",
-                            icon: "add",
-                            onClick: () => openAddRoomModal(d),
-                          },
-                          {
-                            label: "Chỉnh sửa khoa",
-                            icon: "edit-2",
-                            onClick: () => openEditModal("department", d),
-                          },
-                          { divider: true },
-                          {
-                            label: "Xóa khoa",
-                            icon: "trash",
-                            variant: "destructive",
-                            onClick: () => handleDelete("departments", d),
-                          },
-                        ]}
+                {paginatedDepts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-8">
+                      <EmptyState
+                        icon="health"
+                        title="Không có khoa phù hợp"
+                        description="Thử xóa từ khóa tìm kiếm để xem toàn bộ danh sách khoa."
                       />
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  paginatedDepts.map((d) => (
+                    <tr key={d.id}>
+                      <td data-field="Mã khoa" className="base-mono font-semibold text-sm text-[var(--dm-accent)] whitespace-nowrap">
+                        KH-{String(d.id).padStart(3, "0")}
+                      </td>
+                      <td data-field="Tên khoa chuyên môn" className="font-semibold text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                        <TruncatedText text={d.name} maxWidthClass="max-w-[230px]" />
+                      </td>
+                      <td data-field="Phân loại khoa" className="whitespace-nowrap">
+                        <StatusBadge variant="info" label={d.type || "Lâm sàng"} />
+                      </td>
+                      <td data-field="Trực thuộc cơ sở" className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap">
+                        <TruncatedText text={getBranchName(d.branch_id)} maxWidthClass="max-w-[210px]" />
+                      </td>
+                      <td data-field="Mô tả lâm sàng" className="text-sm text-[var(--v2-muted)] whitespace-nowrap">
+                        <TruncatedText text={d.description || "Chuyên khoa lâm sàng"} maxWidthClass="max-w-[220px]" />
+                      </td>
+                      <td data-field="Trạng thái" className="whitespace-nowrap">
+                        <UnitStatus unit={d} />
+                      </td>
+                      <td data-field="Thao tác" className="text-right whitespace-nowrap sticky-action-col">
+                        <RecordDetailAction code={`KH-${String(d.id).padStart(3, "0")}`} to={withSource(`/admin/topology/departments/${d.id}`)}
+                          items={[
+                            {
+                              label: "Thêm phòng khám",
+                              icon: "add",
+                              onClick: () => openAddRoomModal(d),
+                            },
+                            {
+                              label: "Chỉnh sửa khoa",
+                              icon: "edit-2",
+                              onClick: () => openEditModal("department", d),
+                            },
+                            { divider: true },
+                            {
+                              label: "Xóa khoa",
+                              icon: "trash",
+                              variant: "destructive",
+                              onClick: () => requestDelete("departments", d),
+                            },
+                          ]}
+                        />
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
           <Pagination
             currentPage={currentPage}
             totalPages={Math.ceil(flatDepartments.length / pageSize) || 1}
+            totalItems={flatDepartments.length}
+            pageSize={pageSize}
             onPageChange={setCurrentPage}
           />
         </div>
       ) : (
         /* ================= TAB BẢNG PHÒNG KHÁM (FLAT) ================= */
-        <div className="base-card rounded-lg overflow-hidden">
+        <div>
           <div className="overflow-x-auto base-table-container">
-            <table className="base-table w-full">
+            <table className="base-table w-full min-w-[920px]">
               <thead>
                 <tr>
                   <th className="whitespace-nowrap">Mã phòng</th>
                   <th className="whitespace-nowrap">Tên phòng khám / Chức năng</th>
-                  <th className="hidden md:table-cell whitespace-nowrap">Vị trí phòng</th>
-                  <th className="hidden lg:table-cell whitespace-nowrap">Khoa phụ trách</th>
+                  <th className="whitespace-nowrap">Khoa phụ trách</th>
+                  <th className="whitespace-nowrap">Cơ sở trực thuộc</th>
                   <th className="whitespace-nowrap">Trạng thái</th>
-                  <th className="text-right whitespace-nowrap sticky-action-col">Thao tác</th>
+                  <th className="text-right w-16 whitespace-nowrap sticky-action-col"><span className="sr-only">Thao tác</span></th>
                 </tr>
               </thead>
               <tbody>
-                {paginatedRooms.map((r) => (
-                  <tr key={r.id}>
-                    <td className="font-mono font-bold text-xs text-[var(--base-brand-navy)] whitespace-nowrap">
-                      PK-{String(r.id).padStart(3, "0")}
-                    </td>
-                    <td className="font-bold text-xs sm:text-sm text-gray-900">{r.name}</td>
-                    <td className="hidden md:table-cell text-xs font-mono text-gray-600">
-                      {r.description || "Phòng khám lâm sàng"}
-                    </td>
-                    <td className="hidden lg:table-cell text-xs font-semibold text-gray-700">
-                      {getDeptName(r.department_id)}
-                    </td>
-                    <td className="whitespace-nowrap">
-                      <StatusBadge variant="active" label="Hoạt động" dot />
-                    </td>
-                    <td className="text-right whitespace-nowrap sticky-action-col">
-                      <TableActionMenu
-                        items={[
-                          {
-                            label: "Chỉnh sửa phòng",
-                            icon: "edit-2",
-                            onClick: () => openEditModal("room", r),
-                          },
-                          { divider: true },
-                          {
-                            label: "Xóa phòng khám",
-                            icon: "trash",
-                            variant: "destructive",
-                            onClick: () => handleDelete("rooms", r),
-                          },
-                        ]}
+                {paginatedRooms.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8">
+                      <EmptyState
+                        icon="element-plus"
+                        title="Không có phòng khám phù hợp"
+                        description="Thử xóa từ khóa tìm kiếm để xem toàn bộ danh sách phòng khám."
                       />
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  paginatedRooms.map((r) => (
+                    <tr key={r.id}>
+                      <td data-field="Mã phòng" className="base-mono font-semibold text-sm text-[var(--dm-accent)] whitespace-nowrap">
+                        PK-{String(r.id).padStart(3, "0")}
+                      </td>
+                      <td data-field="Tên phòng khám / Chức năng" className="font-semibold text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                        <TruncatedText text={r.name} maxWidthClass="max-w-[230px]" />
+                      </td>
+                      <td data-field="Khoa phụ trách" className="text-sm font-medium text-[var(--v2-ink)] whitespace-nowrap">
+                        <TruncatedText text={getDeptName(r.department_id, r.branch_id)} maxWidthClass="max-w-[220px]" />
+                      </td>
+                      <td data-field="Cơ sở trực thuộc" className="text-sm text-[var(--v2-muted)] whitespace-nowrap">
+                        <TruncatedText text={getBranchName(r.branch_id)} maxWidthClass="max-w-[210px]" />
+                      </td>
+                      <td data-field="Trạng thái" className="whitespace-nowrap">
+                        <UnitStatus unit={r} />
+                      </td>
+                      <td data-field="Thao tác" className="text-right whitespace-nowrap sticky-action-col">
+                        <RecordDetailAction code={`PK-${String(r.id).padStart(3, "0")}`} to={withSource(`/admin/topology/rooms/${r.id}`)}
+                          items={[
+                            {
+                              label: "Chỉnh sửa phòng",
+                              icon: "edit-2",
+                              onClick: () => openEditModal("room", r),
+                            },
+                            { divider: true },
+                            {
+                              label: "Xóa phòng khám",
+                              icon: "trash",
+                              variant: "destructive",
+                              onClick: () => requestDelete("rooms", r),
+                            },
+                          ]}
+                        />
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
           <Pagination
             currentPage={currentPage}
             totalPages={Math.ceil(flatRooms.length / pageSize) || 1}
+            totalItems={flatRooms.length}
+            pageSize={pageSize}
             onPageChange={setCurrentPage}
           />
         </div>
       )}
 
-      {/* 4. MODAL TẠO MỚI (Cơ sở / Khoa / Phòng khám) */}
-      {showCreateModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
-          <div className="bg-white rounded-lg shadow-lg border border-gray-200 w-full max-w-md p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <h3 className="text-base font-bold text-gray-900">
-                {createType === "branch"
-                  ? "Khởi tạo cơ sở bệnh viện mới"
-                  : createType === "department"
-                  ? "Thêm khoa chuyên môn mới"
-                  : "Thêm phòng khám mới"}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(false)}
-                className="text-gray-400 hover:text-gray-600 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
+      </div>
 
-            <form onSubmit={handleCreate} className="space-y-4 text-xs">
+      {/* 4. MODAL TẠO MỚI (Cơ sở / Khoa / Phòng khám) */}
+      <Modal
+        open={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        title={
+          createType === "branch"
+            ? "Khởi tạo cơ sở bệnh viện mới"
+            : createType === "department"
+            ? "Thêm khoa chuyên môn mới"
+            : "Thêm phòng khám mới"
+        }
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setShowCreateModal(false)}>
+              Hủy
+            </Button>
+            <Button variant="primary" size="sm" type="submit" loading={saving} disabled={saving} form="topology-create-form">
+              Lưu đơn vị
+            </Button>
+          </>
+        }
+      >
+        <form id="topology-create-form" onSubmit={submit(handleCreate)} className="space-y-4 text-xs">
+          <div>
+            <label htmlFor="topo-c-name" className="block text-gray-700 font-bold mb-1">
+              {createType === "branch"
+                ? "Tên cơ sở bệnh viện *"
+                : createType === "department"
+                ? "Tên khoa chuyên môn *"
+                : "Tên phòng khám / Chức năng *"}
+            </label>
+            <input
+              id="topo-c-name"
+              type="text"
+              required
+              value={createItem.name}
+              onChange={(e) => setCreateItem({ ...createItem, name: e.target.value })}
+              placeholder={
+                createType === "branch"
+                  ? "VD: Bệnh viện Da liễu Trung ương - Cơ sở 2"
+                  : createType === "department"
+                  ? "VD: Khoa Dị Ứng & Miễn Dịch Lâm Sàng"
+                  : "VD: Phòng Khám Tiếp Đón Ban Đầu"
+              }
+              className="base-input text-sm"
+            />
+          </div>
+
+          {createType === "branch" && (
+            <>
               <div>
-                <label className="block text-gray-700 font-bold mb-1">
-                  {createType === "branch"
-                    ? "Tên cơ sở bệnh viện *"
-                    : createType === "department"
-                    ? "Tên khoa chuyên môn *"
-                    : "Tên phòng khám / Chức năng *"}
+                <label htmlFor="topo-c-addr" className="block text-gray-700 font-bold mb-1">
+                  Địa chỉ trụ sở
                 </label>
                 <input
+                  id="topo-c-addr"
                   type="text"
-                  required
-                  value={createItem.name}
-                  onChange={(e) => setCreateItem({ ...createItem, name: e.target.value })}
-                  placeholder={
-                    createType === "branch"
-                      ? "VD: Bệnh viện Da liễu Trung ương - Cơ sở 2"
-                      : createType === "department"
-                      ? "VD: Khoa Dị Ứng & Miễn Dịch Lâm Sàng"
-                      : "VD: Phòng Khám Tiếp Đón Ban Đầu"
-                  }
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC]"
+                  value={createItem.detail}
+                  onChange={(e) => setCreateItem({ ...createItem, detail: e.target.value })}
+                  placeholder="VD: 15A Phương Mai, Đống Đa, Hà Nội"
+                  className="base-input text-sm"
                 />
               </div>
-
-              {createType === "branch" && (
-                <>
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">Địa chỉ trụ sở</label>
-                    <input
-                      type="text"
-                      value={createItem.detail}
-                      onChange={(e) => setCreateItem({ ...createItem, detail: e.target.value })}
-                      placeholder="VD: 99 Phố Y Học, Hà Nội"
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">Hotline cơ sở</label>
-                    <input
-                      type="text"
-                      value={createItem.phone}
-                      onChange={(e) => setCreateItem({ ...createItem, phone: e.target.value })}
-                      placeholder="02432237777"
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC]"
-                    />
-                  </div>
-                </>
-              )}
-
-              {createType === "department" && (
-                <>
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">Cơ sở trực thuộc *</label>
-                    <Select
-                      value={createItem.branchId}
-                      disabled={createItem.lockedParent}
-                      onChange={(e) => setCreateItem({ ...createItem, branchId: e.target.value })}
-                      className="text-xs rounded-lg"
-                    >
-                      {branches.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          CS-{b.id}: {b.name}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">Mô tả chuyên môn</label>
-                    <textarea
-                      rows={2}
-                      value={createItem.detail}
-                      onChange={(e) => setCreateItem({ ...createItem, detail: e.target.value })}
-                      placeholder="Mô tả chức năng khám và điều trị mày đay..."
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC]"
-                    />
-                  </div>
-                </>
-              )}
-
-              {createType === "room" && (
-                <>
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">Khoa phụ trách *</label>
-                    <Select
-                      value={createItem.departmentId}
-                      disabled={createItem.lockedParent}
-                      onChange={(e) => setCreateItem({ ...createItem, departmentId: e.target.value })}
-                      className="text-xs rounded-lg"
-                    >
-                      {departments.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          KH-{d.id}: {d.name} ({getBranchName(d.branch_id)})
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                  <div>
-                    <label className="block text-gray-700 font-bold mb-1">Vị trí / Số phòng</label>
-                    <input
-                      type="text"
-                      value={createItem.detail}
-                      onChange={(e) => setCreateItem({ ...createItem, detail: e.target.value })}
-                      placeholder="VD: Phòng 301 - Tầng 3 Tòa nhà A"
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC]"
-                    />
-                  </div>
-                </>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="base-btn base-btn-secondary base-btn-compact cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="base-btn base-btn-primary base-btn-compact cursor-pointer"
-                >
-                  Lưu đơn vị
-                </button>
+              <div>
+                <label htmlFor="topo-c-phone" className="block text-gray-700 font-bold mb-1">
+                  Hotline cơ sở
+                </label>
+                <input
+                  id="topo-c-phone"
+                  type="text"
+                  value={createItem.phone}
+                  onChange={(e) => setCreateItem({ ...createItem, phone: e.target.value })}
+                  placeholder="02432237777"
+                  className="base-input base-mono text-sm"
+                />
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            </>
+          )}
+
+          {createType === "department" && (
+            <>
+              <div>
+                <label htmlFor="topo-c-branch" className="block text-gray-700 font-bold mb-1">
+                  Cơ sở trực thuộc *
+                </label>
+                <Select
+                  id="topo-c-branch"
+                  value={createItem.branchId}
+                  disabled={createItem.lockedParent}
+                  onChange={(e) => setCreateItem({ ...createItem, branchId: e.target.value })}
+                  className="text-sm"
+                >
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      CS-{b.id}: {b.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <label htmlFor="topo-c-dtype" className="block text-gray-700 font-bold mb-1">
+                  Phân loại khoa *
+                </label>
+                <Select
+                  id="topo-c-dtype"
+                  value={createItem.departmentType}
+                  onChange={(e) => setCreateItem({ ...createItem, departmentType: e.target.value })}
+                  className="text-sm"
+                >
+                  {DEPT_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <label htmlFor="topo-c-desc" className="block text-gray-700 font-bold mb-1">
+                  Mô tả chuyên môn
+                </label>
+                <textarea
+                  id="topo-c-desc"
+                  rows={2}
+                  value={createItem.detail}
+                  onChange={(e) => setCreateItem({ ...createItem, detail: e.target.value })}
+                  placeholder="Mô tả chức năng khám và điều trị mày đay..."
+                  className="base-textarea text-sm"
+                />
+              </div>
+            </>
+          )}
+
+          {createType === "room" && (
+            <div>
+              <label htmlFor="topo-c-dept" className="block text-gray-700 font-bold mb-1">
+                Khoa phụ trách *
+              </label>
+              <Select
+                id="topo-c-dept"
+                value={createItem.departmentId}
+                disabled={createItem.lockedParent}
+                onChange={(e) => setCreateItem({ ...createItem, departmentId: e.target.value })}
+                className="text-sm"
+              >
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    KH-{d.id}: {d.name} ({getBranchName(d.branch_id)})
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+        </form>
+      </Modal>
 
       {/* 5. MODAL CHỈNH SỬA (Cơ sở / Khoa / Phòng khám) */}
-      {showEditModal && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
-          <div className="bg-white rounded-lg shadow-lg border border-gray-200 w-full max-w-md p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-gray-100 pb-3">
-              <h3 className="text-base font-bold text-gray-900">
-                Chỉnh sửa {editType === "branch" ? "cơ sở" : editType === "department" ? "khoa" : "phòng khám"}
-              </h3>
-              <button
-                type="button"
-                onClick={() => setShowEditModal(false)}
-                className="text-gray-400 hover:text-gray-600 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
+      <Modal
+        open={showEditModal}
+        onClose={() => setShowEditModal(false)}
+        title={`Chỉnh sửa ${editType === "branch" ? "cơ sở" : editType === "department" ? "khoa" : "phòng khám"}`}
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setShowEditModal(false)}>
+              Hủy
+            </Button>
+            <Button variant="primary" size="sm" type="submit" loading={saving} disabled={saving} form="topology-edit-form">
+              Cập nhật
+            </Button>
+          </>
+        }
+      >
+        <form id="topology-edit-form" onSubmit={submit(handleEdit)} className="space-y-4 text-xs">
+          <div>
+            <label htmlFor="topo-e-name" className="block text-gray-700 font-bold mb-1">
+              Tên đơn vị *
+            </label>
+            <input
+              id="topo-e-name"
+              type="text"
+              required
+              value={editItem.name}
+              onChange={(e) => setEditItem({ ...editItem, name: e.target.value })}
+              className="base-input text-sm"
+            />
+          </div>
 
-            <form onSubmit={handleEdit} className="space-y-4 text-xs">
+          {editType === "branch" && (
+            <>
               <div>
-                <label className="block text-gray-700 font-bold mb-1">Tên đơn vị *</label>
-                <input
-                  type="text"
-                  required
-                  value={editItem.name}
-                  onChange={(e) => setEditItem({ ...editItem, name: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-gray-700 font-bold mb-1">
-                  {editType === "branch" ? "Địa chỉ trụ sở" : "Mô tả / Vị trí"}
+                <label htmlFor="topo-e-addr" className="block text-gray-700 font-bold mb-1">
+                  Địa chỉ trụ sở
                 </label>
                 <input
+                  id="topo-e-addr"
                   type="text"
                   value={editItem.detail}
                   onChange={(e) => setEditItem({ ...editItem, detail: e.target.value })}
-                  className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC]"
+                  className="base-input text-sm"
                 />
               </div>
-
-              {editType === "branch" && (
-                <div>
-                  <label className="block text-gray-700 font-bold mb-1">Hotline</label>
-                  <input
-                    type="text"
-                    value={editItem.phone}
-                    onChange={(e) => setEditItem({ ...editItem, phone: e.target.value })}
-                    className="w-full px-3 py-2 border border-gray-200 rounded-lg focus:outline-none focus:border-[#155DFC]"
-                  />
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setShowEditModal(false)}
-                  className="base-btn base-btn-secondary base-btn-compact cursor-pointer"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  className="base-btn base-btn-primary base-btn-compact cursor-pointer"
-                >
-                  Cập nhật
-                </button>
+              <div>
+                <label htmlFor="topo-e-phone" className="block text-gray-700 font-bold mb-1">
+                  Hotline
+                </label>
+                <input
+                  id="topo-e-phone"
+                  type="text"
+                  value={editItem.phone}
+                  onChange={(e) => setEditItem({ ...editItem, phone: e.target.value })}
+                  className="base-input base-mono text-sm"
+                />
               </div>
-            </form>
-          </div>
-        </div>
-      )}
+            </>
+          )}
+
+          {editType === "department" && (
+            <>
+              <div>
+                <label htmlFor="topo-e-dtype" className="block text-gray-700 font-bold mb-1">
+                  Phân loại khoa *
+                </label>
+                <Select
+                  id="topo-e-dtype"
+                  value={editItem.departmentType}
+                  onChange={(e) => setEditItem({ ...editItem, departmentType: e.target.value })}
+                  className="text-sm"
+                >
+                  {DEPT_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div>
+                <label htmlFor="topo-e-desc" className="block text-gray-700 font-bold mb-1">
+                  Mô tả lâm sàng
+                </label>
+                <input
+                  id="topo-e-desc"
+                  type="text"
+                  value={editItem.detail}
+                  onChange={(e) => setEditItem({ ...editItem, detail: e.target.value })}
+                  className="base-input text-sm"
+                />
+              </div>
+            </>
+          )}
+
+          {editType === "room" && (
+            <div>
+              <label htmlFor="topo-e-dept" className="block text-gray-700 font-bold mb-1">
+                Khoa phụ trách
+              </label>
+              <Select
+                id="topo-e-dept"
+                value={editItem.departmentId}
+                onChange={(e) => setEditItem({ ...editItem, departmentId: e.target.value })}
+                className="text-sm"
+              >
+                <option value="">-- Chưa phân khoa --</option>
+                {departments.map((d) => (
+                  <option key={d.id} value={d.id}>
+                    KH-{d.id}: {d.name} ({getBranchName(d.branch_id)})
+                  </option>
+                ))}
+              </Select>
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      {/* Confirm xóa đơn vị */}
+      <ConfirmDialog
+        open={Boolean(confirmDeleteTarget)}
+        onClose={() => setConfirmDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+        title="Xác nhận xóa đơn vị"
+        message={
+          confirmDeleteTarget
+            ? `Bạn có chắc chắn muốn xóa ${confirmDeleteTarget.typeLabel} "${confirmDeleteTarget.item?.name}"?`
+            : ""
+        }
+        confirmLabel="Xác nhận xóa"
+        cancelLabel="Hủy bỏ"
+        variant="destructive"
+        loading={deletingUnit}
+      />
     </div>
   );
 }

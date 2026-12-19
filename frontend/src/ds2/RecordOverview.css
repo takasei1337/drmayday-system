@@ -1,0 +1,765 @@
+.v2-records-page,
+.v2-record-detail {
+  container: record-view / inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  display: grid;
+  gap: var(--v2-gap);
+  color: var(--v2-ink);
+  min-width: 0;
+}
+
+.v2-records-page h1,
+.v2-record-detail h1,
+.v2-record-detail h2,
+.v2-record-detail h3,
+.v2-records-page p,
+.v2-record-detail p {
+  margin: 0;
+}
+
+.v2-records-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+}
+
+.v2-records-head h1 {
+  font: 700 24px/1.3 var(--v2-font);
+  letter-spacing: -0.025em;
+  color: var(--v2-ink);
+}
+
+.v2-records-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.v2-records-card {
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+  border-radius: var(--v2-panel-radius);
+  box-shadow: var(--v2-shadow);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.v2-records-tabs {
+  padding: 0 20px;
+}
+
+.v2-records-empty {
+  padding: 36px 24px;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  text-align: center;
+  color: var(--v2-muted);
+  font-size: 14px;
+}
+
+.v2-records-code {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-ink);
+}
+
+.v2-records-date {
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-muted);
+}
+
+/* Patient overview + inline create record card for Doctor's patient record list */
+.v2-patient-card {
+  background: var(--v2-surface);
+  border: 1px solid #cce7e0;
+  border-radius: var(--v2-panel-radius);
+  box-shadow: var(--v2-shadow);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.v2-new-record {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px;
+  background: linear-gradient(112deg, var(--v2-soft), #f0f6fb);
+  border-bottom: 1px solid var(--v2-line);
+}
+
+.v2-new-record-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.v2-new-record-info {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.v2-patient-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.v2-new-record-info strong {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--v2-ink);
+}
+
+.v2-patient-id-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--v2-muted);
+}
+
+.v2-patient-code {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 1px solid #cce7e0;
+  color: var(--v2-accent);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.v2-patient-summary {
+  font-size: 13.5px;
+  color: var(--v2-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.v2-new-record-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.v2-patient-facts {
+  margin: 0;
+  padding: 20px 24px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 24px;
+  background: var(--v2-surface);
+}
+
+.v2-patient-fact {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  align-content: start;
+}
+
+.v2-patient-fact.is-span-2 {
+  grid-column: span 2;
+}
+
+.v2-patient-fact.is-span-4 {
+  grid-column: 1 / -1;
+}
+
+.v2-patient-fact.is-span-full {
+  grid-column: 1 / -1;
+  padding-top: 12px;
+  border-top: 1px solid var(--v2-line);
+}
+
+.v2-patient-fact dt {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--v2-muted);
+  line-height: 1.35;
+}
+
+.v2-patient-fact dd {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.v2-patient-fact-val {
+  display: block;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--v2-ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.v2-patient-fact.is-span-full .v2-patient-fact-val,
+.v2-patient-fact.is-span-4 .v2-patient-fact-val,
+.v2-patient-fact.is-span-2 .v2-patient-fact-val {
+  white-space: normal;
+  word-break: break-word;
+}
+
+.v2-patient-fact-val.is-empty {
+  color: var(--v2-muted);
+  font-weight: 400;
+}
+
+.v2-patient-fact-sub {
+  font-size: 12px;
+  color: var(--v2-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.v2-patient-card-alert {
+  padding: 0 24px 20px;
+}
+
+/* Polish shared RecordTabs inside DS 2.0 */
+.v2-record-detail .mr-header {
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+  border-radius: var(--v2-panel-radius);
+  box-shadow: var(--v2-shadow);
+  overflow: hidden;
+}
+
+.v2-record-detail .mr-identity {
+  padding: 22px 24px;
+  background: linear-gradient(115deg, #e8f6f2 0%, #f5f9fc 62%, #ffffff 100%);
+  border-bottom: 1px solid var(--v2-line);
+  border-radius: 0;
+  gap: 16px;
+}
+
+.v2-record-detail .mr-title h1 {
+  font: 700 22px/1.3 var(--v2-font);
+  letter-spacing: -0.025em;
+  color: var(--v2-ink);
+}
+
+.v2-record-detail .mr-title > span {
+  font-size: 13px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-accent);
+  background: #ffffff;
+  border: 1px solid #cce7e0;
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.v2-record-detail .mr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 24px;
+  margin-top: 8px;
+  font-size: 13.5px;
+  color: var(--v2-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.v2-record-detail .mr-meta-item {
+  display: grid;
+  gap: 2px;
+}
+
+.v2-record-detail .mr-meta-item small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--v2-muted);
+  line-height: 1.3;
+}
+
+.v2-record-detail .mr-meta-item strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2-ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.v2-record-detail .mr-header nav {
+  padding: 0 24px;
+  gap: 4px 24px;
+  background: var(--v2-surface);
+}
+
+.v2-record-detail .mr-header nav a {
+  min-height: 50px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--v2-muted);
+  border-bottom: 3px solid transparent;
+  transition:
+    color var(--v2-speed),
+    border-color var(--v2-speed);
+}
+
+.v2-record-detail .mr-header nav a:hover,
+.v2-record-detail .mr-header nav a[aria-current="page"] {
+  color: var(--v2-accent);
+  border-color: var(--v2-accent);
+}
+
+/* Two-column overview grid */
+.v2-record-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: var(--v2-gap);
+  align-items: start;
+}
+
+.v2-record-section {
+  background: var(--v2-surface);
+  border: 1px solid var(--v2-line);
+  border-radius: var(--v2-panel-radius);
+  box-shadow: var(--v2-shadow);
+  padding: var(--v2-pad);
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.v2-record-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--v2-line);
+}
+
+.v2-record-section-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.v2-record-section-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--v2-soft);
+  color: var(--v2-accent);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.v2-record-section-title h2 {
+  font: 650 17px/1.35 var(--v2-font);
+  letter-spacing: -0.015em;
+  color: var(--v2-ink);
+}
+
+.v2-summary-note {
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--v2-ink);
+  background: var(--v2-canvas);
+  border: 1px solid var(--v2-line);
+  border-radius: 12px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+
+.v2-summary-note[data-empty="true"] {
+  color: var(--v2-muted);
+}
+
+.v2-record-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.v2-record-meta-item {
+  padding: 12px 14px;
+  border: 1px solid var(--v2-line);
+  border-radius: 10px;
+  background: #ffffff;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.v2-record-meta-item span {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--v2-muted);
+}
+
+.v2-record-meta-item strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2-ink);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Accordion for screening answers / sessions / prescriptions */
+.v2-accordion {
+  border: 1px solid var(--v2-line);
+  border-radius: 12px;
+  background: #ffffff;
+  overflow: hidden;
+}
+
+.v2-accordion summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2-ink);
+  min-height: 48px;
+}
+
+.v2-accordion summary::-webkit-details-marker {
+  display: none;
+}
+
+.v2-accordion summary:hover {
+  background: var(--v2-canvas);
+}
+
+.v2-accordion[open] summary {
+  border-bottom: 1px solid var(--v2-line);
+  background: #f8fbfc;
+}
+
+.v2-accordion summary svg {
+  color: var(--v2-muted);
+  transition: transform var(--v2-speed);
+  flex-shrink: 0;
+}
+
+.v2-accordion[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.v2-accordion-body {
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--v2-ink);
+  line-height: 1.55;
+}
+
+.v2-answers-list {
+  margin: 0;
+  display: grid;
+  gap: 0;
+}
+
+.v2-answers-list > div {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--v2-line);
+  display: grid;
+  gap: 4px;
+}
+
+.v2-answers-list > div:first-child {
+  padding-top: 0;
+}
+
+.v2-answers-list > div:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.v2-answers-list dt {
+  font-size: 13px;
+  color: var(--v2-muted);
+}
+
+.v2-answers-list dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--v2-ink);
+}
+
+/* Tracking cards stack */
+.v2-tracking-stack {
+  display: grid;
+  gap: 14px;
+}
+
+.v2-track-card {
+  border: 1px solid var(--v2-line);
+  border-radius: 12px;
+  background: var(--v2-canvas);
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.v2-track-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.v2-track-card-head h3 {
+  font: 650 14.5px/1.35 var(--v2-font);
+  color: var(--v2-ink);
+}
+
+.v2-track-rows {
+  display: grid;
+  background: #ffffff;
+  border: 1px solid var(--v2-line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.v2-track-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.v2-track-row + .v2-track-row {
+  border-top: 1px solid var(--v2-line);
+}
+
+.v2-track-sub {
+  color: var(--v2-muted);
+  font-size: 13px;
+}
+
+.v2-track-empty {
+  font-size: 13.5px;
+  color: var(--v2-muted);
+}
+
+.v2-sessions-list {
+  display: grid;
+  gap: 12px;
+}
+
+.v2-metric-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.v2-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--v2-canvas);
+  border: 1px solid var(--v2-line);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-muted);
+}
+
+.v2-metric-chip strong {
+  font-weight: 700;
+  color: var(--v2-ink);
+}
+
+.v2-uct-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.v2-uct-score {
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--v2-ink);
+}
+
+.v2-rx-summary-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.v2-rx-item {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--v2-canvas);
+  border: 1px solid var(--v2-line);
+  font-size: 13.5px;
+}
+
+.v2-rx-item strong {
+  color: var(--v2-ink);
+}
+
+.v2-rx-sub {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 13px;
+  color: var(--v2-muted);
+}
+
+/* Session detail modal */
+.v2-session-modal-body {
+  display: grid;
+  gap: 20px;
+}
+
+.v2-session-modal-meta {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--v2-line);
+}
+
+.v2-session-modal-meta > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.v2-session-modal-meta dt {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--v2-muted);
+}
+
+.v2-session-modal-meta dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2-ink);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+
+.v2-session-modal-notes {
+  display: grid;
+  gap: 16px;
+}
+
+.v2-session-note-group {
+  display: grid;
+  gap: 6px;
+}
+
+.v2-session-note-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v2-ink);
+}
+
+.v2-session-note-box {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #f8fafc;
+  border: 1px solid var(--v2-line);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--v2-ink);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.v2-session-note-box.is-empty {
+  color: var(--v2-muted);
+}
+
+@media (max-width: 480px) {
+  .v2-session-modal-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container record-view (max-width: 960px) {
+  .v2-record-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .v2-patient-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container record-view (max-width: 560px) {
+  .v2-record-meta-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .v2-new-record {
+    padding: 16px;
+  }
+  .v2-patient-facts {
+    padding: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .v2-patient-fact.is-span-2 {
+    grid-column: auto;
+  }
+  .v2-patient-card-alert {
+    padding: 0 16px 16px;
+  }
+  .v2-new-record-controls {
+    width: 100%;
+  }
+  .v2-new-record-controls > * {
+    flex: 1 1 100%;
+  }
+  .v2-record-detail .mr-identity {
+    padding: 16px;
+  }
+  .v2-record-detail .mr-header nav {
+    padding: 0 16px;
+    gap: 0 16px;
+  }
+  .v2-records-tabs {
+    padding: 0 12px;
+  }
+}

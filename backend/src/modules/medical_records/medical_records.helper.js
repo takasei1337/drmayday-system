@@ -95,10 +95,14 @@ function extractInstructions(row, meta) {
 }
 
 /**
- * Suy ra mã code_template mặc định từ loai_benh_an khi hồ sơ cũ chưa có metadata trên Sub DB
+ * Suy ra mã code_template mặc định từ loai_benh_an khi hồ sơ cũ chưa có metadata trên Sub DB.
+ * Tuân thủ 15_12: không gộp mặc định "khác CAP là MAN" vì đã có loại TUY_CHINH.
  */
 function resolveFallbackTemplate(loaiBenhAn) {
-  return loaiBenhAn === 'CAP' ? 'TMPL_URTICARIA_ACUTE' : 'TMPL_URTICARIA_CHRONIC_INIT';
+  if (loaiBenhAn === 'CAP') return 'TMPL_URTICARIA_ACUTE';
+  if (loaiBenhAn === 'MAN') return 'TMPL_URTICARIA_CHRONIC_INIT';
+  if (loaiBenhAn === 'TUY_CHINH') return 'TMPL_CUSTOM';
+  return 'TMPL_URTICARIA_ACUTE';
 }
 
 /**
@@ -109,30 +113,37 @@ async function fetchMetaMapByRecordIds(maHoSoList) {
     return {};
   }
 
-  const ids = maHoSoList.map((id) => BigInt(id));
-  const metaRows = await prisma.$queryRawUnsafe(
-    `
-    SELECT
-      m.ma_ho_so,
-      m.assigned_doctor_id,
-      m.created_by,
-      m.doctor_conclusion,
-      m.doctor_notes,
-      m.completed_at,
-      m.updated_at,
-      t.code_template
-    FROM public.medical_record_meta m
-    LEFT JOIN public.templates t ON m.template_id = t.id
-    WHERE m.ma_ho_so = ANY($1::bigint[])
-    `,
-    ids
-  );
+  try {
+    const ids = maHoSoList.map((id) => BigInt(id));
+    const metaRows = await prisma.$queryRawUnsafe(
+      `
+      SELECT
+        m.ma_ho_so,
+        m.assigned_doctor_id,
+        m.created_by,
+        m.doctor_conclusion,
+        m.doctor_notes,
+        m.completed_at,
+        m.updated_at,
+        t.code_template
+      FROM public.medical_record_meta m
+      LEFT JOIN public.templates t ON m.template_id = t.id
+      WHERE m.ma_ho_so = ANY($1::bigint[])
+      `,
+      ids
+    );
 
-  const metaMap = {};
-  for (const m of metaRows) {
-    metaMap[String(m.ma_ho_so)] = m;
+    const metaMap = {};
+    for (const m of metaRows) {
+      metaMap[String(m.ma_ho_so)] = m;
+    }
+    return metaMap;
+  } catch (err) {
+    if (process.env.NODE_ENV === 'development') {
+      console.warn('[fetchMetaMapByRecordIds Warning]', err.message);
+    }
+    return {};
   }
-  return metaMap;
 }
 
 /**

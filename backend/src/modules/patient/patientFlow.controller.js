@@ -60,7 +60,7 @@ class PatientFlowController {
   // ---- Medical Records ----
   async getClassifyQuestions(req, res, next) {
     try {
-      const data = patientFlowService.getClassifyQuestions();
+      const data = await patientFlowService.getClassifyQuestions(req.query);
       return sheetSuccess(res, data, 'Lấy bộ câu hỏi phân loại bệnh án thành công');
     } catch (err) {
       return handleErr(res, next, err);
@@ -74,7 +74,7 @@ class PatientFlowController {
         : req.body && typeof req.body === 'object' && !Array.isArray(req.body)
         ? { ...req.body, answers: req.body.answers === undefined ? null : req.body.answers }
         : req.body;
-      const data = await patientFlowService.classifyMedicalRecord(body);
+      const data = await patientFlowService.classifyMedicalRecord(body, req.user);
       return sheetSuccess(res, data, 'Phân loại hồ sơ bệnh án thành công');
     } catch (err) {
       return handleErr(res, next, err);
@@ -215,8 +215,8 @@ class PatientFlowController {
 
   async deleteRecord(req, res, next) {
     try {
-      const data = await patientFlowService.deleteMedicalRecord(req.user, req.params.id);
-      return sheetSuccess(res, data, 'Xóa bệnh án thành công');
+      const data = await patientFlowService.deleteMedicalRecord(req.user, req.params.id, req.body);
+      return sheetSuccess(res, data, 'Hủy bệnh án thành công');
     } catch (err) {
       return handleErr(res, next, err);
     }

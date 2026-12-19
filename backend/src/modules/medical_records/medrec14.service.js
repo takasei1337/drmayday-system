@@ -1,73 +1,41 @@
 const db = require('../../config/db');
-const prisma = require('../../config/prisma');
 const { createBusinessError, parsePositiveRecordId } = require('./medical_records.helper');
 
 class Medrec14Service {
   /**
-   * medrec14: Xóa toàn bộ hồ sơ bệnh án (Dành riêng cho Admin)
-   * Xóa hồ sơ + subtype trên Main DB, dọn sạch answers + metadata trên Sub DB, giữ nguyên file đính kèm
-   * Căn cứ: Slide 5 (trang 50-52) & Sheet DELETE apimedical_recordsid
+   * medrec14: Hủy (xóa mềm) hồ sơ bệnh án theo 14_12 (fn_huy_ho_so).
+   * Hồ sơ bệnh án phải lưu trữ lâu dài theo quy định, chuyển trang_thai = 'cancelled'
+   * và ghi nhận ma_nguoi_huy (FK nguoi.ma_nguoi), thoi_diem_huy, ly_do_huy.
    */
-  async deleteMedicalRecord(idParam) {
+  async deleteMedicalRecord(idParam, user = null, body = {}) {
     const recordId = parsePositiveRecordId(idParam);
-
-    const client = await db.pool.connect();
-    try {
-      await client.query('BEGIN');
-
-      const findRes = await client.query(
-        'SELECT ma_ho_so, loai_benh_an FROM public.hosobenhan WHERE ma_ho_so = $1 LIMIT 1',
-        [recordId]
-      );
-
-      if (findRes.rows.length === 0) {
-        await client.query('ROLLBACK');
-        throw createBusinessError('Medical record not found', 4001, 404);
-      }
-
-      const { loai_benh_an } = findRes.rows[0];
-      const subtypeTable =
-        loai_benh_an === 'CAP' ? 'public.benhanmaydaycap' : 'public.benhanmaydayman';
-
-      await client.query(`DELETE FROM ${subtypeTable} WHERE ma_ho_so = $1`, [recordId]);
-      await client.query('DELETE FROM public.hosobenhan WHERE ma_ho_so = $1', [recordId]);
-
-      await client.query('COMMIT');
-    } catch (err) {
-      try {
-        await client.query('ROLLBACK');
-      } catch (rollbackErr) {
-        // Bỏ qua nếu transaction đã kết thúc
-      }
-      if (err.code === '23503') {
-        throw createBusinessError(
-          'Không thể xóa bệnh án vì đã phát sinh phiên khám, đơn thuốc hoặc dữ liệu ràng buộc liên quan',
-          4004,
-          409
-        );
-      }
-      throw err;
-    } finally {
-      client.release();
+    const maNguoiHuy = user?.ma_nguoi ? Number(user.ma_nguoi) : null;
+    if (!maNguoiHuy) {
+      throw createBusinessError('Không xác định được người thực hiện hủy hồ sơ', 3003, 401);
     }
 
-    // Dọn sạch câu trả lời và metadata trên Sub DB Supabase (giữ nguyên tệp đính kèm trên Storage)
-    await prisma.$executeRawUnsafe(
-      'DELETE FROM public.answer_images WHERE ma_ho_so = $1',
-      BigInt(recordId)
-    );
-    await prisma.$executeRawUnsafe(
-      'DELETE FROM public.medical_record_answers WHERE ma_ho_so = $1',
-      BigInt(recordId)
-    );
-    await prisma.$executeRawUnsafe(
-      'DELETE FROM public.medical_record_meta WHERE ma_ho_so = $1',
-      BigInt(recordId)
+    const rawReason = body?.ly_do ?? body?.reason ?? body?.ly_do_huy ?? null;
+    const lyDo =
+      typeof rawReason === 'string' && rawReason.trim() !== '' ? rawReason.trim().slice(0, 500) : null;
+
+    const res = await db.query(
+      'SELECT public.fn_huy_ho_so($1, $2, $3) AS cancelled',
+      [recordId, maNguoiHuy, lyDo]
     );
 
-    return {};
+    if (!res.rows[0]?.cancelled) {
+      throw createBusinessError('Medical record not found', 4001, 404);
+    }
+
+    return {
+      medical_record_id: recordId,
+      status: 'cancelled',
+      cancelled_by: maNguoiHuy,
+      reason: lyDo,
+    };
   }
 }
 
 module.exports = new Medrec14Service();
+
 

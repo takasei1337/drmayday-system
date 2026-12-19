@@ -9,7 +9,7 @@ class Medrec02Controller {
   async classifyMedicalRecord(req, res, next) {
     try {
       const { answers } = req.body || {};
-      const data = await medrec02Service.classifyMedicalRecord(answers);
+      const data = await medrec02Service.classifyMedicalRecord(answers, req.user);
       return sheetSuccess(res, data, 'OK', 200);
     } catch (err) {
       if (typeof err.code === 'number') {

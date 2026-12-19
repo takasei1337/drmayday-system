@@ -64,7 +64,7 @@ class PatientService {
         ng.dia_chi_so_nha_thon_pho,
         tk.ma_tai_khoan,
         tk.ten_dang_nhap,
-        (SELECT COUNT(*)::INT FROM public.hosobenhan hs WHERE hs.ma_benh_nhan = bn.ma_benh_nhan) AS so_ho_so
+        (SELECT COUNT(*)::INT FROM public.v_hosobenhan_hieu_luc hs WHERE hs.ma_benh_nhan = bn.ma_benh_nhan) AS so_ho_so
       FROM public.benhnhan bn
       JOIN public.nguoi ng ON bn.ma_benh_nhan = ng.ma_nguoi
       LEFT JOIN public.taikhoan tk ON ng.ma_nguoi = tk.ma_nguoi
@@ -112,13 +112,15 @@ class PatientService {
     }
 
     if (status) {
-      params.push(status.trim());
-      conditions.push(`EXISTS (SELECT 1 FROM public.hosobenhan h WHERE h.ma_benh_nhan = bn.ma_benh_nhan AND h.trang_thai = $${params.length})`);
+      const statusNorm = status.trim();
+      params.push(statusNorm);
+      const tbl = statusNorm === 'cancelled' ? 'public.hosobenhan' : 'public.v_hosobenhan_hieu_luc';
+      conditions.push(`EXISTS (SELECT 1 FROM ${tbl} h WHERE h.ma_benh_nhan = bn.ma_benh_nhan AND h.trang_thai = $${params.length})`);
     }
 
     if (recordType) {
       params.push(recordType.trim().toUpperCase());
-      conditions.push(`EXISTS (SELECT 1 FROM public.hosobenhan h WHERE h.ma_benh_nhan = bn.ma_benh_nhan AND h.loai_benh_an = $${params.length})`);
+      conditions.push(`EXISTS (SELECT 1 FROM public.v_hosobenhan_hieu_luc h WHERE h.ma_benh_nhan = bn.ma_benh_nhan AND h.loai_benh_an = $${params.length})`);
     }
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -138,10 +140,10 @@ class PatientService {
          bn.ma_benh_nhan, bn.ma_his, bn.nghe_nghiep, bn.dan_toc, bn.bhyt_so_the,
          ng.ho_ten, ng.ngay_sinh, ng.gioi_tinh, ng.so_dien_thoai, ng.dia_chi_tinh_tp,
          tk.ma_tai_khoan,
-         (SELECT COUNT(*)::INT FROM public.hosobenhan h WHERE h.ma_benh_nhan = bn.ma_benh_nhan) AS total_records,
-         (SELECT h.ma_ho_so FROM public.hosobenhan h WHERE h.ma_benh_nhan = bn.ma_benh_nhan ORDER BY h.ma_ho_so DESC LIMIT 1) AS latest_record_id,
-         (SELECT h.trang_thai FROM public.hosobenhan h WHERE h.ma_benh_nhan = bn.ma_benh_nhan ORDER BY h.ma_ho_so DESC LIMIT 1) AS latest_record_status,
-         (SELECT h.loai_benh_an FROM public.hosobenhan h WHERE h.ma_benh_nhan = bn.ma_benh_nhan ORDER BY h.ma_ho_so DESC LIMIT 1) AS latest_record_type
+         (SELECT COUNT(*)::INT FROM public.v_hosobenhan_hieu_luc h WHERE h.ma_benh_nhan = bn.ma_benh_nhan) AS total_records,
+         (SELECT h.ma_ho_so FROM public.v_hosobenhan_hieu_luc h WHERE h.ma_benh_nhan = bn.ma_benh_nhan ORDER BY h.ma_ho_so DESC LIMIT 1) AS latest_record_id,
+         (SELECT h.trang_thai FROM public.v_hosobenhan_hieu_luc h WHERE h.ma_benh_nhan = bn.ma_benh_nhan ORDER BY h.ma_ho_so DESC LIMIT 1) AS latest_record_status,
+         (SELECT h.loai_benh_an FROM public.v_hosobenhan_hieu_luc h WHERE h.ma_benh_nhan = bn.ma_benh_nhan ORDER BY h.ma_ho_so DESC LIMIT 1) AS latest_record_type
        FROM public.benhnhan bn
        JOIN public.nguoi ng ON bn.ma_benh_nhan = ng.ma_nguoi
        LEFT JOIN public.taikhoan tk ON ng.ma_nguoi = tk.ma_nguoi
@@ -423,7 +425,7 @@ class PatientService {
         bn_man.chan_doan_chinh,
         bn_man.phan_nhom_csu,
         (SELECT COUNT(*)::INT FROM public.phienkham pk WHERE pk.ma_ho_so = hs.ma_ho_so) AS so_phien_kham
-      FROM public.hosobenhan hs
+      FROM public.v_hosobenhan_hieu_luc hs
       LEFT JOIN public.benhanmaydaycap bn_cap ON hs.ma_ho_so = bn_cap.ma_ho_so
       LEFT JOIN public.benhanmaydayman bn_man ON hs.ma_ho_so = bn_man.ma_ho_so
       WHERE hs.ma_benh_nhan = $1
@@ -447,8 +449,14 @@ class PatientService {
         ma_benh_nhan: Number(row.ma_benh_nhan),
         thoi_gian_khoi_phat_tuan: row.thoi_gian_khoi_phat_tuan !== null ? Number(row.thoi_gian_khoi_phat_tuan) : null,
         id: Number(row.ma_ho_so),
-        template_id: m?.templateId || (row.loai_benh_an === 'CAP' ? 1 : 2),
-        record_subtype: m?.recordSubtype || (row.loai_benh_an === 'CAP' ? 'URTICARIA_ACUTE' : 'URTICARIA_CHRONIC_INIT'),
+        template_id: m?.templateId || (row.loai_benh_an === 'CAP' ? 1 : row.loai_benh_an === 'MAN' ? 2 : null),
+        record_subtype:
+          m?.recordSubtype ||
+          (row.loai_benh_an === 'CAP'
+            ? 'URTICARIA_ACUTE'
+            : row.loai_benh_an === 'MAN'
+            ? 'URTICARIA_CHRONIC_INIT'
+            : 'CUSTOM'),
         ly_do_den_kham: m?.lyDoDenKham || null,
         trieu_chung_chinh: m?.trieuChungChinh || null,
         locked_at: m?.lockedAt || null,
@@ -669,9 +677,12 @@ class PatientService {
    */
   async createPhienKham(ma_ho_so, data = {}, actorUser = null) {
     const rid = parseInt(ma_ho_so, 10);
-    const hsRes = await db.query('SELECT ma_ho_so, loai_benh_an FROM public.hosobenhan WHERE ma_ho_so = $1 LIMIT 1', [rid]);
+    const hsRes = await db.query(
+      'SELECT ma_ho_so, loai_benh_an, ma_mau_ban_dau, trang_thai FROM public.hosobenhan WHERE ma_ho_so = $1 LIMIT 1',
+      [rid]
+    );
     const hs = hsRes.rows[0];
-    if (!hs) {
+    if (!hs || hs.trang_thai === 'cancelled') {
       throw createAppError(`Không tìm thấy hồ sơ bệnh án #${rid}`, 9992, 404);
     }
 
@@ -714,11 +725,12 @@ class PatientService {
     try {
       await client.query('BEGIN');
 
+      const maMau = hs.loai_benh_an === 'TUY_CHINH' ? (data.ma_mau || hs.ma_mau_ban_dau || null) : null;
       const pkRes = await client.query(
         `INSERT INTO public.phienkham (
           ma_ho_so, ma_bac_si, ma_phong_kham, loai_benh_an, ngay_kham, lan_kham_thu,
-          loai_phien_kham, ngay_hen_tai_kham, tom_tat_buoi_kham, huong_xu_tri_lan_sau, dan_do
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          loai_phien_kham, ngay_hen_tai_kham, tom_tat_buoi_kham, huong_xu_tri_lan_sau, dan_do, ma_mau
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
         RETURNING *`,
         [
           rid,
@@ -732,17 +744,19 @@ class PatientService {
           data.tom_tat_buoi_kham || null,
           data.huong_xu_tri_lan_sau || null,
           data.dan_do || null,
+          maMau,
         ]
       );
       createdSession = pkRes.rows[0];
 
+      // 15_12: Phân nhánh tường minh CAP / MAN / TUY_CHINH (TUY_CHINH không có bảng subtype)
       if (hs.loai_benh_an === 'CAP') {
         await client.query(
           `INSERT INTO public.phienkhamcap (ma_phien_kham, trieu_chung_da, co_san_phu)
            VALUES ($1, $2, $3)`,
           [createdSession.ma_phien_kham, data.trieu_chung_da || null, data.co_san_phu ?? null]
         );
-      } else {
+      } else if (hs.loai_benh_an === 'MAN') {
         await client.query(
           `INSERT INTO public.phienkhamman (ma_phien_kham, hien_tai_co_san_phu, vi_tri_san_phu)
            VALUES ($1, $2, $3)`,

@@ -1,0 +1,72 @@
+.mr-header, .mr-list, .mr-detail { color: var(--dm-ink); min-width: 0; }
+.mr-header { background: white; border: 1px solid var(--dm-line); border-radius: var(--dm-radius); overflow-wrap: anywhere; }
+.mr-identity, .mr-title, .mr-meta, .mr-header nav, .mr-header a, .mr-tools, .mr-person, .mr-create, .mr-detail .mr-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.mr-identity {
+  padding: 24px;
+  background: linear-gradient(112deg, var(--dm-soft), #edf6fc);
+  border-radius: var(--dm-radius) var(--dm-radius) 0 0;
+  gap: 16px;
+}
+.mr-identity > div { flex: 1 1 320px; min-width: 0; }
+.mr-title { font-size: 14px; font-weight: 600; color: var(--dm-accent); }
+.mr-title h1 { font-size: 23px; line-height: 1.35; letter-spacing: -.025em; font-weight: 700; color: var(--dm-ink); }
+.mr-meta { margin-top: 8px; font-size: 13px; gap: 4px 20px; color: var(--dm-muted); }
+.mr-header nav { gap: 4px 24px; padding: 0 24px; }
+.mr-header a {
+  min-height: 52px;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--dm-muted);
+  border-bottom: 3px solid transparent;
+}
+.mr-header a:hover, .mr-header a[aria-current] { color: var(--dm-accent); border-color: currentColor; }
+.mr-tools, .mr-create { justify-content: space-between; padding: 20px 24px; }
+.mr-tools h2, .mr-detail .ds-card h3, .mr-detail h2 { font-size: 17px; font-weight: 650; letter-spacing: -.015em; }
+.mr-tools label { position: relative; width: min(100%, 360px); }
+.mr-tools input.base-input { padding-left: 40px; }
+.mr-create { background: linear-gradient(110deg,var(--dm-soft),#edf6fc); border-radius: var(--dm-radius); }
+.mr-create > div { margin-right: auto; overflow-wrap: anywhere; }
+.mr-create strong { font-size: 17px; }
+.mr-create p, .mr-detail p { font-size: 14px; color: var(--dm-muted); }
+.mr-person { flex-wrap: nowrap; font-weight: 600; }
+.mr-list .base-table :is(td, th) { padding: 14px 20px; font-size: 14px; }
+.mr-list .base-table th { color: var(--dm-muted); font-size: 13px; }
+.mr-list td a { display: inline-flex; gap: 8px; color: var(--dm-accent); align-items: center; font-weight: 600; min-height: 44px; }
+.mr-list td a:hover { text-decoration: underline; }
+.mr-detail .mr-row { justify-content: space-between; gap: 8px; }
+.mr-detail .mr-tracking { display: grid; align-items: start; gap: 20px; grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); }
+.mr-tracking section { background: var(--dm-canvas); border-radius: 12px; padding: 16px; }
+.mr-tracking .mr-row { padding: 10px 0; font-size: 13px; }
+.mr-tracking .mr-row + .mr-row { border-top: 1px solid var(--dm-line); }
+.mr-detail summary { cursor: pointer; min-height: 40px; line-height: 1.5; }
+.mr-detail .mr-answers > div { padding: 12px 0; border-top: 1px solid var(--dm-line); }
+.mr-detail .mr-answers dt { color: var(--dm-muted); font-size: 14px; }
+.mr-detail .mr-answers dd { margin-top: 4px; font-weight: 550; }
+.mr-detail :is(.ds-card, form, .mr-row) { min-width: 0; overflow-wrap: anywhere; }
+.mr-detail :is(label, .base-input, .base-textarea) { font-size: 14px; }
+.mr-detail :is(.base-btn, .base-input, .base-textarea) { min-height: 44px; }
+.mr-detail .mr-rx-summary { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; font-size: 14px; }
+.mr-detail .mr-warning { display: flex; gap: 12px; font-size: 14px; background: var(--base-bg-negative-light,#fff1ef); color: #94291f; border-radius: 10px; padding: 16px; }
+.mr-detail .mr-warning svg { flex-shrink: 0; }
+@media(max-width: 940px) {
+  .mr-header nav { gap: 0 16px; padding: 0 16px; }
+  .mr-header a { min-height: 44px; font-size: 13px; }
+}
+@media(max-width: 640px) {
+  .mr-identity, .mr-create, .mr-tools { padding: 16px; }
+  .mr-identity > div { flex-basis: calc(100% - 68px); }
+  .mr-identity { align-items: start; gap: 12px; }
+  .mr-title { gap: 4px 8px; }
+  .mr-title h1 { font-size: 19px; width: 100%; }
+  .mr-header a svg { display: none; }
+  .mr-create > .base-btn { width: 100%; }
+  .mr-list .base-table :is(td, th) { padding: 8px 12px; }
+  .mr-detail .ds-card:not(.mr-photo) { padding: 16px; }
+  .mr-detail .mr-row { gap: 8px; }
+}

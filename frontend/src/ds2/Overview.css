@@ -1,0 +1,216 @@
+.v2-overview {
+  container-type: inline-size;
+  color: var(--v2-ink);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--v2-gap);
+  font-variant-numeric: tabular-nums;
+}
+.v2-overview h1 {
+  margin: 0 0 4px;
+}
+.v2-overview h2 {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.v2-totals,
+.v2-reports {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--v2-gap);
+}
+.v2-totals {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.v2-report {
+  background: var(--v2-surface);
+  border-radius: var(--v2-panel-radius);
+  border: 1px solid var(--v2-line);
+  box-shadow: var(--v2-shadow);
+  padding: var(--v2-pad);
+}
+.v2-totals a {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 16px 12px;
+  font-weight: 550;
+  color: var(--v2-muted);
+  transition:
+    border-color var(--v2-speed),
+    box-shadow var(--v2-speed);
+}
+.v2-totals a:hover,
+.v2-totals a:focus-visible {
+  border-color: var(--v2-accent);
+  color: var(--v2-accent);
+  box-shadow: var(--v2-elevated);
+}
+.v2-totals span {
+  display: grid;
+  place-items: center;
+  height: 40px;
+  width: 40px;
+  border-radius: 12px;
+  background: var(--v2-soft);
+  color: var(--v2-accent);
+}
+.v2-totals a:nth-child(2) span {
+  background: #edf4ff;
+  color: #366cab;
+}
+.v2-totals a:nth-child(3) span {
+  background: #eaf6fa;
+  color: #23728d;
+}
+.v2-totals a:last-child span {
+  background: #fff3e2;
+  color: #94571b;
+}
+.v2-totals strong,
+.v2-role-ring strong {
+  display: block;
+  grid-column: 1/-1;
+  font-size: 36px;
+  font-weight: 650;
+  color: var(--v2-ink);
+  letter-spacing: -0.045em;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+.v2-reports > section {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 24px;
+}
+.v2-status-rows {
+  display: grid;
+  gap: 12px;
+}
+.v2-status-rows a {
+  display: grid;
+  grid-template-columns: 1fr auto 64px;
+  align-content: center;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 56px;
+}
+.v2-status-rows small {
+  color: var(--v2-muted);
+  font-size: 13px;
+  text-align: right;
+}
+.v2-status-rows strong,
+.v2-role-links strong {
+  font-size: 16px;
+  font-weight: 650;
+}
+.v2-status-rows a > div {
+  grid-column: 1/-1;
+  border-radius: 100px;
+  background: var(--v2-slate-50);
+  overflow: hidden;
+}
+.v2-status-rows a > div > div {
+  height: 12px;
+  border-radius: inherit;
+}
+.v2-role-report {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 28px;
+  align-items: center;
+  justify-content: center;
+}
+.v2-role-ring {
+  display: grid;
+  place-items: center;
+}
+.v2-role-ring > * {
+  grid-area: 1/1;
+}
+.v2-role-ring span {
+  z-index: 1;
+  pointer-events: none;
+  text-align: center;
+  font-size: 13px;
+  color: var(--v2-muted);
+  max-width: 128px;
+}
+.v2-role-ring path {
+  transition: opacity var(--v2-speed);
+}
+.v2-role-links {
+  flex: 1 1 156px;
+}
+.v2-role-links a {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+.v2-role-links a + a {
+  border-top: 1px solid var(--v2-line);
+}
+.v2-role-links svg {
+  color: var(--v2-muted);
+}
+.v2-role-links i {
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+}
+.v2-role-links strong {
+  margin-inline-start: auto;
+}
+.v2-reports a:hover,
+.v2-reports a:focus-visible {
+  color: var(--v2-accent);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+@container (max-width: 980px) {
+  .v2-totals a {
+    padding: 16px;
+    gap: 12px 8px;
+  }
+  .v2-reports {
+    grid-template-columns: 1fr;
+  }
+  .v2-role-report {
+    gap: 16px 44px;
+  }
+}
+@container (max-width: 820px) {
+  .v2-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+@container (max-width: 480px) {
+  .v2-totals a {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .v2-totals a > svg {
+    position: absolute;
+    top: 16px;
+    right: 12px;
+  }
+  .v2-totals strong {
+    font-size: 28px;
+    margin-top: auto;
+  }
+  .v2-reports > section {
+    gap: 16px;
+  }
+  .v2-overview h2 {
+    font-size: 16px;
+  }
+}

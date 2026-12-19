@@ -14,6 +14,11 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  resolve: {
+    alias: {
+      '@design-system': path.resolve(__dirname, '../../design-system'),
+    },
+  },
   build: {
     rollupOptions: {
       output: {
@@ -28,5 +33,8 @@ export default defineConfig({
   server: {
     port: 3000,
     open: true,
+    fs: {
+      allow: ['../..'],
+    },
   },
 });

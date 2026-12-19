@@ -76,7 +76,7 @@ app.use('/api/v1/admin', adminRoutes);                      // Slide 3 & 4 (Admi
 app.use('/api/v1/patients', patientRoutes);                 // Slide 5 (Bệnh nhân & Hồ sơ bệnh án)
 app.use('/api/v1/patient-mgmt', patientRoutes);             // Alias tương thích Bruno của drmayday-system
 mountPatientFlowRoutes(app);                                // Toàn bộ quy trình Backend Bệnh nhân (Slides 1,2,5,6,7,8,9,11)
-app.use('/api/v1/doctor', doctorRoutes);                    // Slide 5 (docpat01, docpat02: Bác sĩ tìm kiếm & tạo bệnh nhân)
+app.use('/api/v1/doctor', doctorRoutes);                    // Slide 5 (docpat01, docpat02: Bác sĩ tìm kiếm, quản trị viên tạo bệnh nhân)
 app.use('/api/doctor', doctorRoutes);                       // Tương thích đường dẫn /api/doctor
 app.use('/api/v1/medical_records', medicalRecordsRoutes);   // Slide 5 (fallback routes của backendbacsi)
 app.use('/api/medical_records', medicalRecordsRoutes);      // Tương thích đường dẫn /api/medical_records

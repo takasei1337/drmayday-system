@@ -1,8 +1,50 @@
+import { PrescriptionSummary } from "./ClinicalSummary";
+import "./clinical.css";
+import { Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
+import { belongsToRecord } from "../../components/common/recordScope";
+import RecordTabs from "../../components/common/RecordTabs";
+import LoadState from "../../components/common/LoadState";
+import { returnPath, withSource } from "../../utils/navigation";
+import { useList } from "../../hooks/useList";
+import { getStoredUser } from "../../services/apiClient";
 import { useState, useEffect, useCallback } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { TriangleAlert } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
-import apiClient from "../../services/apiClient";
-import { TabBar, Button, StatusBadge } from "../../components/ui";
+import Pagination from "../../components/ui/Pagination";
+import {
+  doctorService,
+  isForbiddenError,
+  isNotFoundError,
+  medicalRecordService,
+  patientTrackingService,
+} from "../../services";
+import {
+  FilterPanel,
+  Select,
+  TableHeader,
+  Button,
+  StatusBadge,
+  getMedicalRecordStatusMeta,
+  getClinicalTypeMeta,
+  Modal,
+  ExpandableSearchForm,
+  TruncatedText,
+  TableSkeleton,
+  DetailSkeleton,
+  EmptyState,
+  ConfirmDialog,
+  TableActionMenu,
+} from "../../components/ui";
+import { filterAndRankEndToEnd } from "../../utils/searchUtils";
+import { UAS7_BANDS, getUas7Band } from "../../utils/uas7";
+import {
+  CLINICAL_TYPE_FILTER_OPTIONS,
+  normalizeClinicalType,
+  normalizeGender,
+} from "../../utils/filterUtils";
+
+const rxScoreBands = [...UAS7_BANDS].reverse().concat(getUas7Band(null));
 
 function computeAge(dob) {
   if (!dob) return "—";
@@ -13,29 +55,40 @@ function computeAge(dob) {
 
 export default function DoctorPrescription() {
   const navigate = useNavigate();
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [saved,setSaved] = useState({diagnosis:"",notes:""});
+  const { params:searchParams, page:currentPage, limit:pageSize, setPage:setCurrentPage, setLimit:setPageSize, change } = useList();
+  const from = returnPath(searchParams.get("from"), "doctor");
+  const statusFilter = searchParams.get("status") || "all";
+  const genderFilter = searchParams.get("gender") || "all";
+  const typeFilter = searchParams.get("type") || "all";
+  const uasFilter = searchParams.get("uas") || "all";
+  const [filterDraft, setFilterDraft] = useState(null);
+  const activeFilterCount =
+    Number(statusFilter !== "all") +
+    Number(genderFilter !== "all") +
+    Number(typeFilter !== "all") +
+    Number(uasFilter !== "all");
+  const searchQuery = searchParams.get("q") || "";
+  const setSearchQuery = q => change({q},true);
+  const [listError,setListError] = useState(null);
   const urlRecordId = searchParams.get("recordId");
 
   const [queueRecords, setQueueRecords] = useState([]);
+  const [directRecord, setDirectRecord] = useState(null);
+  const [directRecordLoading, setDirectRecordLoading] = useState(Boolean(urlRecordId));
+  const [directRecordError, setDirectRecordError] = useState(null);
   const [selectedId, setSelectedId] = useState(urlRecordId || null);
   const [loading, setLoading] = useState(true);
   const [savingRx, setSavingRx] = useState(false);
   const [completing, setCompleting] = useState(false);
+  const [confirmComplete, setConfirmComplete] = useState(false);
 
-  // Bộ lọc danh sách
-  const [statusFilter, setStatusFilter] = useState("all");
-  const [searchQuery, setSearchQuery] = useState("");
-
-  const [activeTab, setActiveTab] = useState("examination"); // 'examination' | 'history'
+  const [missingDiagnosis, setMissingDiagnosis] = useState(false);
   const [diagnosis, setDiagnosis] = useState("");
-  const [clinicalType, setClinicalType] = useState("chronic");
-  const [doctorNotes, setDoctorNotes] = useState(
-    "Bệnh nhân đáp ứng một phần với kháng histamine liều chuẩn. Cần theo dõi nhật ký UAS7 hàng ngày và tuân thủ phác đồ EAACI/GA2LEN."
-  );
+  const [doctorNotes, setDoctorNotes] = useState("");
 
   const [prescriptions, setPrescriptions] = useState([]);
   const [rxSavedOnce, setRxSavedOnce] = useState(false);
-  const [pastRecords, setPastRecords] = useState([]);
   const [latestUct, setLatestUct] = useState(null);
 
   const [newDrug, setNewDrug] = useState({
@@ -46,139 +99,140 @@ export default function DoctorPrescription() {
   });
   const [showAddDrug, setShowAddDrug] = useState(false);
 
-  const loadQueue = useCallback(async () => {
+  const loadDirectRecord = useCallback(async (targetId, listSnapshot = [], signal = null) => {
+    if (!targetId) {
+      setDirectRecord(null);
+      setDirectRecordError(null);
+      setDirectRecordLoading(false);
+      return;
+    }
+    setDirectRecordLoading(true);
+    setDirectRecordError(null);
+    const queueMatched =
+      listSnapshot.find((r) => String(r.medical_record_id) === String(targetId)) || null;
+    try {
+      const hydrated = await doctorService.getHydratedRecordById(targetId, queueMatched, {
+        silent: true,
+        signal,
+      });
+      if (signal?.aborted) return;
+      setDirectRecord(hydrated);
+    } catch (err) {
+      if (err?.code === "ERR_CANCELED" || signal?.aborted) return;
+      setDirectRecord(null);
+      if (isNotFoundError(err)) {
+        setDirectRecordError({
+          kind: "not_found",
+          message: err.message || `Không tìm thấy hồ sơ bệnh án #${targetId}.`,
+        });
+      } else if (isForbiddenError(err)) {
+        setDirectRecordError({
+          kind: "forbidden",
+          message: err.message || "Bạn không có quyền truy cập hồ sơ bệnh án này.",
+        });
+      } else {
+        setDirectRecordError({
+          kind: "error",
+          message: err.message || "Không thể tải chi tiết hồ sơ bệnh án.",
+        });
+      }
+    } finally {
+      if (!signal?.aborted) setDirectRecordLoading(false);
+    }
+  }, []);
+
+  const loadQueue = useCallback(async (signal = null) => {
     setLoading(true);
     try {
-      const res = await apiClient.get("/doctor/queue?status=all&include_completed=true");
-      const list = Array.isArray(res.data) ? res.data : res.data?.items || [];
+      const list = await doctorService.getQueue(
+        { status: "all", include_completed: "true" },
+        { signal }
+      );
+      if (signal?.aborted) return [];
       setQueueRecords(list);
-
-      const targetId = searchParams.get("recordId");
-      if (targetId) {
-        const matched = list.find((r) => String(r.medical_record_id) === String(targetId));
-        if (matched) {
-          setSelectedId(String(matched.medical_record_id));
-        }
-      }
+      return list;
     } catch (err) {
-      toast.error(err.message || "Không thể tải danh sách bệnh án");
+      if (err?.code !== "ERR_CANCELED" && !signal?.aborted) {
+        if (!urlRecordId) setListError(err);
+      }
+      return [];
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
-  }, [searchParams]);
+  }, []);
 
   useEffect(() => {
-    loadQueue();
-  }, [loadQueue]);
+    const controller = new AbortController();
+    let mounted = true;
 
-  const handleSelectRecord = (id) => {
-    setSelectedId(String(id));
-    setSearchParams({ recordId: String(id) });
-  };
+    async function init() {
+      const list = await loadQueue(controller.signal);
+      if (!mounted || controller.signal.aborted) return;
+      if (urlRecordId) {
+        setSelectedId(String(urlRecordId));
+        await loadDirectRecord(urlRecordId, list, controller.signal);
+      } else {
+        setSelectedId(null);
+        setDirectRecord(null);
+        setDirectRecordError(null);
+        setDirectRecordLoading(false);
+      }
+    }
 
-  const handleBackToList = () => {
-    setSelectedId(null);
-    setSearchParams({});
-  };
+    init();
+    return () => {
+      mounted = false;
+      controller.abort();
+    };
+  }, [urlRecordId, loadQueue, loadDirectRecord]);
 
-  const record = selectedId
+  const handleSelectRecord = id => navigate(withSource(window.location.pathname + "?recordId=" + id));
+  const handleBackToList = () => navigate(from);
+
+  const queueMatch = selectedId
     ? queueRecords.find((r) => String(r.medical_record_id) === String(selectedId)) || null
     : null;
+  const record = directRecord && (!selectedId || String(directRecord.medical_record_id) === String(selectedId))
+    ? { ...(queueMatch || {}), ...directRecord }
+    : null;
+  const canEdit = directRecord?.status === "in_progress" && Boolean(directRecord.assigned_doctor_id)
+    && Number(directRecord.assigned_doctor_id) === Number(getStoredUser().user_id);
 
-  // Load record details, prescriptions, and patient history whenever active record changes
+  // Existing prescriptions are read only in History. A new order always starts empty.
   useEffect(() => {
     if (!record) return;
 
-    setDiagnosis(
-      record.diagnosis ||
-        (record.clinical_type === "chronic" || record.loai_benh_an === "MAN"
-          ? "Mày đay mạn tính tự phát (CSU)"
-          : "Mày đay cấp tính")
-    );
-    setClinicalType(
-      record.clinical_type === "acute" || record.loai_benh_an === "CAP" ? "acute" : "chronic"
-    );
-
-    let cancelled = false;
-
-    async function loadClinicalDetails() {
-      try {
-        const [rxRes, histRes, uctRes] = await Promise.all([
-          apiClient.get(`/prescriptions/${record.medical_record_id}`).catch(() => ({ data: [] })),
-          apiClient
-            .get(`/doctor/patients/${record.patient_id}/history`)
-            .catch(() => ({ data: [] })),
-          apiClient
-            .get("/clinical-surveys/uct", {
-              params: { patient_id: record.patient_id },
-              silent: true,
-            })
-            .catch(() => ({ data: [] })),
-        ]);
-
-        if (cancelled) return;
-        const uctList = Array.isArray(uctRes.data) ? uctRes.data : [];
-        setLatestUct(uctList[0] || null);
-
-        const rxHeaders = Array.isArray(rxRes.data) ? rxRes.data : [];
-        const flatItems = [];
-        for (const header of rxHeaders) {
-          if (header.notes) {
-            setDoctorNotes(header.notes);
-          }
-          const items = Array.isArray(header.items) ? header.items : [];
-          for (const it of items) {
-            flatItems.push({
-              drug_name: it.ten_thuoc || it.ten_thuoc_bo_sung || "Thuốc điều trị",
-              dosage: it.lieu_dung || "Theo chỉ dẫn bác sĩ",
-              quantity: it.thoi_gian_dung || "14 ngày",
-              instructions: header.notes || "Uống sau ăn theo đơn",
-            });
-          }
-        }
-
-        if (flatItems.length > 0) {
-          setPrescriptions(flatItems);
-          setRxSavedOnce(true);
-        } else {
-          setPrescriptions([]);
-          setRxSavedOnce(false);
-        }
-
-        const rawHistory = Array.isArray(histRes.data) ? histRes.data : [];
-        setPastRecords(rawHistory);
-      } catch {
-        // Ignore non-fatal fetch errors
-      }
-    }
-
-    loadClinicalDetails();
-    return () => {
-      cancelled = true;
-    };
+    setSaved({diagnosis:record.diagnosis || "",notes:record.doctor_notes || ""});
+    setDiagnosis(record.diagnosis || "");
+    setLatestUct(null);
+    setDoctorNotes(record.doctor_notes || "");
+    const controller = new AbortController();
+    patientTrackingService
+      .getUctSurveys(
+        { patient_id: record.patient_id, medical_record_id: record.medical_record_id },
+        { signal: controller.signal, silent: true }
+      )
+      .then((rows) => {
+        if (controller.signal.aborted) return;
+        const scoped = (Array.isArray(rows) ? rows : []).filter(
+          (x) => belongsToRecord(x, record.medical_record_id)
+        );
+        setLatestUct(scoped[0] || null);
+      })
+      .catch(() => {});
+    return () => controller.abort();
   }, [record?.medical_record_id, record?.patient_id]);
-
-  const handleAcceptRecord = async () => {
-    if (!record) return;
-    try {
-      await apiClient.post(`/doctor/medical-records/${record.medical_record_id}/accept`);
-      toast.success(`Đã tiếp nhận bệnh án ${record.record_code}`);
-      await loadQueue();
-    } catch (err) {
-      toast.error(err.message || "Không thể tiếp nhận bệnh án");
-    }
-  };
 
   const handleAddDrug = (e) => {
     e.preventDefault();
-    if (!newDrug.name.trim()) return;
+    if (!newDrug.name.trim() || !newDrug.dosage.trim() || !newDrug.quantity.trim()) return toast.error("Nhập tên thuốc, liều dùng và thời gian.");
     setPrescriptions([
       ...prescriptions,
       {
         drug_name: newDrug.name.trim(),
-        dosage: newDrug.dosage.trim() || "Theo chỉ dẫn",
-        quantity: newDrug.quantity.trim() || "14 ngày",
-        instructions: newDrug.instructions.trim() || "Uống sau ăn",
+        dosage: newDrug.dosage.trim(),
+        quantity: newDrug.quantity.trim(),
+        instructions: newDrug.instructions.trim(),
       },
     ]);
     setRxSavedOnce(false);
@@ -192,121 +246,123 @@ export default function DoctorPrescription() {
     setRxSavedOnce(false);
   };
 
-  const handleSavePrescription = async () => {
-    if (!record) return;
-    if (record.status === "completed") {
-      toast.error("Bệnh án này đã chốt, không thể chỉnh sửa đơn thuốc.");
-      return;
-    }
-    if (prescriptions.length === 0) {
-      toast.error("Vui lòng thêm ít nhất 1 thuốc vào đơn điện tử.");
-      return;
-    }
+  const persistPrescription = async () => {
+    await doctorService.createPrescription(record.medical_record_id, {
+      treatment_note: doctorNotes.trim(),
+      items: prescriptions.map(p => ({
+        drug_name:p.drug_name,
+        dosage:p.instructions ? p.dosage + " — " + p.instructions : p.dosage,
+        duration:p.quantity,
+      })),
+    });
+    setRxSavedOnce(true);
+  };
 
+  function validateDiagnosis() {
+    if (diagnosis.trim()) return true;
+    setMissingDiagnosis(true);
+    document.getElementById("rx-diagnosis")?.focus();
+    return false;
+  }
+
+  const handleSavePrescription = async () => {
+    if (!canEdit || savingRx || rxSavedOnce) return;
+    if (!validateDiagnosis()) return;
     setSavingRx(true);
     try {
-      if (record.status === "pending") {
-        await apiClient.post(`/doctor/medical-records/${record.medical_record_id}/accept`);
-      }
-
-      const finalDiagnosis = diagnosis.trim() || "Mày đay mạn tính tự phát (CSU)";
-      await Promise.all([
-        apiClient.post(`/doctor/medical-records/${record.medical_record_id}/prescriptions`, {
-          diagnosis: finalDiagnosis,
-          treatment_note: doctorNotes.trim(),
-          items: prescriptions.map((p) => ({
-            drug_name: p.drug_name,
-            dosage: p.dosage,
-            duration: p.quantity || "14 ngày",
-          })),
-        }),
-        apiClient
-          .put(
-            `/medical_records/${record.medical_record_id}`,
-            {
-              chan_doan_ban_dau_phong_kham: finalDiagnosis,
-              doctor_conclusion: finalDiagnosis,
-              instructions: finalDiagnosis,
-            },
-            { silent: true }
-          )
-          .catch(() => null),
-      ]);
-
-      setRxSavedOnce(true);
-      toast.success("Đã lưu đơn thuốc điện tử vào hệ thống!");
-      await loadQueue();
-    } catch (err) {
-      toast.error(err.message || "Không thể lưu đơn thuốc");
-    } finally {
-      setSavingRx(false);
-    }
+      await doctorService.checkOwnership(record.medical_record_id);
+      await medicalRecordService.updateRecord(record.medical_record_id, {
+        chan_doan_ban_dau_phong_kham: diagnosis.trim(),
+        doctor_conclusion: diagnosis.trim(),
+        doctor_notes: doctorNotes.trim() || undefined,
+      });
+      setSaved({diagnosis,notes:doctorNotes});
+      if (prescriptions.length) {
+        try {
+          await persistPrescription();
+          toast.success("Đã lưu đơn thuốc.");
+        } catch {
+          toast.error("Đã lưu kết luận. Chưa xác nhận được đơn thuốc, hãy kiểm tra Lịch sử trước khi gửi lại.");
+        }
+      } else toast.success("Đã lưu kết luận vào bệnh án đang điều trị.");
+    } catch (error) {
+      toast.error(error.message || "Không thể lưu đơn thuốc.");
+    } finally { setSavingRx(false); }
   };
 
   const handleCompleteRecord = async () => {
-    if (!record) return;
-    if (record.status === "completed") {
-      toast("Bệnh án này đã được chốt trước đó.");
-      return;
-    }
-    if (!diagnosis.trim()) {
-      toast.error("Vui lòng nhập kết luận chẩn đoán trước khi chốt bệnh án.");
-      return;
-    }
-
+    if (!canEdit || completing || savingRx || !diagnosis.trim()) return;
     setCompleting(true);
     try {
-      if (record.status === "pending") {
-        await apiClient.post(`/doctor/medical-records/${record.medical_record_id}/accept`);
-      }
-
-      if (prescriptions.length > 0 && !rxSavedOnce) {
-        await apiClient.post(`/doctor/medical-records/${record.medical_record_id}/prescriptions`, {
-          diagnosis: diagnosis.trim(),
-          treatment_note: doctorNotes.trim(),
-          items: prescriptions.map((p) => ({
-            drug_name: p.drug_name,
-            dosage: p.dosage,
-            duration: p.quantity || "14 ngày",
-          })),
-        });
-      }
-
-      await apiClient.post(`/doctor/medical-records/${record.medical_record_id}/complete`, {
-        diagnosis: diagnosis.trim(),
-        summary: doctorNotes.trim(),
-        instructions: doctorNotes.trim(),
-        plan:
-          clinicalType === "chronic"
-            ? "Theo dõi UAS7 hàng ngày và tái khám sau 4 tuần"
-            : "Theo dõi đáp ứng kháng Histamine H1 và tái khám khi cần",
+      await doctorService.checkOwnership(record.medical_record_id);
+      if (prescriptions.length && !rxSavedOnce) await persistPrescription();
+      await doctorService.completeRecord(record.medical_record_id, {
+        doctor_conclusion: diagnosis.trim(),
+        doctor_notes: doctorNotes.trim() || undefined,
       });
-
-      toast.success(`Đã hoàn tất khám và chốt bệnh án điện tử cho ${record.patient_name}!`);
-      navigate("/doctor");
-    } catch (err) {
-      toast.error(err.message || "Không thể chốt bệnh án");
-    } finally {
-      setCompleting(false);
-    }
+      toast.success("Đã chốt bệnh án " + record.record_code);
+      navigate(from);
+    } catch (error) {
+      toast.error(error.message || "Không thể đóng bệnh án.");
+    } finally { setCompleting(false); }
   };
 
-  const filteredRecords = queueRecords.filter((r) => {
-    const matchStatus =
-      statusFilter === "all" ||
-      (statusFilter === "in_progress" && r.status === "in_progress") ||
-      (statusFilter === "pending" && r.status === "pending") ||
-      (statusFilter === "completed" && r.status === "completed");
+  const statusScoped = queueRecords.filter(
+    (r) =>
+      (statusFilter === "all" || r.status === statusFilter) &&
+      (genderFilter === "all" ||
+        normalizeGender(r.raw_gender || r.gender) === genderFilter) &&
+      (typeFilter === "all" ||
+        normalizeClinicalType(r.clinical_type || r.loai_benh_an) ===
+          typeFilter) &&
+      (uasFilter === "all" || getUas7Band(r.uas7_total).key === uasFilter),
+  );
+  const filteredRecords = filterAndRankEndToEnd(statusScoped, searchQuery, (r) => [
+    r.record_code,
+    r.medical_record_id,
+    r.patient_name,
+    r.phone,
+    r.diagnosis,
+  ]);
+  const paginatedRecords = filteredRecords.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
+  );
 
-    const query = searchQuery.trim().toLowerCase();
-    const matchQuery =
-      !query ||
-      (r.patient_name && r.patient_name.toLowerCase().includes(query)) ||
-      (r.record_code && r.record_code.toLowerCase().includes(query)) ||
-      (r.phone && r.phone.includes(query));
 
-    return matchStatus && matchQuery;
-  });
+
+  if (!urlRecordId && listError) return <LoadState error={listError} retry={() => window.location.reload()} />;
+  if (urlRecordId && directRecordLoading && !record) {
+    return <DetailSkeleton />;
+  }
+
+  if (urlRecordId && directRecordError && !record) {
+    return (
+      <div className="ds-card p-8 text-center space-y-4 max-w-xl mx-auto">
+        <TriangleAlert size={24} aria-hidden="true" />
+        <div className="space-y-1">
+          <h2 className="text-base font-bold text-gray-900">
+            {directRecordError.kind === "not_found"
+              ? "Không tìm thấy hồ sơ bệnh án"
+              : directRecordError.kind === "forbidden"
+              ? "Không có quyền truy cập hồ sơ"
+              : "Lỗi tải hồ sơ bệnh án"}
+          </h2>
+          <p className="text-xs text-gray-600">{directRecordError.message}</p>
+        </div>
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="secondary" size="sm" onClick={handleBackToList}>
+            Quay lại danh sách
+          </Button>
+          {directRecordError.kind === "error" && (
+            <Button variant="primary" size="sm" onClick={() => loadDirectRecord(urlRecordId, queueRecords)}>
+              Thử lại
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -316,381 +372,317 @@ export default function DoctorPrescription() {
           <div className="base-hero">
             <div className="base-hero-content">
               <div>
-                <h1 className="base-hero-title">Danh Sách Hồ Sơ Khám &amp; Kê Đơn</h1>
-              </div>
-              <div className="base-hero-actions">
-                <Link to="/doctor" className="base-btn-hero-primary">
-                  <span className="isax icon-clock text-sm"></span>
-                  <span>Hàng Đợi Tiếp Nhận</span>
-                </Link>
+                <h1 className="base-hero-title">Khám và đơn thuốc</h1>
               </div>
             </div>
           </div>
 
           {/* Bộ lọc & Tìm kiếm */}
-          <div className="bg-white p-4 rounded-lg border border-[var(--base-border-opaque)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-            <TabBar
-              tabs={[
-                { id: "all", label: "Tất cả", icon: "document-text" },
-                { id: "pending", label: "Chờ khám", icon: "clock" },
-                { id: "in_progress", label: "Đang khám", icon: "health" },
-                { id: "completed", label: "Đã khám", icon: "tick-circle" },
-              ]}
-              activeTab={statusFilter}
-              onChange={setStatusFilter}
-              variant="underline"
+          <div className="ds-card">
+          <TableHeader title="Danh sách hồ sơ">
+            <ExpandableSearchForm
+              value={searchQuery}
+              onChange={setSearchQuery}
+              onSubmit={setSearchQuery}
+              historyScope="doctor_prescriptions"
+              placeholder="Mã hồ sơ, tên, SĐT"
+              ariaLabel="Tìm hồ sơ khám và kê đơn"
             />
-
-            <div className="relative w-full lg:w-64">
-              <span className="isax icon-search-normal-1 text-xs absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></span>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm mã hồ sơ, tên bệnh nhân, SĐT..."
-                style={{ paddingLeft: 36 }}
-                className="base-input !pl-9 text-xs w-full"
+            <FilterPanel
+              open={Boolean(filterDraft)}
+              activeCount={activeFilterCount}
+              onOpen={() =>
+                setFilterDraft({
+                  status: statusFilter,
+                  gender: genderFilter,
+                  type: typeFilter,
+                  uas: uasFilter,
+                })
+              }
+              onCancel={() => setFilterDraft(null)}
+              onReset={() =>
+                setFilterDraft({
+                  status: "all",
+                  gender: "all",
+                  type: "all",
+                  uas: "all",
+                })
+              }
+              onApply={() => {
+                change({
+                  status: filterDraft.status === "all" ? "" : filterDraft.status,
+                  gender: filterDraft.gender === "all" ? "" : filterDraft.gender,
+                  type: filterDraft.type === "all" ? "" : filterDraft.type,
+                  uas: filterDraft.uas === "all" ? "" : filterDraft.uas,
+                });
+                setFilterDraft(null);
+              }}
+            >
+              <Select
+                label="Trạng thái hồ sơ"
+                value={filterDraft?.status ?? statusFilter}
+                onChange={(e) =>
+                  setFilterDraft({ ...filterDraft, status: e.target.value })
+                }
+                options={[
+                  { value: "all", label: "Tất cả" },
+                  { value: "pending", label: "Chờ tiếp nhận" },
+                  { value: "in_progress", label: "Đang phụ trách" },
+                  { value: "completed", label: "Hoàn thành" },
+                  { value: "draft", label: "Bản nháp" },
+                  { value: "cancelled", label: "Đã hủy" },
+                ]}
               />
-            </div>
-          </div>
+              <Select
+                label="Giới tính"
+                value={filterDraft?.gender ?? genderFilter}
+                onChange={(e) =>
+                  setFilterDraft({ ...filterDraft, gender: e.target.value })
+                }
+                options={[
+                  { value: "all", label: "Tất cả" },
+                  { value: "female", label: "Nữ" },
+                  { value: "male", label: "Nam" },
+                ]}
+              />
+              <Select
+                label="Thể mày đay"
+                value={filterDraft?.type ?? typeFilter}
+                onChange={(e) =>
+                  setFilterDraft({ ...filterDraft, type: e.target.value })
+                }
+                options={CLINICAL_TYPE_FILTER_OPTIONS}
+              />
+              <Select
+                label="Mức độ UAS7"
+                value={filterDraft?.uas ?? uasFilter}
+                onChange={(e) =>
+                  setFilterDraft({ ...filterDraft, uas: e.target.value })
+                }
+                options={[
+                  { value: "all", label: "Tất cả mức độ" },
+                  ...rxScoreBands.map((b) => ({
+                    value: b.key,
+                    label:
+                      b.key === "unrecorded"
+                        ? b.label
+                        : `${b.label} (${b.rangeLabel})`,
+                  })),
+                ]}
+              />
+            </FilterPanel>
+            {activeFilterCount > 0 && (
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  change({ status: "", gender: "", type: "", uas: "" })
+                }
+              >
+                Xóa bộ lọc
+              </Button>
+            )}
+          </TableHeader>
 
           {/* Bảng danh sách */}
           {loading ? (
-            <div className="base-card p-8 text-center text-xs text-gray-500 rounded-lg">
-              Đang tải danh sách hồ sơ khám...
-            </div>
+            <TableSkeleton rows={5} cols={7} />
           ) : filteredRecords.length === 0 ? (
-            <div className="base-card p-12 text-center rounded-lg">
-              <span className="isax icon-document-text text-3xl text-gray-400 block mb-2"></span>
-              <p className="text-xs font-bold text-gray-700">Không tìm thấy hồ sơ bệnh án phù hợp</p>
+            <div className="ds-card p-6">
+              <EmptyState
+                icon="document-text"
+                title="Không tìm thấy hồ sơ bệnh án phù hợp"
+                description="Thử thay đổi bộ lọc trạng thái hoặc xóa từ khóa tìm kiếm."
+              />
             </div>
           ) : (
-            <div className="base-card rounded-lg overflow-hidden">
+            <div>
               <div className="overflow-x-auto base-table-container">
-                <table className="base-table w-full">
+                <table className="base-table w-full min-w-[980px]">
                   <thead>
                     <tr>
-                      <th className="hidden md:table-cell whitespace-nowrap">Mã hồ sơ</th>
+                      <th className="whitespace-nowrap">Mã hồ sơ</th>
                       <th className="whitespace-nowrap">Bệnh nhân</th>
-                      <th className="hidden lg:table-cell whitespace-nowrap">Số điện thoại</th>
-                      <th className="hidden xl:table-cell whitespace-nowrap">Giới tính</th>
-                      <th className="hidden md:table-cell whitespace-nowrap">Thể mày đay</th>
+                      <th className="whitespace-nowrap">Số điện thoại</th>
+                      <th className="whitespace-nowrap">Giới tính</th>
+                      <th className="whitespace-nowrap">Thể mày đay</th>
                       <th className="whitespace-nowrap">UAS7 tuần</th>
                       <th className="whitespace-nowrap">Trạng thái</th>
-                      <th className="text-right whitespace-nowrap sticky-action-col">Thao tác</th>
+                      <th className="text-right w-[68px] whitespace-nowrap sticky-action-col"><span className="sr-only">Thao tác</span></th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredRecords.map((r) => (
-                      <tr key={r.medical_record_id}>
-                        <td className="hidden md:table-cell font-mono font-bold text-xs text-[var(--base-brand-navy)] whitespace-nowrap">
-                          {r.record_code}
-                        </td>
-                        <td className="font-bold text-xs text-gray-900 whitespace-nowrap">
-                          <div>{r.patient_name}</div>
-                          <div className="md:hidden font-mono text-[11px] font-medium text-slate-500">{r.record_code}</div>
-                        </td>
-                        <td className="hidden lg:table-cell text-xs text-gray-600 font-mono whitespace-nowrap">
-                          {r.phone || "—"}
-                        </td>
-                        <td className="hidden xl:table-cell text-xs text-gray-700 whitespace-nowrap">
-                          {["female", "nu", "nữ"].includes(String(r.raw_gender || r.gender || "").toLowerCase()) ? "Nữ" : "Nam"}
-                        </td>
-                        <td className="hidden md:table-cell whitespace-nowrap">
-                          <span
-                            className={`base-tag text-xs font-bold ${
-                              r.clinical_type === "chronic" || r.loai_benh_an === "MAN"
-                                ? "base-tag-info"
-                                : "base-tag-warning"
-                            }`}
-                          >
-                            {r.clinical_type === "chronic" || r.loai_benh_an === "MAN"
-                              ? "Mạn tính"
-                              : "Cấp tính"}
-                          </span>
-                        </td>
-                        <td className="font-mono font-bold text-xs text-gray-800 whitespace-nowrap">
-                          {r.uas7_total !== undefined && r.uas7_total !== null
-                            ? `${r.uas7_total} / 42`
-                            : "—"}
-                        </td>
-                        <td className="whitespace-nowrap">
-                          <StatusBadge
-                            variant={
-                              r.status === "completed"
-                                ? "completed"
-                                : r.status === "in_progress"
-                                ? "in_progress"
-                                : "pending"
-                            }
-                            label={
-                              r.status === "completed"
-                                ? "Đã khám"
-                                : r.status === "in_progress"
-                                ? "Đang khám"
-                                : "Chờ khám"
-                            }
-                            dot
-                          />
-                        </td>
-                        <td className="text-right sticky-action-col">
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            tableAction
-                            leadingIcon="health"
-                            onClick={() => handleSelectRecord(r.medical_record_id)}
-                          >
-                            Vào khám &amp; kê đơn
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
+                    {paginatedRecords.map((r) => {
+                      const cMeta = getClinicalTypeMeta(r.clinical_type || r.loai_benh_an);
+                      const sMeta = getMedicalRecordStatusMeta(r.status, { doctor: true });
+                      return (
+                        <tr
+                          key={r.medical_record_id}
+                          onClick={() => handleSelectRecord(r.medical_record_id)}
+                          className="hover:bg-[#F5F8FD] cursor-pointer ds-transition"
+                        >
+                          <td data-field="Mã hồ sơ" className="base-mono font-semibold text-sm text-[var(--dm-accent)] whitespace-nowrap">
+                            <button className="font-semibold underline underline-offset-4 cursor-pointer min-h-11 inline-flex items-center" type="button"
+                              aria-label={`Mở ${r.record_code}`}
+                              onClick={event => { event.stopPropagation(); handleSelectRecord(r.medical_record_id); }}>
+                              {r.record_code}
+                            </button>
+                          </td>
+                          <td data-field="Bệnh nhân" className="font-semibold text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                            <TruncatedText text={r.patient_name} maxWidthClass="max-w-[190px]" />
+                          </td>
+                          <td data-field="Số điện thoại" className="text-sm text-[var(--v2-ink)] base-mono whitespace-nowrap">
+                            {r.phone || "—"}
+                          </td>
+                          <td data-field="Giới tính" className="text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                            {["female", "nu", "nữ"].includes(String(r.raw_gender || r.gender || "").toLowerCase()) ? "Nữ" : ["male", "nam"].includes(String(r.raw_gender || r.gender || "").toLowerCase()) ? "Nam" : "—"}
+                          </td>
+                          <td data-field="Thể mày đay" className="whitespace-nowrap">
+                            <StatusBadge variant={cMeta.variant} label={cMeta.label} />
+                          </td>
+                          <td data-field="UAS7 tuần" className="base-mono font-semibold text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                            {r.uas7_total !== undefined && r.uas7_total !== null
+                              ? `${r.uas7_total} / 42`
+                              : "—"}
+                          </td>
+                          <td data-field="Trạng thái" className="whitespace-nowrap">
+                            <StatusBadge variant={sMeta.variant} label={sMeta.label} dot />
+                          </td>
+                          <td data-field="Thao tác" className="text-right whitespace-nowrap sticky-action-col">
+                            <TableActionMenu
+                              title={`Thao tác hồ sơ ${r.record_code}`}
+                              items={[
+                                {
+                                  label: "Khám và đơn thuốc",
+                                  icon: "health",
+                                  onClick: () => handleSelectRecord(r.medical_record_id),
+                                },
+                                {
+                                  label: "Xét nghiệm cận lâm sàng",
+                                  icon: "clipboard-text",
+                                  onClick: () =>
+                                    navigate(withSource(`/doctor/lab-requests?recordId=${r.medical_record_id}`)),
+                                },
+                                {
+                                  label: "Đối chiếu ảnh tổn thương",
+                                  icon: "camera",
+                                  onClick: () =>
+                                    navigate(withSource(`/doctor/lesions?recordId=${r.medical_record_id}`)),
+                                },
+                              ]}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
+              <Pagination
+                totalItems={filteredRecords.length}
+                pageSize={pageSize}
+                currentPage={currentPage}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={setPageSize}
+              />
             </div>
           )}
+          </div>
         </div>
       ) : (
         /* 2. MÀN HÌNH CHI TIẾT (KHI ĐÃ CHỌN HỒ SƠ) */
-        <div className="space-y-6">
-          <div className="base-hero">
-            <div className="base-hero-content">
-              <div>
-                <h1 className="base-hero-title">Khám &amp; Kê Đơn: {record.patient_name}</h1>
-              </div>
-              <div className="base-hero-actions">
-                <Link
-                  to={`/doctor/lab-requests?recordId=${record.medical_record_id}`}
-                  className="base-btn-hero-primary"
-                >
-                  <span className="isax icon-flask text-sm"></span>
-                  <span>Chỉ Định Xét Nghiệm</span>
-                </Link>
-                <button
-                  type="button"
-                  onClick={handleBackToList}
-                  className="base-btn-hero-primary cursor-pointer flex items-center gap-1.5"
-                >
-                  <span className="isax icon-arrow-left-2 text-sm"></span>
-                  <span>Danh Sách Hồ Sơ</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="base-card p-5 space-y-4 rounded-lg">
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <div className="h-14 w-14 rounded-full bg-[var(--base-brand-navy)] text-white flex items-center justify-center font-bold text-xl shrink-0">
-                  {(record.patient_name || "B")[0]}
-                </div>
-                <div>
-                  <div className="flex items-center gap-3 flex-wrap">
-                    <h2 className="text-lg font-bold text-gray-900">{record.patient_name}</h2>
-                    <span className="base-tag base-tag-info font-mono text-xs font-bold">
-                      {record.record_code}
-                    </span>
-                    <span className="base-tag base-tag-info font-bold text-xs">
-                      {["female", "nu", "nữ"].includes(String(record.raw_gender || record.gender || "").toLowerCase()) ? "Nữ" : "Nam"} •{" "}
-                      {computeAge(record.date_of_birth)} tuổi
-                    </span>
-                    {latestUct && (
-                      <span
-                        className={`base-tag font-mono text-xs font-bold ${
-                          Number(latestUct.score_uct) >= 12 ? "base-tag-positive" : "base-tag-warning"
-                        }`}
-                      >
-                        UCT: {latestUct.score_uct}/16
-                      </span>
-                    )}
-                    <span
-                      className={`base-tag text-xs font-bold ${
-                        record.status === "completed"
-                          ? "base-tag-positive"
-                          : record.status === "in_progress"
-                          ? "base-tag-info"
-                          : "base-tag-warning"
-                      }`}
-                    >
-                      {record.status === "completed"
-                        ? "Đã chốt"
-                        : record.status === "in_progress"
-                        ? "Đang khám"
-                        : "Chờ khám"}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-500 mt-1 flex items-center gap-3 flex-wrap">
-                    <span>
-                      SĐT:{" "}
-                      <strong className="text-gray-800 font-mono">{record.phone || "—"}</strong>
-                    </span>
-                    <span>•</span>
-                    <span>
-                      BHYT:{" "}
-                      <strong className="text-gray-800 font-mono">
-                        {record.bhyt || "DN4010123456789"}
-                      </strong>
-                    </span>
-                    <span>•</span>
-                    <span>
-                      Phòng:{" "}
-                      <strong className="text-gray-800">
-                        {record.room_name || "Phòng Khám Chuyên Đề Mày Đay"}
-                      </strong>
-                    </span>
-                  </p>
-                </div>
-              </div>
-
-              <div className="text-right">
-                <div className="text-xs font-medium text-gray-500">
-                  Tổng UAS7 tuần
-                </div>
-                <div className="text-2xl font-bold font-mono text-[var(--base-brand-navy)]">
-                  {record.uas7_total !== undefined && record.uas7_total !== null
-                    ? record.uas7_total
-                    : 24}{" "}
-                  <span className="text-xs text-gray-400 font-normal">/ 42 điểm</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Persistent Clinical Allergy Strip */}
-            <div className="px-4 py-2.5 rounded-lg bg-[#FEE2E2] border border-[#FCA5A5] flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 text-[#991B1B] font-semibold">
-                <span className="isax-b icon-warning-2 text-base shrink-0"></span>
-                <span>
-                  Tiền sử dị ứng thuốc &amp; phản vệ:{" "}
-                  <strong>{record.allergies || "Cần đối chiếu tiền sử dị ứng NSAIDs / Kháng sinh trước khi kê đơn"}</strong>
-                </span>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-white/80 text-[#991B1B] font-bold border border-[#FCA5A5]">
-                Luôn kiểm tra trước kê đơn
-              </span>
-            </div>
-          </div>
-
-          {/* Line Tab Navigation: Examination vs Past History */}
-          <TabBar
-            tabs={[
-              { id: "examination", label: "Khám & kê đơn hiện tại", icon: "clipboard-text" },
-              { id: "history", label: "Lịch sử bệnh án cũ", icon: "archive-book", badge: pastRecords.length },
-            ]}
-            activeTab={activeTab}
-            onChange={setActiveTab}
-            variant="underline"
+        <div className="mr-detail v2-record-detail clinical-view">
+          <RecordTabs record={record} dirty={canEdit && (diagnosis !== saved.diagnosis ||
+            doctorNotes !== saved.notes || (!rxSavedOnce && prescriptions.length > 0))} />
+          <PrescriptionSummary
+            record={record}
+            age={computeAge(record.date_of_birth || record.dob)}
+            uct={latestUct?.score_uct}
           />
 
-          {/* Tab 1: Khám & Kê Đơn Hiện Tại */}
-          {activeTab === "examination" && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               {/* Left Column: Chẩn đoán & Ghi chú lâm sàng (6 cols) */}
               <div className="lg:col-span-6 space-y-6">
-                <div className="base-card p-6 space-y-5 rounded-lg">
+                <div className="ds-card p-6 space-y-5">
                   <div className="pb-3 border-b border-[var(--base-border-opaque)]">
                     <h3 className="text-sm font-bold text-gray-900">
-                      1. Chẩn đoán xác định
+                      Chẩn đoán
                     </h3>
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      Phân tầng mức độ bệnh theo hướng dẫn Bộ Y Tế &amp; EAACI/GA2LEN
-                    </p>
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1.5">
-                      Phân loại thể mày đay lâm sàng *
-                    </label>
-                    <div className="grid grid-cols-2 gap-3">
-                      <button
-                        type="button"
-                        onClick={() => setClinicalType("chronic")}
-                        className={`py-2 px-3 rounded-full border text-xs font-bold text-center transition-all cursor-pointer ${
-                          clinicalType === "chronic"
-                            ? "border-[var(--base-brand-blue)] bg-blue-50 text-[var(--base-brand-navy)]"
-                            : "border-[var(--base-border-opaque)] text-gray-600 hover:bg-gray-50"
-                        }`}
-                      >
-                        Mạn tính
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setClinicalType("acute")}
-                        className={`py-2 px-3 rounded-full border text-xs font-bold text-center transition-all cursor-pointer ${
-                          clinicalType === "acute"
-                            ? "border-[var(--base-brand-blue)] bg-blue-50 text-[var(--base-brand-navy)]"
-                            : "border-[var(--base-border-opaque)] text-gray-600 hover:bg-gray-50"
-                        }`}
-                      >
-                        Cấp tính
-                      </button>
-                    </div>
+                    <span className="text-xs font-bold text-gray-700 block mb-1.5">
+                      Thể mày đay
+                    </span>
+                    {(() => {
+                      const typeMeta = getClinicalTypeMeta(record.clinical_type || record.loai_benh_an);
+                      return (
+                        <div className="ds-surface-informational px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <StatusBadge variant={typeMeta.variant} label={typeMeta.label} />
+                          <span className="text-xs text-slate-600">
+                            Cố định theo hồ sơ tiếp nhận
+                          </span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1">
-                      Kết luận chẩn đoán bệnh án *
+                    <label htmlFor="rx-diagnosis" className="text-xs font-bold text-gray-700 block mb-1">
+                      Kết luận chẩn đoán *
                     </label>
                     <input
+                      id="rx-diagnosis"
                       type="text"
                       value={diagnosis}
-                      onChange={(e) => setDiagnosis(e.target.value)}
-                      disabled={record.status === "completed"}
-                      className="base-input text-xs font-bold text-gray-900 rounded-lg"
-                      placeholder="Nhập chẩn đoán lâm sàng..."
+                      required
+                      aria-invalid={missingDiagnosis}
+                      aria-describedby={missingDiagnosis ? "diagnosis-error" : undefined}
+                      onChange={(e) => {
+                        setDiagnosis(e.target.value);
+                        if (e.target.value.trim()) setMissingDiagnosis(false);
+                      }}
+                      disabled={!canEdit || savingRx || completing}
+                      className="base-input text-sm font-semibold text-gray-900"
+                      placeholder="Nhập chẩn đoán lâm sàng"
                     />
+                    {missingDiagnosis && <p id="diagnosis-error" className="text-sm text-red-700" role="alert">Nhập kết luận chẩn đoán để tiếp tục.</p>}
                   </div>
 
                   <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1">
-                      Chỉ dẫn điều trị &amp; Ghi chú lâm sàng
+                    <label htmlFor="rx-doctor-notes" className="text-xs font-bold text-gray-700 block mb-1">
+                      Chỉ dẫn điều trị và ghi chú lâm sàng
                     </label>
                     <textarea
+                      id="rx-doctor-notes"
                       rows={4}
                       value={doctorNotes}
                       onChange={(e) => setDoctorNotes(e.target.value)}
-                      disabled={record.status === "completed"}
-                      className="base-textarea text-xs leading-relaxed rounded-lg"
-                      placeholder="Nhập ghi chú diễn biến lâm sàng, hẹn tái khám..."
+                      disabled={!canEdit || savingRx || completing}
+                      className="base-textarea text-sm leading-relaxed"
+                      placeholder="Nhập ghi chú chung cho bệnh án..."
                     />
                   </div>
 
-                  {/* Lab Request Quick Link */}
-                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2 text-[var(--base-brand-navy)]">
-                      <span className="isax icon-flask text-base"></span>
-                      <span className="font-semibold">
-                        Chỉ định xét nghiệm IgE hoặc test da dị ứng
-                      </span>
-                    </div>
-                    <Link
-                      to={`/doctor/lab-requests?recordId=${record.medical_record_id}`}
-                      className="font-bold text-[var(--base-brand-blue)] hover:underline flex items-center gap-1"
-                    >
-                      <span>Chỉ định ngay</span>
-                      <span className="isax icon-arrow-right-1 text-xs"></span>
-                    </Link>
-                  </div>
+                  <p className="text-xs text-[var(--base-content-secondary)]">Kết luận lưu cho cả đợt điều trị. Chốt bệnh án sẽ kết thúc cả đợt.</p>
+
                 </div>
               </div>
 
               {/* Right Column: Đơn thuốc điện tử (6 cols) */}
               <div className="lg:col-span-6 space-y-6">
-                <div className="base-card p-6 space-y-4 rounded-lg">
+                <div className="ds-card p-6 space-y-4">
                   <div className="pb-3 border-b border-[var(--base-border-opaque)] flex items-center justify-between">
                     <h3 className="text-sm font-bold text-gray-900">
-                      2. Đơn thuốc điện tử
+                      Đơn thuốc điện tử
                     </h3>
-                    {record.status !== "completed" && (
+                    {canEdit && !rxSavedOnce && !savingRx && !completing && (
                       <button
                         type="button"
                         onClick={() => setShowAddDrug(true)}
                         className="base-btn base-btn-primary base-btn-sm text-xs cursor-pointer font-bold"
                       >
-                        <span className="isax icon-add text-xs"></span>
-                        <span>Thêm Thuốc</span>
+                        <Plus size={17} aria-hidden="true" />
+                        <span>Thêm thuốc</span>
                       </button>
                     )}
                   </div>
@@ -698,8 +690,8 @@ export default function DoctorPrescription() {
                   {/* Danh mục thuốc */}
                   <div className="space-y-3">
                     {prescriptions.length === 0 && (
-                      <div className="p-4 border border-dashed border-[var(--base-border-opaque)] rounded-lg text-center text-xs text-gray-400 italic">
-                        Chưa có thuốc nào trong đơn. {record.status !== "completed" ? "Bấm \"Thêm Thuốc\" để kê đơn." : ""}
+                      <div className="p-4 border border-dashed border-[var(--base-border-opaque)] rounded-lg text-center text-xs text-slate-500 italic">
+                        Chưa có thuốc trong đơn.
                       </div>
                     )}
                     {prescriptions.map((p, idx) => (
@@ -707,257 +699,169 @@ export default function DoctorPrescription() {
                         key={idx}
                         className="p-3.5 border border-[var(--base-border-opaque)] bg-[var(--base-bg-surface-alt)] rounded-lg flex items-start justify-between gap-3 text-xs"
                       >
-                        <div className="space-y-0.5">
-                          <div className="font-bold text-gray-900 flex items-center gap-2">
+                        <div className="space-y-0.5 min-w-0 [overflow-wrap:anywhere]">
+                          <div className="font-bold text-gray-900 flex flex-wrap items-center gap-2">
                             <span>
                               {idx + 1}. {p.drug_name}
                             </span>
-                            <span className="font-mono text-[var(--base-brand-blue)] font-bold">
+                            <span className="base-mono text-[var(--base-brand-blue)] font-semibold">
                               ({p.quantity})
                             </span>
                           </div>
                           <div className="text-gray-700">Liều dùng: {p.dosage}</div>
                           <div className="text-xs text-gray-500 italic">{p.instructions}</div>
                         </div>
-                        {record.status !== "completed" && (
+                        {canEdit && !rxSavedOnce && !savingRx && !completing && (
                           <button
                             type="button"
                             onClick={() => handleRemoveDrug(idx)}
-                            className="text-gray-400 hover:text-rose-600 cursor-pointer p-1 rounded-full"
+                            className="text-slate-500 hover:text-rose-600 cursor-pointer min-w-11 min-h-11 rounded-full" aria-label={`Xóa thuốc thứ ${idx + 1}`}
                             title="Xóa thuốc"
                           >
-                            <span className="isax icon-trash text-sm"></span>
+                            <Trash2 size={17} aria-hidden="true" />
                           </button>
                         )}
                       </div>
                     ))}
                   </div>
 
+                  {rxSavedOnce && <p role="status">Đã lưu đơn. Xem lại trong Lịch sử.</p>}
                   {/* Nút Lưu Đơn & Chốt Bệnh Án */}
-                  {record.status !== "completed" ? (
+                  {canEdit ? (
                     <div className="pt-4 border-t border-[var(--base-border-opaque)] grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <button
                         type="button"
-                        disabled={savingRx}
+                        disabled={savingRx || completing || rxSavedOnce}
                         onClick={handleSavePrescription}
                         className="base-btn base-btn-secondary w-full py-2.5 font-bold justify-center cursor-pointer text-xs"
                       >
-                        <span className="isax icon-document-text text-base"></span>
-                        <span>{savingRx ? "Đang lưu..." : "Lưu Đơn Thuốc"}</span>
+                        <Save size={17} aria-hidden="true" />
+                        <span>{savingRx ? "Đang lưu..." : prescriptions.length ? "Lưu đơn" : "Lưu kết luận"}</span>
                       </button>
                       <button
                         type="button"
-                        disabled={completing}
-                        onClick={handleCompleteRecord}
+                        disabled={savingRx || completing}
+                        onClick={() => {
+                          if (!validateDiagnosis()) return;
+                          setConfirmComplete(true);
+                        }}
                         className="base-btn base-btn-primary w-full py-2.5 font-bold justify-center cursor-pointer text-xs"
                       >
-                        <span className="isax icon-shield-tick text-base"></span>
+                        <ShieldCheck size={17} aria-hidden="true" />
                         <span>{completing ? "Đang chốt..." : "Chốt bệnh án"}</span>
                       </button>
                     </div>
                   ) : (
-                    <div className="p-3 bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-semibold text-center rounded-lg">
-                      Bệnh án đã hoàn tất và khóa chỉnh sửa theo quy chuẩn lưu trữ y khoa.
+                    <div className="p-3 bg-slate-50 text-xs text-slate-700 font-semibold text-center rounded-lg">
+                      Chỉ bác sĩ phụ trách được chỉnh sửa khi hồ sơ đang điều trị. Xem đơn đã kê trong Lịch sử.
                     </div>
                   )}
                 </div>
               </div>
             </div>
-          )}
-
-          {/* Tab 2: Lịch Sử Bệnh Án Cũ */}
-          {activeTab === "history" && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-gray-900">
-                  Hồ Sơ Tiền Sử &amp; Bệnh Án Các Đợt Trước
-                </h2>
-                <span className="base-tag base-tag-info text-xs font-mono">
-                  Tổng số ca: {pastRecords.length}
-                </span>
-              </div>
-
-              <div className="space-y-4">
-                {pastRecords.map((item) => {
-                  const queueMatch = queueRecords.find(
-                    (q) => String(q.medical_record_id) === String(item.medical_record_id)
-                  );
-                  const doctorName =
-                    item.assigned_doctor_name || queueMatch?.assigned_doctor_name || "Chưa phân công";
-                  const isChronic =
-                    item.loai_benh_an === "MAN" ||
-                    item.clinical_type === "chronic" ||
-                    queueMatch?.loai_benh_an === "MAN" ||
-                    queueMatch?.clinical_type === "chronic";
-                  const diagnosisText = item.diagnosis || queueMatch?.diagnosis || "Theo dõi mày đay";
-                  const statusLabel =
-                    item.status === "completed"
-                      ? "Đã chốt"
-                      : item.status === "in_progress"
-                      ? "Đang khám"
-                      : item.status === "draft"
-                      ? "Bản nháp"
-                      : item.status === "cancelled"
-                      ? "Đã hủy"
-                      : "Chờ khám";
-                  return (
-                  <div key={item.medical_record_id} className="base-card p-5 space-y-3 rounded-lg">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-3 border-b border-[var(--base-border-opaque)] gap-2">
-                      <div className="flex items-center gap-3 flex-wrap">
-                        <span className="font-mono font-bold text-sm text-[var(--base-brand-navy)]">
-                          {item.record_code}
-                        </span>
-                        <span className="text-xs text-gray-400">|</span>
-                        <span className="text-xs text-gray-600 flex items-center gap-1">
-                          <span className="isax icon-calendar text-xs"></span>
-                          <span>
-                            Ngày khám:{" "}
-                            {item.created_at
-                              ? new Date(item.created_at).toLocaleDateString("vi-VN")
-                              : "—"}
-                          </span>
-                        </span>
-                        <span className="text-xs text-gray-600">
-                          Bác sĩ:{" "}
-                          <strong>{doctorName}</strong>
-                        </span>
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <span className="base-tag base-tag-info text-xs font-bold">
-                          {isChronic ? "Mạn tính" : "Cấp tính"}
-                        </span>
-                        <span
-                          className={`base-tag text-xs font-bold ${
-                            item.status === "completed"
-                              ? "base-tag-positive"
-                              : item.status === "in_progress"
-                              ? "base-tag-info"
-                              : "base-tag-warning"
-                          }`}
-                        >
-                          {statusLabel}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                      <div>
-                        <span className="font-bold text-gray-700 block mb-1">Chẩn đoán:</span>
-                        <p className="text-gray-900 font-medium">
-                          {diagnosisText}
-                        </p>
-                      </div>
-                      <div>
-                        <span className="font-bold text-gray-700 block mb-1">
-                          Tóm tắt &amp; Hướng điều trị:
-                        </span>
-                        <p className="text-gray-600 leading-relaxed bg-gray-50 p-2.5 border border-gray-200 rounded-lg">
-                          {item.visit_summary ||
-                            item.instructions ||
-                            item.visit_plan ||
-                            "Chưa có ghi chú tóm tắt diễn biến."}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
         </div>
       )}
 
-      {/* Modal Thêm Thuốc */}
-      {showAddDrug && (
-        <div className="base-modal-backdrop">
-          <div className="base-modal-dialog max-w-md w-full rounded-lg">
-            <div className="base-modal-header">
-              <h3 className="base-modal-title">Thêm Thuốc Mới</h3>
-              <button
-                type="button"
-                onClick={() => setShowAddDrug(false)}
-                className="base-modal-close"
-              >
-                <span className="isax icon-close-circle text-lg"></span>
-              </button>
-            </div>
-
-            <form onSubmit={handleAddDrug}>
-              <div className="base-modal-body space-y-3">
-                <div>
-                  <label className="text-xs font-bold text-gray-700 block mb-1">
-                    Tên biệt dược &amp; Hàm lượng *
-                  </label>
-                  <input
-                    type="text"
-                    value={newDrug.name}
-                    onChange={(e) => setNewDrug({ ...newDrug, name: e.target.value })}
-                    placeholder="VD: Levocetirizine 5mg (Xyzal)"
-                    className="base-input text-xs rounded-lg"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-gray-700 block mb-1">
-                    Liều lượng &amp; Thời điểm uống *
-                  </label>
-                  <input
-                    type="text"
-                    value={newDrug.dosage}
-                    onChange={(e) => setNewDrug({ ...newDrug, dosage: e.target.value })}
-                    placeholder="VD: Uống 1 viên vào buổi tối sau ăn"
-                    className="base-input text-xs rounded-lg"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-gray-700 block mb-1">
-                    Thời gian / Số lượng cấp phát *
-                  </label>
-                  <input
-                    type="text"
-                    value={newDrug.quantity}
-                    onChange={(e) => setNewDrug({ ...newDrug, quantity: e.target.value })}
-                    placeholder="VD: 14 ngày (30 viên)"
-                    className="base-input text-xs font-mono rounded-lg"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-gray-700 block mb-1">
-                    Ghi chú lâm sàng cho người bệnh
-                  </label>
-                  <input
-                    type="text"
-                    value={newDrug.instructions}
-                    onChange={(e) => setNewDrug({ ...newDrug, instructions: e.target.value })}
-                    placeholder="VD: Uống đều hàng ngày, không tự ý ngưng thuốc"
-                    className="base-input text-xs rounded-lg"
-                  />
-                </div>
-              </div>
-
-              <div className="base-modal-footer">
-                <button
-                  type="button"
-                  onClick={() => setShowAddDrug(false)}
-                  className="base-btn base-btn-secondary base-btn-compact"
-                >
-                  Hủy
-                </button>
-                <button type="submit" className="base-btn base-btn-primary base-btn-compact font-bold">
-                  Thêm Vào Đơn
-                </button>
-              </div>
-            </form>
+      {/* Modal Thêm thuốc */}
+      <Modal
+        open={showAddDrug}
+        onClose={() => setShowAddDrug(false)}
+        title="Thêm thuốc"
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowAddDrug(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              type="submit"
+              form="doctor-add-drug-form"
+            >
+              Thêm vào đơn
+            </Button>
+          </>
+        }
+      >
+        <form id="doctor-add-drug-form" onSubmit={handleAddDrug} className="space-y-3">
+          <div>
+            <label htmlFor="rx-drug-name" className="text-xs font-bold text-gray-700 block mb-1">
+              Tên biệt dược và hàm lượng *
+            </label>
+            <input
+              id="rx-drug-name"
+              type="text"
+              value={newDrug.name}
+              onChange={(e) => setNewDrug({ ...newDrug, name: e.target.value })}
+              placeholder="VD: Levocetirizine 5mg (Xyzal)"
+              className="base-input text-sm"
+              required
+            />
           </div>
-        </div>
-      )}
+
+          <div>
+            <label htmlFor="rx-drug-dosage" className="text-xs font-bold text-gray-700 block mb-1">
+              Liều lượng và thời điểm uống *
+            </label>
+            <input
+              id="rx-drug-dosage"
+              type="text"
+              value={newDrug.dosage}
+              onChange={(e) => setNewDrug({ ...newDrug, dosage: e.target.value })}
+              placeholder="VD: Uống 1 viên vào buổi tối sau ăn"
+              className="base-input text-sm"
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="rx-drug-qty" className="text-xs font-bold text-gray-700 block mb-1">
+              Thời gian / Số lượng cấp phát *
+            </label>
+            <input
+              id="rx-drug-qty"
+              type="text"
+              value={newDrug.quantity}
+              onChange={(e) => setNewDrug({ ...newDrug, quantity: e.target.value })}
+              placeholder="VD: 14 ngày (30 viên)"
+              className="base-input text-sm base-mono"
+              required
+            />
+          </div>
+
+          <div>
+            <label htmlFor="rx-drug-note" className="text-xs font-bold text-gray-700 block mb-1">
+              Ghi chú lâm sàng cho người bệnh
+            </label>
+            <input
+              id="rx-drug-note"
+              type="text"
+              value={newDrug.instructions}
+              onChange={(e) => setNewDrug({ ...newDrug, instructions: e.target.value })}
+              placeholder="VD: Uống đều hàng ngày, không tự ý ngưng thuốc"
+              className="base-input text-sm"
+            />
+          </div>
+        </form>
+      </Modal>
+      <ConfirmDialog
+        open={confirmComplete}
+        onClose={() => setConfirmComplete(false)}
+        onConfirm={async () => {
+          setConfirmComplete(false);
+          await handleCompleteRecord();
+        }}
+        title="Xác nhận chốt bệnh án"
+        message={`Đóng ${record?.record_code} sẽ kết thúc cả đợt điều trị và dừng ghi UAS7.${prescriptions.length && !rxSavedOnce ? " Đơn thuốc sẽ được gửi trước khi đóng." : ""} Bạn muốn tiếp tục?`}
+        confirmLabel="Chốt bệnh án"
+        cancelLabel="Hủy"
+        loading={completing}
+      />
     </div>
   );
 }

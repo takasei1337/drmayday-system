@@ -21,11 +21,13 @@ class Medrec04Service {
     const values = [];
     let paramIndex = 1;
 
+    let isExplicitCancelled = false;
     if (status !== undefined && String(status).trim() !== '') {
       const normalizedStatus = String(status).trim().toLowerCase();
       if (!VALID_RECORD_STATUSES.includes(normalizedStatus)) {
         throw createBusinessError('Invalid medical record status', 4009, 400);
       }
+      isExplicitCancelled = normalizedStatus === 'cancelled';
       conditions.push(`trang_thai = $${paramIndex}`);
       values.push(normalizedStatus);
       paramIndex++;
@@ -42,6 +44,8 @@ class Medrec04Service {
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    // 14_12: Mặc định đọc v_hosobenhan_hieu_luc để ẩn hồ sơ đã hủy (trừ khi lọc rõ status=cancelled)
+    const sourceTable = isExplicitCancelled ? 'public.hosobenhan' : 'public.v_hosobenhan_hieu_luc';
 
     const mainQuery = `
       SELECT
@@ -51,7 +55,7 @@ class Medrec04Service {
         trang_thai,
         thoi_diem_kham_lan_dau,
         ngay_bat_dau_dieu_tri_ngoai_tru
-      FROM public.hosobenhan
+      FROM ${sourceTable}
       ${whereClause}
       ORDER BY ma_ho_so DESC
       LIMIT $${paramIndex} OFFSET $${paramIndex + 1}

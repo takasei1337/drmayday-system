@@ -6,6 +6,8 @@ const { supabase, bucketName, isConfigured } = require('../../config/supabase');
 const patientService = require('./patient.service');
 const templateSeed = require('./templateSeed.service');
 const notificationsService = require('../notifications/notifications.service');
+const medrec01Service = require('../medical_records/medrec01.service');
+const medrec02Service = require('../medical_records/medrec02.service');
 const {
   createAppError,
   isStaffRole,
@@ -151,9 +153,14 @@ class PatientFlowService {
   }
 
   // ============================================================================
-  // 2. HỒ SƠ BỆNH ÁN MỞ RỘNG (medrec01 -> medrec14)
+  // 2. HỒ SƠ BỆNH ÁN MỞ RỘNG (medrec01 -> medrec14, tích hợp 14_12 & 15_12 Main DB)
   // ============================================================================
-  getClassifyQuestions() {
+  async getClassifyQuestions(queryParams = {}) {
+    const includeOptionalFreeText = queryParams?.include_optional === 'true';
+    const questions = await medrec01Service.getClassifyQuestions({ includeOptionalFreeText });
+    if (questions.length > 0) {
+      return questions;
+    }
     return [
       {
         question_id: 'Q_DURATION_WEEKS',
@@ -177,11 +184,48 @@ class PatientFlowService {
     ];
   }
 
-  async classifyMedicalRecord(data = {}) {
+  async classifyMedicalRecord(data = {}, user = null) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw createAppError('Payload không hợp lệ', 1003, 400);
     }
 
+    // 1. Ưu tiên luồng 14_12 trên Main DB nếu answers khớp bộ câu hỏi trong fn_bo_cau_hoi_phan_loai()
+    const dbQuestions = await medrec01Service.getClassifyQuestions({ includeOptionalFreeText: true }).catch(() => []);
+    if (data.answers !== undefined && dbQuestions.length > 0) {
+      if (data.answers === null) {
+        throw createAppError('Thiếu answers', 1002, 400);
+      }
+      if (!Array.isArray(data.answers) && typeof data.answers !== 'object') {
+        throw createAppError('answers phải là mảng hoặc JSON object', 1003, 400);
+      }
+      if (Array.isArray(data.answers) && data.answers.length === 0) {
+        throw createAppError('answers không được rỗng', 1002, 400);
+      }
+      if (Array.isArray(data.answers) && data.answers.length > 50) {
+        throw createAppError('Tối đa 50 câu trả lời phân loại', 1004, 400);
+      }
+
+      const dbPayload = medrec02Service.buildDbAnswerPayload(data.answers, dbQuestions);
+      if (Object.keys(dbPayload).length > 0) {
+        const persisted = await medrec02Service.persistClassificationInMainDb(dbPayload, user);
+        const code =
+          persisted.suggestedType === 'MAN' ? 'TMPL_URTICARIA_CHRONIC_INIT' : 'TMPL_URTICARIA_ACUTE';
+        const label =
+          persisted.suggestedType === 'MAN'
+            ? 'Mẫu bệnh án Mày đay Mạn tính - Khám lần đầu'
+            : 'Mẫu bệnh án Mày đay Cấp tính';
+        const template = await templateSeed.getTemplateByIdOrCode(code).catch(() => null);
+        return {
+          classification_id: persisted.maPhieu,
+          suggested_type: persisted.suggestedType,
+          rule_version: persisted.ruleVersion,
+          template_id: template?.codeTemplate || code,
+          template_name: template?.title || label,
+        };
+      }
+    }
+
+    // 2. Fallback tương thích ngược cho payload cũ (Q_DURATION_WEEKS / Q_VISIT_TYPE / duration_weeks)
     if (data.answers !== undefined) {
       if (data.answers === null) {
         throw createAppError('Thiếu answers', 1002, 400);
@@ -247,7 +291,6 @@ class PatientFlowService {
         }
       }
 
-      // Kiểm tra completeness vs rule match
       const ansMap = new Map(data.answers.map((a) => [a.question_id.trim(), String(a.option_value ?? a.value ?? '').trim()]));
       for (const rule of fixtureRules) {
         if (ansMap.has(rule.q1) || ansMap.has(rule.q2)) {
@@ -290,25 +333,29 @@ class PatientFlowService {
     if (Array.isArray(data.answers)) {
       for (const ans of data.answers) {
         const val = String(ans.option_value || ans.answer_value || ans.value || '').toUpperCase();
-        if (val === 'GE_6_WEEKS' || val === 'CHRONIC' || val === 'MAN') weeks = 6;
-        else if (val === 'LT_6_WEEKS' || val === 'ACUTE' || val === 'CAP') weeks = 2;
+        if (val === 'GE_6_WEEKS' || val === 'CHRONIC' || val === 'MAN' || val === 'TREN_6_TUAN' || val === 'TU_6_TUAN_TRO_LEN') weeks = 6;
+        else if (val === 'LT_6_WEEKS' || val === 'ACUTE' || val === 'CAP' || val === 'DUOI_6_TUAN') weeks = 2;
         else if (val === 'FOLLOWUP' || val === 'TAI_KHAM') isFollowup = true;
       }
     }
 
     let code = 'TMPL_URTICARIA_ACUTE';
     let label = 'Mẫu bệnh án Mày đay Cấp tính';
+    let suggestedType = 'CAP';
 
     if (isFollowup) {
       code = 'TMPL_URTICARIA_FOLLOWUP';
       label = 'Mẫu phiếu Tái khám Mày đay';
+      suggestedType = weeks >= 6 ? 'MAN' : 'CAP';
     } else if (weeks >= 6) {
       code = 'TMPL_URTICARIA_CHRONIC_INIT';
       label = 'Mẫu bệnh án Mày đay Mạn tính - Khám lần đầu';
+      suggestedType = 'MAN';
     }
 
-    const template = await templateSeed.getTemplateByIdOrCode(code);
+    const template = await templateSeed.getTemplateByIdOrCode(code).catch(() => null);
     return {
+      suggested_type: suggestedType,
       template_id: template?.codeTemplate || code,
       template_name: template?.title || label,
     };
@@ -319,7 +366,18 @@ class PatientFlowService {
       const t = await prisma.template.findUnique({ where: { id: meta.templateId }, select: { codeTemplate: true } }).catch(() => null);
       if (t?.codeTemplate) return t.codeTemplate;
     }
-    return row.loai_benh_an === 'CAP' ? 'TMPL_URTICARIA_ACUTE' : 'TMPL_URTICARIA_CHRONIC_INIT';
+    if (row.loai_benh_an === 'CAP') return 'TMPL_URTICARIA_ACUTE';
+    if (row.loai_benh_an === 'MAN') return 'TMPL_URTICARIA_CHRONIC_INIT';
+    if (row.loai_benh_an === 'TUY_CHINH') {
+      if (row.ma_mau_ban_dau) {
+        const mRes = await db
+          .query('SELECT ma_code FROM public.maubieu WHERE ma_mau = $1 LIMIT 1', [row.ma_mau_ban_dau])
+          .catch(() => ({ rows: [] }));
+        if (mRes.rows[0]?.ma_code) return mRes.rows[0].ma_code;
+      }
+      return 'TMPL_CUSTOM';
+    }
+    return 'TMPL_URTICARIA_ACUTE';
   }
 
   async _getRecordOrThrow(recordId, user = null) {
@@ -668,12 +726,14 @@ class PatientFlowService {
     }
 
     const rawStatus = queryParams.status !== undefined ? queryParams.status : queryParams.trang_thai;
+    let isExplicitCancelled = false;
     if (rawStatus !== undefined && rawStatus !== '') {
       const statusStr = String(rawStatus).trim();
       const allowedStatuses = ['draft', 'pending', 'in_progress', 'completed', 'cancelled'];
       if (!allowedStatuses.includes(statusStr)) {
         throw createAppError('Trạng thái không hợp lệ', 1004, 400);
       }
+      isExplicitCancelled = statusStr === 'cancelled';
       params.push(statusStr);
       conditions.push(`hs.trang_thai = $${params.length}`);
     }
@@ -683,6 +743,7 @@ class PatientFlowService {
     }
 
     const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const sourceTable = isExplicitCancelled ? 'public.hosobenhan' : 'public.v_hosobenhan_hieu_luc';
     const page =
       queryParams.page !== undefined && queryParams.page !== ''
         ? parsePositiveIntId(queryParams.page, 'page')
@@ -697,7 +758,7 @@ class PatientFlowService {
     const offset = (page - 1) * limit;
 
     const countRes = await db.query(
-      `SELECT COUNT(*)::INT AS total FROM public.hosobenhan hs ${whereSql}`,
+      `SELECT COUNT(*)::INT AS total FROM ${sourceTable} hs ${whereSql}`,
       params
     );
     const total = Number(countRes.rows[0]?.total || 0);
@@ -706,7 +767,7 @@ class PatientFlowService {
     const res = await db.query(
       `SELECT hs.*,
               (SELECT tk.ma_tai_khoan FROM public.taikhoan tk WHERE tk.ma_nguoi = hs.ma_benh_nhan ORDER BY tk.ma_tai_khoan ASC LIMIT 1) AS ma_tai_khoan_benh_nhan
-       FROM public.hosobenhan hs
+       FROM ${sourceTable} hs
        ${whereSql}
        ORDER BY hs.thoi_diem_kham_lan_dau DESC NULLS LAST, hs.ma_ho_so DESC
        LIMIT $${listParams.length - 1} OFFSET $${listParams.length}`,
@@ -729,7 +790,13 @@ class PatientFlowService {
 
     const items = res.rows.map((r) => {
       const m = metaMap.get(Number(r.ma_ho_so));
-      const tCode = (m?.templateId && tmplMap.get(m.templateId)) || (r.loai_benh_an === 'CAP' ? 'TMPL_URTICARIA_ACUTE' : 'TMPL_URTICARIA_CHRONIC_INIT');
+      const fallbackCode =
+        r.loai_benh_an === 'CAP'
+          ? 'TMPL_URTICARIA_ACUTE'
+          : r.loai_benh_an === 'MAN'
+          ? 'TMPL_URTICARIA_CHRONIC_INIT'
+          : 'TMPL_CUSTOM';
+      const tCode = (m?.templateId && tmplMap.get(m.templateId)) || fallbackCode;
       return {
         medical_record_id: Number(r.ma_ho_so),
         patient_id: Number(r.ma_tai_khoan_benh_nhan || r.ma_benh_nhan),
@@ -1096,7 +1163,7 @@ class PatientFlowService {
     const pid = await patientService.assertPatientAccess(user, resolvedPatientId);
     const res = await db.query(
       `SELECT hs.ma_ho_so, hs.trang_thai, hs.chan_doan_ban_dau_phong_kham, hs.thoi_diem_kham_lan_dau
-       FROM public.hosobenhan hs
+       FROM public.v_hosobenhan_hieu_luc hs
        WHERE hs.ma_benh_nhan = $1
        ORDER BY hs.thoi_diem_kham_lan_dau DESC NULLS LAST, hs.ma_ho_so DESC`,
       [pid]
@@ -1273,89 +1340,36 @@ class PatientFlowService {
     return this.getMedicalRecordDetail(user, rid);
   }
 
-  async deleteMedicalRecord(user, recordId) {
+  async deleteMedicalRecord(user, recordId, body = {}) {
     if (String(user?.vai_tro || '').toLowerCase() !== 'admin') {
-      throw createAppError('Chỉ Admin mới có quyền xóa hồ sơ bệnh án', 1009, 403);
+      throw createAppError('Chỉ Admin mới có quyền hủy/xóa hồ sơ bệnh án', 1009, 403);
     }
-    const row = await this._getRecordOrThrow(recordId, user);
-    const rid = Number(row.ma_ho_so);
-
-    const client = await db.pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query('SET CONSTRAINTS ALL DEFERRED');
-
-      const sessionIdsRes = await client.query('SELECT ma_phien_kham FROM public.phienkham WHERE ma_ho_so = $1', [rid]);
-      const sessionIds = sessionIdsRes.rows.map((r) => r.ma_phien_kham);
-
-      const dotIdsRes = await client.query('SELECT ma_dot_ton_thuong_da FROM public.dottonthuongda WHERE ma_ho_so_man = $1', [rid]);
-      const dotIds = dotIdsRes.rows.map((r) => r.ma_dot_ton_thuong_da);
-
-      const tepIdsRes = await client.query('SELECT ma_tep_dinh_kem FROM public.tepdinhkem WHERE ma_ho_so = $1', [rid]);
-      const tepIds = tepIdsRes.rows.map((r) => r.ma_tep_dinh_kem);
-
-      if (dotIds.length > 0 || tepIds.length > 0) {
-        await client.query(
-          `DELETE FROM public.anhchuptonthuong
-           WHERE ($1::bigint[] IS NOT NULL AND ma_dot_ton_thuong_da = ANY($1))
-              OR ($2::bigint[] IS NOT NULL AND ma_tep_dinh_kem = ANY($2))`,
-          [dotIds.length ? dotIds : null, tepIds.length ? tepIds : null]
-        );
-      }
-      if (dotIds.length > 0) {
-        await client.query('DELETE FROM public.vitritonthuong WHERE ma_dot_ton_thuong_da = ANY($1)', [dotIds]);
-        await client.query('DELETE FROM public.dottonthuongda WHERE ma_dot_ton_thuong_da = ANY($1)', [dotIds]);
-      }
-      if (tepIds.length > 0) {
-        await client.query('DELETE FROM public.tepdinhkem WHERE ma_tep_dinh_kem = ANY($1)', [tepIds]);
-      }
-
-      const dtRes = await client.query('SELECT ma_don_thuoc FROM public.donthuoc WHERE ma_ho_so = $1', [rid]);
-      const dtIds = dtRes.rows.map((r) => r.ma_don_thuoc);
-      if (dtIds.length > 0) {
-        await client.query('DELETE FROM public.chidanngungthuoc WHERE ma_don_thuoc = ANY($1)', [dtIds]);
-        await client.query('DELETE FROM public.chitietdonthuoc WHERE ma_don_thuoc = ANY($1)', [dtIds]);
-        await client.query('DELETE FROM public.donthuoc WHERE ma_don_thuoc = ANY($1)', [dtIds]);
-      }
-
-      await client.query('DELETE FROM public.nhatkyuashangngay WHERE ma_ho_so_man = $1', [rid]);
-      await client.query('DELETE FROM public.nhatkyaashangngay WHERE ma_ho_so_man = $1', [rid]);
-
-      if (sessionIds.length > 0) {
-        await client.query('DELETE FROM public.ketquacanlamsang WHERE ma_phien_kham = ANY($1)', [sessionIds]);
-        await client.query('DELETE FROM public.ketquaproms WHERE ma_phien_kham_man = ANY($1)', [sessionIds]);
-        await client.query('DELETE FROM public.phienkhamcap WHERE ma_phien_kham = ANY($1)', [sessionIds]);
-        await client.query('DELETE FROM public.phienkhamman WHERE ma_phien_kham = ANY($1)', [sessionIds]);
-        await client.query('DELETE FROM public.phienkham WHERE ma_phien_kham = ANY($1)', [sessionIds]);
-      }
-
-      await client.query('DELETE FROM public.tiensubanthan WHERE ma_ho_so = $1', [rid]);
-      await client.query('DELETE FROM public.hoancanhkhoiphatdiung WHERE ma_ho_so = $1', [rid]);
-      await client.query('DELETE FROM public.tinhtrangnhiemtrung WHERE ma_ho_so = $1', [rid]);
-      await client.query('DELETE FROM public.benhsucacdotbenhtruoc WHERE ma_ho_so = $1', [rid]);
-
-      await client.query('DELETE FROM public.benhanmaydaycap WHERE ma_ho_so = $1', [rid]);
-      await client.query('DELETE FROM public.benhanmaydayman WHERE ma_ho_so = $1', [rid]);
-      await client.query('DELETE FROM public.hosobenhan WHERE ma_ho_so = $1', [rid]);
-
-      await client.query('COMMIT');
-    } catch (err) {
-      await client.query('ROLLBACK');
-      throw err;
-    } finally {
-      client.release();
+    const rid = parsePositiveIntId(recordId, 'Mã hồ sơ bệnh án');
+    const maNguoiHuy = user?.ma_nguoi ? Number(user.ma_nguoi) : null;
+    if (!maNguoiHuy) {
+      throw createAppError('Không xác định được người thực hiện hủy hồ sơ', 9998, 401);
     }
 
-    await Promise.allSettled([
-      prisma.medicalRecordMeta.deleteMany({ where: { maHoSo: BigInt(rid) } }),
-      prisma.medicalRecordAnswer.deleteMany({ where: { maHoSo: BigInt(rid) } }),
-      prisma.answerImage.deleteMany({ where: { maHoSo: BigInt(rid) } }),
-      prisma.lesionEpisodeMeta.deleteMany({ where: { maHoSo: BigInt(rid) } }),
-      prisma.anhTonThuongMoRong.deleteMany({ where: { maHoSo: BigInt(rid) } }),
-      prisma.labRequest.deleteMany({ where: { maHoSo: BigInt(rid) } }),
-    ]);
+    const rawReason = body?.ly_do ?? body?.reason ?? body?.ly_do_huy ?? null;
+    const lyDo =
+      typeof rawReason === 'string' && rawReason.trim() !== '' ? rawReason.trim().slice(0, 500) : null;
 
-    return {};
+    // 14_12: Hồ sơ bệnh án phải lưu trữ lâu dài — gọi fn_huy_ho_so chuyển trang_thai = 'cancelled'
+    const cancelRes = await db.query(
+      'SELECT public.fn_huy_ho_so($1, $2, $3) AS cancelled',
+      [rid, maNguoiHuy, lyDo]
+    );
+
+    if (!cancelRes.rows[0]?.cancelled) {
+      throw createAppError(`Không tìm thấy hồ sơ bệnh án #${rid} hoặc hồ sơ đã được hủy trước đó`, 9992, 404);
+    }
+
+    return {
+      medical_record_id: rid,
+      status: 'cancelled',
+      cancelled_by: maNguoiHuy,
+      reason: lyDo,
+    };
   }
 
   // ============================================================================
@@ -1409,7 +1423,7 @@ class PatientFlowService {
       );
       kqRow = res.rows[0];
 
-      // Subtype DEFERRABLE FK bắt buộc insert ketquacanlamsangcap / ketquacanlamsangman
+      // Subtype DEFERRABLE FK bắt buộc insert ketquacanlamsangcap / ketquacanlamsangman (15_12: không áp cho TUY_CHINH)
       if (loaiBenhAn === 'CAP') {
         await client.query(
           `INSERT INTO public.ketquacanlamsangcap (ma_ket_qua_can_lam_sang, lym, neu, plt, tryptase_cap, tryptase_nen)
@@ -1423,7 +1437,7 @@ class PatientFlowService {
             data.tryptase_nen ?? null,
           ]
         );
-      } else {
+      } else if (loaiBenhAn === 'MAN') {
         await client.query(
           `INSERT INTO public.ketquacanlamsangman (ma_ket_qua_can_lam_sang, eo, ba_bach_cau, anti_tpo, tsh, ft4, ft3)
            VALUES ($1, $2, $3, $4, $5, $6, $7)`,
@@ -1437,6 +1451,8 @@ class PatientFlowService {
             data.ft3 ?? null,
           ]
         );
+      } else {
+        throw createAppError('Hồ sơ loại TUY_CHINH chưa hỗ trợ bảng kết quả xét nghiệm chuyên biệt CAP/MAN', 1004, 400);
       }
 
       await client.query('COMMIT');
@@ -1475,48 +1491,213 @@ class PatientFlowService {
     return parsed;
   }
 
+  async _resolveLabCatalogCodes(items, loaiBenhAn) {
+    const catRes = await db.query(
+      'SELECT ma_can_lam_sang, ten, pham_vi FROM public.danhmuccanlamsang WHERE dang_su_dung = TRUE'
+    );
+    const catalog = catRes.rows;
+    const codeSet = new Set(catalog.map((c) => c.ma_can_lam_sang));
+
+    const ALIAS_MAP = {
+      CBC: 'CONG_THUC_MAU',
+      CTM: 'CONG_THUC_MAU',
+      'CONG THUC MAU': 'CONG_THUC_MAU',
+      'TONG PHAN TICH TE BAO MAU': 'CONG_THUC_MAU',
+      WBC: 'CONG_THUC_MAU',
+      CRP: 'CRP',
+      IGE: 'IGE_TOAN_PHAN',
+      'IGE TOAN PHAN': 'IGE_TOAN_PHAN',
+      'TOTAL IGE': 'IGE_TOAN_PHAN',
+      'ANTI-TPO': 'ANTI_TPO',
+      'ANTI TPO': 'ANTI_TPO',
+      TSH: 'CHUC_NANG_TUYEN_GIAP',
+      FT3: 'CHUC_NANG_TUYEN_GIAP',
+      FT4: 'CHUC_NANG_TUYEN_GIAP',
+      'CHUC NANG TUYEN GIAP': 'CHUC_NANG_TUYEN_GIAP',
+      ASST: 'ASST',
+      BAT: 'BAT',
+      ESR: 'MAU_LANG',
+      'MAU LANG': 'MAU_LANG',
+      'TOC DO MAU LANG': 'MAU_LANG',
+      'ANA': 'ANA_HEP2',
+      'ANA HEP2': 'ANA_HEP2',
+      'ANA HEP-2': 'ANA_HEP2',
+      TRYPTASE: 'TRYPTASE',
+      'SIEU AM TUYEN GIAP': 'SIEU_AM_TUYEN_GIAP',
+    };
+
+    const stripDiacritics = (s) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/gi, 'd')
+        .toUpperCase()
+        .trim();
+
+    const resolvedCodes = [];
+    for (const it of items) {
+      const raw = String(
+        typeof it === 'string'
+          ? it
+          : it.ma_can_lam_sang || it.code || it.test_code || it.test_name || it.ten_xet_nghiem || ''
+      ).trim();
+      if (!raw) continue;
+      const upper = raw.toUpperCase();
+      if (codeSet.has(upper)) {
+        resolvedCodes.push(upper);
+        continue;
+      }
+      const norm = stripDiacritics(raw);
+      if (ALIAS_MAP[norm] && codeSet.has(ALIAS_MAP[norm])) {
+        resolvedCodes.push(ALIAS_MAP[norm]);
+        continue;
+      }
+      const matched = catalog.find((c) => {
+        const tenNorm = stripDiacritics(c.ten);
+        return tenNorm.includes(norm) || norm.includes(tenNorm) || norm.includes(c.ma_can_lam_sang);
+      });
+      if (matched) {
+        resolvedCodes.push(matched.ma_can_lam_sang);
+      } else {
+        throw createAppError(
+          `Mục cận lâm sàng "${raw}" không có trong danh mục danhmuccanlamsang (hỗ trợ: ${catalog
+            .filter((c) => c.pham_vi === 'CA_HAI' || c.pham_vi === loaiBenhAn)
+            .map((c) => c.ma_can_lam_sang)
+            .join(', ')})`,
+          1004,
+          400
+        );
+      }
+    }
+    return [...new Set(resolvedCodes)];
+  }
+
   async createLabRequest(user, data = {}) {
     const rid = this._requireRecordIdParam(data);
     const hs = await this._getRecordOrThrow(rid, user);
-    const items = Array.isArray(data.items) ? data.items : [];
+    if (hs.trang_thai === 'cancelled') {
+      throw createAppError('Hồ sơ bệnh án đã bị hủy, không thể tạo chỉ định cận lâm sàng', 1004, 400);
+    }
+
+    const items = Array.isArray(data.items)
+      ? data.items
+      : Array.isArray(data.tests)
+      ? data.tests
+      : Array.isArray(data.ma_can_lam_sang)
+      ? data.ma_can_lam_sang
+      : [];
     if (items.length === 0) {
       throw createAppError('Phải chọn ít nhất 1 xét nghiệm', 1002, 400);
     }
     for (const it of items) {
-      if (!it.test_name && !it.ten_xet_nghiem) {
-        throw createAppError('Tên xét nghiệm không được để rỗng', 1002, 400);
+      if (typeof it === 'string') {
+        if (!it.trim()) throw createAppError('Tên xét nghiệm không được để rỗng', 1002, 400);
+      } else if (!it || (!it.ma_can_lam_sang && !it.code && !it.test_code && !it.test_name && !it.ten_xet_nghiem)) {
+        throw createAppError('Tên hoặc mã xét nghiệm không được để rỗng', 1002, 400);
       }
     }
 
-    const reqBy = user?.ma_nguoi ? Number(user.ma_nguoi) : Number(user.ma_tai_khoan);
-    const created = await prisma.labRequest.create({
-      data: {
-        maHoSo: BigInt(hs.ma_ho_so),
-        requestedBy: BigInt(reqBy),
-        status: 'pending',
-        note: data.note || null,
-        items: {
-          create: items.map((it) => ({
-            testName: String(it.test_name || it.ten_xet_nghiem).trim(),
-            description: it.description || null,
-          })),
-        },
-      },
-      include: { items: { orderBy: { id: 'asc' } } },
-    });
+    // Xác định phiên khám thuộc hồ sơ (tạo mới nếu chưa có)
+    let sessionId = data.ma_phien_kham || data.session_id ? parsePositiveIntId(data.ma_phien_kham || data.session_id, 'ma_phien_kham') : null;
+    if (!sessionId) {
+      const pkRes = await db.query(
+        'SELECT ma_phien_kham FROM public.phienkham WHERE ma_ho_so = $1 ORDER BY ma_phien_kham DESC LIMIT 1',
+        [hs.ma_ho_so]
+      );
+      if (pkRes.rows[0]) {
+        sessionId = Number(pkRes.rows[0].ma_phien_kham);
+      } else {
+        const createdSession = await patientService.createPhienKham(hs.ma_ho_so, {}, user);
+        sessionId = Number(createdSession.ma_phien_kham);
+      }
+    }
+
+    // Xác định ma_bac_si hợp lệ trong public.nhanvien
+    let maBacSi = user?.ma_nguoi ? Number(user.ma_nguoi) : null;
+    let nvRes = maBacSi
+      ? await db.query('SELECT ma_nhan_vien FROM public.nhanvien WHERE ma_nhan_vien = $1 LIMIT 1', [maBacSi])
+      : { rows: [] };
+    if (nvRes.rows.length === 0 && maBacSi && isStaffRole(user)) {
+      const brRes = await db.query('SELECT ma_chi_nhanh FROM public.chinhanh ORDER BY ma_chi_nhanh ASC LIMIT 1');
+      if (brRes.rows[0]) {
+        await db.query(
+          'INSERT INTO public.nhanvien (ma_nhan_vien, ma_chi_nhanh) VALUES ($1, $2) ON CONFLICT (ma_nhan_vien) DO NOTHING',
+          [maBacSi, brRes.rows[0].ma_chi_nhanh]
+        );
+        nvRes = await db.query('SELECT ma_nhan_vien FROM public.nhanvien WHERE ma_nhan_vien = $1 LIMIT 1', [maBacSi]);
+      }
+    }
+    if (nvRes.rows.length === 0) {
+      const fb = await db.query('SELECT ma_nhan_vien FROM public.nhanvien ORDER BY ma_nhan_vien ASC LIMIT 1');
+      if (!fb.rows[0]) {
+        throw createAppError('Chưa có nhân viên y tế trong bảng nhanvien để chỉ định', 1004, 400);
+      }
+      maBacSi = Number(fb.rows[0].ma_nhan_vien);
+    }
+
+    const dsMa = await this._resolveLabCatalogCodes(items, hs.loai_benh_an);
+    const rawPriority = String(data.priority || data.muc_do_uu_tien || 'THUONG').trim().toUpperCase();
+    const mucDoUuTien = rawPriority === 'KHAN' || rawPriority === 'URGENT' ? 'KHAN' : 'THUONG';
+    const lyDo = typeof data.reason === 'string' && data.reason.trim()
+      ? data.reason.trim()
+      : typeof data.ly_do === 'string' && data.ly_do.trim()
+      ? data.ly_do.trim()
+      : null;
+    const ghiChu = typeof data.note === 'string' && data.note.trim()
+      ? data.note.trim()
+      : typeof data.ghi_chu === 'string' && data.ghi_chu.trim()
+      ? data.ghi_chu.trim()
+      : null;
+
+    let maChiDinh;
+    try {
+      const fnRes = await db.query(
+        'SELECT public.fn_tao_chi_dinh_can_lam_sang($1, $2, $3::text[], $4, $5, $6) AS ma_chi_dinh',
+        [sessionId, maBacSi, dsMa, mucDoUuTien, lyDo, ghiChu]
+      );
+      maChiDinh = Number(fnRes.rows[0].ma_chi_dinh);
+    } catch (err) {
+      if (err.code === 'P0001') {
+        throw createAppError(err.message, 1004, 400);
+      }
+      throw err;
+    }
+
+    const [headRes, detailRes] = await Promise.all([
+      db.query('SELECT * FROM public.chidinhcanlamsang WHERE ma_chi_dinh = $1 LIMIT 1', [maChiDinh]),
+      db.query(
+        `SELECT ct.ma_chi_tiet, ct.ma_can_lam_sang, ct.trang_thai, ct.ma_ket_qua_can_lam_sang, ct.ghi_chu,
+                dm.ten AS ten_muc, dm.nhom
+         FROM public.chitietchidinhcanlamsang ct
+         JOIN public.danhmuccanlamsang dm ON dm.ma_can_lam_sang = ct.ma_can_lam_sang
+         WHERE ct.ma_chi_dinh = $1
+         ORDER BY ct.ma_chi_tiet ASC`,
+        [maChiDinh]
+      ),
+    ]);
+    const head = headRes.rows[0];
 
     return {
-      id: String(created.id),
-      medical_record_id: String(created.maHoSo),
-      requested_by: String(created.requestedBy),
-      status: created.status,
-      note: created.note,
-      items: created.items.map((it) => ({
-        id: String(it.id),
-        test_name: it.testName,
-        description: it.description,
+      id: String(maChiDinh),
+      medical_record_id: String(hs.ma_ho_so),
+      session_id: String(sessionId),
+      requested_by: String(maBacSi),
+      priority: head.muc_do_uu_tien,
+      status: head.trang_thai,
+      reason: head.ly_do_chi_dinh || null,
+      note: head.ghi_chu || null,
+      items: detailRes.rows.map((it) => ({
+        id: String(it.ma_chi_tiet),
+        code: it.ma_can_lam_sang,
+        test_name: it.ten_muc,
+        group: it.nhom,
+        status: it.trang_thai,
+        result_id: it.ma_ket_qua_can_lam_sang ? String(it.ma_ket_qua_can_lam_sang) : null,
+        description: it.ghi_chu || null,
       })),
-      created_at: created.createdAt.toISOString(),
+      created_at: head.thoi_diem_chi_dinh
+        ? new Date(head.thoi_diem_chi_dinh).toISOString()
+        : new Date().toISOString(),
     };
   }
 
@@ -1524,14 +1705,25 @@ class PatientFlowService {
     const hs = await this._getRecordOrThrow(recordId, user);
     const rid = Number(hs.ma_ho_so);
 
-    const [subRequests, res] = await Promise.all([
-      prisma.labRequest
-        .findMany({
-          where: { maHoSo: BigInt(rid) },
-          include: { items: { orderBy: { id: 'asc' } } },
-          orderBy: { id: 'desc' },
-        })
-        .catch(() => []),
+    const [ordersRes, orderItemsRes, res] = await Promise.all([
+      db.query(
+        `SELECT c.*, pk.ma_ho_so
+         FROM public.chidinhcanlamsang c
+         JOIN public.phienkham pk ON pk.ma_phien_kham = c.ma_phien_kham
+         WHERE pk.ma_ho_so = $1
+         ORDER BY c.ma_chi_dinh DESC`,
+        [rid]
+      ),
+      db.query(
+        `SELECT ct.*, dm.ten AS ten_muc, dm.nhom
+         FROM public.chitietchidinhcanlamsang ct
+         JOIN public.chidinhcanlamsang c ON c.ma_chi_dinh = ct.ma_chi_dinh
+         JOIN public.phienkham pk ON pk.ma_phien_kham = c.ma_phien_kham
+         JOIN public.danhmuccanlamsang dm ON dm.ma_can_lam_sang = ct.ma_can_lam_sang
+         WHERE pk.ma_ho_so = $1
+         ORDER BY ct.ma_chi_tiet ASC`,
+        [rid]
+      ),
       db.query(
         `SELECT k.*, pk.ma_ho_so, pk.ngay_kham, pk.ma_bac_si
          FROM public.ketquacanlamsang k
@@ -1542,20 +1734,33 @@ class PatientFlowService {
       ),
     ]);
 
-    const mappedSub = subRequests.map((lr) => ({
-      id: String(lr.id),
-      requested_by: String(lr.requestedBy),
-      status: lr.status,
-      note: lr.note,
-      items: lr.items.map((it) => ({
-        id: String(it.id),
-        test_name: it.testName,
-        result_id: it.resultId ? String(it.resultId) : null,
-        result_value: it.resultValue,
-        concluded_by: it.concludedBy ? String(it.concludedBy) : null,
-        result_note: it.resultNote,
-      })),
-      created_at: lr.createdAt.toISOString(),
+    const itemsByOrder = new Map();
+    for (const it of orderItemsRes.rows) {
+      const k = Number(it.ma_chi_dinh);
+      if (!itemsByOrder.has(k)) itemsByOrder.set(k, []);
+      itemsByOrder.get(k).push({
+        id: String(it.ma_chi_tiet),
+        code: it.ma_can_lam_sang,
+        test_name: it.ten_muc,
+        group: it.nhom,
+        status: it.trang_thai,
+        result_id: it.ma_ket_qua_can_lam_sang ? String(it.ma_ket_qua_can_lam_sang) : null,
+        result_value: null,
+        concluded_by: null,
+        result_note: it.ghi_chu || null,
+      });
+    }
+
+    const mappedSub = ordersRes.rows.map((lr) => ({
+      id: String(lr.ma_chi_dinh),
+      session_id: String(lr.ma_phien_kham),
+      requested_by: String(lr.ma_bac_si),
+      priority: lr.muc_do_uu_tien,
+      status: lr.trang_thai,
+      reason: lr.ly_do_chi_dinh || null,
+      note: lr.ghi_chu || null,
+      items: itemsByOrder.get(Number(lr.ma_chi_dinh)) || [],
+      created_at: lr.thoi_diem_chi_dinh ? new Date(lr.thoi_diem_chi_dinh).toISOString() : null,
     }));
 
     const mappedMain = res.rows.map((r) => ({

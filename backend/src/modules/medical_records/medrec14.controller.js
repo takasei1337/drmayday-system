@@ -8,8 +8,8 @@ class Medrec14Controller {
    */
   async deleteMedicalRecord(req, res, next) {
     try {
-      const data = await medrec14Service.deleteMedicalRecord(req.params.id);
-      return sheetSuccess(res, data, 'Xóa bệnh án thành công', 200);
+      const data = await medrec14Service.deleteMedicalRecord(req.params.id, req.user, req.body);
+      return sheetSuccess(res, data, 'Hủy bệnh án thành công', 200);
     } catch (err) {
       if (typeof err.code === 'number') {
         return errorResponse(res, err.message, err.statusCode || 400, err.code);

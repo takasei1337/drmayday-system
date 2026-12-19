@@ -1,6 +1,15 @@
 const authService = require('./auth.service');
 const { sheetSuccess, handleControllerError } = require('../../common/response');
 
+function extractClientMeta(req, body = {}) {
+  return {
+    platform: body.platform || body.nen_tang || req.headers['x-platform'] || 'WEB',
+    deviceName: body.device_name || body.ten_thiet_bi || req.headers['x-device-name'] || null,
+    userAgent: req.headers['user-agent'] || null,
+    ip: req.headers['x-forwarded-for'] || req.ip || req.socket?.remoteAddress || null,
+  };
+}
+
 class AuthController {
   /**
    * 1.1 Đăng ký tài khoản (Sheet 1.1 signup)
@@ -29,7 +38,7 @@ class AuthController {
           : body.so_dien_thoai;
       const pass = body.password !== undefined ? body.password : body.mat_khau;
 
-      const data = await authService.login(usernameOrPhone, pass);
+      const data = await authService.login(usernameOrPhone, pass, extractClientMeta(req, body));
       return sheetSuccess(res, data, 'Đăng nhập thành công', 200, 1000);
     } catch (err) {
       return handleControllerError(res, next, err);
@@ -47,7 +56,11 @@ class AuthController {
         typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
           ? authHeader.slice(7).trim()
           : null;
-      const data = await authService.refreshToken(body.refresh_token, currentAccessToken);
+      const data = await authService.refreshToken(
+        body.refresh_token,
+        currentAccessToken,
+        extractClientMeta(req, body)
+      );
       return sheetSuccess(res, data, 'Làm mới token thành công', 200, 1000);
     } catch (err) {
       return handleControllerError(res, next, err);
@@ -68,14 +81,74 @@ class AuthController {
   }
 
   /**
+   * 1.3b Danh sách thiết bị/phiên đang hoạt động (30_11_ver2)
+   */
+  async listSessions(req, res, next) {
+    try {
+      const data = await authService.listActiveSessions(req.user);
+      return sheetSuccess(res, data, 'Lấy danh sách phiên đăng nhập thành công', 200, 1000);
+    } catch (err) {
+      return handleControllerError(res, next, err);
+    }
+  }
+
+  /**
+   * 1.3c Thu hồi một phiên đăng nhập theo ID thiết bị
+   */
+  async revokeSession(req, res, next) {
+    try {
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const data = await authService.revokeSession(req.user, req.params.id, body);
+      return sheetSuccess(res, data, 'Thu hồi phiên đăng nhập thành công', 200, 1000);
+    } catch (err) {
+      return handleControllerError(res, next, err);
+    }
+  }
+
+  /**
+   * 1.3d Đăng xuất mọi thiết bị khác
+   */
+  async logoutAllOtherSessions(req, res, next) {
+    try {
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const data = await authService.logoutAllOtherSessions(req.user, body);
+      return sheetSuccess(res, data, 'Đăng xuất các thiết bị khác thành công', 200, 1000);
+    } catch (err) {
+      return handleControllerError(res, next, err);
+    }
+  }
+
+  /**
    * 1.4 Quên mật khẩu (Sheet 1.4 forgot_password)
    */
   async forgotPassword(req, res, next) {
     try {
       const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-      const targetPhone = body.phone !== undefined ? body.phone : body.so_dien_thoai;
-      const data = await authService.forgotPassword(targetPhone);
+      const targetPhone =
+        body.phone !== undefined
+          ? body.phone
+          : body.ten_dang_nhap !== undefined
+          ? body.ten_dang_nhap
+          : body.so_dien_thoai;
+      const data = await authService.forgotPassword(targetPhone, extractClientMeta(req, body));
       return sheetSuccess(res, data, 'Đã gửi hướng dẫn khôi phục', 200, 1000);
+    } catch (err) {
+      return handleControllerError(res, next, err);
+    }
+  }
+
+  async verifyResetOtp(req, res, next) {
+    try {
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const targetPhone =
+        body.phone !== undefined
+          ? body.phone
+          : body.ten_dang_nhap !== undefined
+          ? body.ten_dang_nhap
+          : body.so_dien_thoai;
+      const rawOtp = body.otp !== undefined ? body.otp : (body.reset_token !== undefined ? body.reset_token : body.code);
+      const data = await authService.verifyResetOtp(targetPhone, rawOtp);
+      return sheetSuccess(res, data, 'Mã OTP hợp lệ', 200, 1000);
     } catch (err) {
       return handleControllerError(res, next, err);
     }
@@ -84,7 +157,12 @@ class AuthController {
   async resetPassword(req, res, next) {
     try {
       const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
-      const targetPhone = body.phone !== undefined ? body.phone : body.so_dien_thoai;
+      const targetPhone =
+        body.phone !== undefined
+          ? body.phone
+          : body.ten_dang_nhap !== undefined
+          ? body.ten_dang_nhap
+          : body.so_dien_thoai;
       const rawOtp = body.otp !== undefined ? body.otp : (body.reset_token !== undefined ? body.reset_token : body.code);
       const newPassword = body.new_password !== undefined ? body.new_password : body.mat_khau_moi;
       const data = await authService.resetPassword(targetPhone, rawOtp, newPassword);
@@ -119,7 +197,8 @@ class AuthController {
         oldPass,
         newPass,
         confirmPass,
-        req.token
+        req.token,
+        extractClientMeta(req, body)
       );
       return sheetSuccess(res, data, 'Đổi mật khẩu thành công', 200, 1000);
     } catch (err) {

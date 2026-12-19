@@ -1,0 +1,51 @@
+.record-detail-action { display:inline-flex; vertical-align:middle; }
+@media(max-width: 767px) {
+  .dm-admin table.base-table:has(.record-detail-action) {
+    display:block;
+    min-width:0;
+    width:100%;
+  }
+  .dm-admin table.base-table:has(.record-detail-action) thead {
+    position:absolute;
+    width:1px;
+    height:1px;
+    overflow:hidden;
+    clip-path:inset(50%);
+    display:block;
+  }
+  .dm-admin table.base-table:has(.record-detail-action) tbody {display:block}
+  .dm-admin table.base-table tr:has(.record-detail-action) {
+    display:grid;
+    grid-template-columns:minmax(0,1fr);
+    gap:8px;
+    padding:16px;
+    border-bottom:1px solid #dfe9ec;
+    background:white;
+  }
+  .dm-admin table.base-table tr:has(.record-detail-action) td {
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    position:static;
+    box-shadow:none;
+    border:0;
+    padding:0;
+    gap:8px;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    max-width:100%;
+    min-width:0;
+  }
+  .dm-admin table.base-table tr:has(.record-detail-action) td > * {min-width:0;max-width:100%}
+  .dm-admin table.base-table tr:has(.record-detail-action) td[data-field]:not(:last-child)::before {
+    content:attr(data-field);
+    font: 400 12px/1.4 Inter,system-ui,sans-serif;
+    color:#53657b;
+    flex:0 0 32%;
+  }
+  .dm-admin table.base-table tr:has(.record-detail-action) td:last-child {
+    justify-content:flex-end;
+    padding-top:4px;
+  }
+  .dm-admin table.base-table tr:has(.record-detail-action) td:last-child::before {display:none}
+}

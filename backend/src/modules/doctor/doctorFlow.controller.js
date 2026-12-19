@@ -35,6 +35,8 @@ class DoctorFlowController {
         conditions.push(`hs.trang_thai IN ('pending', 'in_progress')`);
       }
 
+      const isExplicitCancelled = statusFilter === 'cancelled';
+      const sourceTable = isExplicitCancelled ? 'public.hosobenhan' : 'public.v_hosobenhan_hieu_luc';
       const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       const hsRes = await db.query(
         `SELECT hs.ma_ho_so, hs.ma_benh_nhan, hs.loai_benh_an, hs.trang_thai,
@@ -45,7 +47,7 @@ class DoctorFlowController {
                 (SELECT COALESCE(SUM(u.diem_uas_ngay), 0)::INT
                  FROM public.nhatkyuashangngay u
                  WHERE u.ma_ho_so_man = hs.ma_ho_so) AS uas7_total
-         FROM public.hosobenhan hs
+         FROM ${sourceTable} hs
          JOIN public.benhnhan bn ON hs.ma_benh_nhan = bn.ma_benh_nhan
          JOIN public.nguoi ng ON bn.ma_benh_nhan = ng.ma_nguoi
          ${whereSql}
@@ -90,7 +92,8 @@ class DoctorFlowController {
           patient_dob: r.patient_dob || null,
           bhyt: r.bhyt || null,
           loai_benh_an: r.loai_benh_an,
-          clinical_type: r.loai_benh_an === 'CAP' ? 'acute' : 'chronic',
+          clinical_type:
+            r.loai_benh_an === 'CAP' ? 'acute' : r.loai_benh_an === 'MAN' ? 'chronic' : 'custom',
           diagnosis: r.chan_doan_ban_dau_phong_kham || meta?.doctorConclusion || null,
           room_name: 'Phòng khám Da liễu',
           assigned_doctor_id: assignedDocId ? String(assignedDocId) : null,
