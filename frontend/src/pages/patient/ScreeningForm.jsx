@@ -30,6 +30,69 @@ function resolveOptionKey(opt, idx) {
   return `${resolveOptionText(opt)}-${idx}`;
 }
 
+function hydrateTemplateOptions(detail, classifyFallback) {
+  if (!detail || !Array.isArray(detail.sections)) return detail;
+  const fallbackSections = Array.isArray(classifyFallback?.sections)
+    ? classifyFallback.sections
+    : [];
+  const fallbackByText = new Map();
+  for (const fSec of fallbackSections) {
+    for (const fq of fSec?.questions || []) {
+      const key = String(fq?.question_text || "").trim();
+      if (key && Array.isArray(fq?.options) && fq.options.length > 0) {
+        fallbackByText.set(key, fq.options);
+      }
+    }
+  }
+
+  return {
+    ...detail,
+    sections: detail.sections.map((sec, sIdx) => ({
+      ...sec,
+      questions: (sec.questions || []).map((q, qIdx) => {
+        const currentOpts = Array.isArray(q.options) ? q.options : [];
+        const hasValidLabels =
+          currentOpts.length > 0 &&
+          currentOpts.some((o) => resolveOptionText(o).trim() !== "");
+        if (hasValidLabels) return q;
+
+        const positionalOpts =
+          fallbackSections[sIdx]?.questions?.[qIdx]?.options;
+        const textMatchedOpts = fallbackByText.get(
+          String(q.question_text || "").trim(),
+        );
+        const rawFallback =
+          (Array.isArray(textMatchedOpts) && textMatchedOpts.length > 0
+            ? textMatchedOpts
+            : Array.isArray(positionalOpts) && positionalOpts.length > 0
+              ? positionalOpts
+              : null);
+
+        if (!rawFallback) return q;
+        return {
+          ...q,
+          options: rawFallback.map((item, idx) => {
+            const text = resolveOptionText(item);
+            if (item && typeof item === "object") {
+              return {
+                ...item,
+                id: String(item.id ?? currentOpts[idx]?.id ?? idx + 1),
+                option_text: text,
+                option_value: item.option_value || text,
+              };
+            }
+            return {
+              id: String(currentOpts[idx]?.id ?? idx + 1),
+              option_text: text,
+              option_value: text,
+            };
+          }),
+        };
+      }),
+    })),
+  };
+}
+
 function formatGenderVi(raw) {
   const normalized = normalizeGender(raw);
   if (normalized === "male") return "Nam";
@@ -139,13 +202,13 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
     }
   }, []);
 
-  const loadTemplateDetail = useCallback(async (templateId) => {
+  const loadTemplateDetail = useCallback(async (templateId, classifyFallback = null) => {
     if (!templateId) return;
     setTemplateLoading(true);
     setTemplateError("");
     try {
       const detail = await medicalRecordService.getTemplateDetail(templateId, { silent: true });
-      setTemplateDetail(detail);
+      setTemplateDetail(hydrateTemplateOptions(detail, classifyFallback));
     } catch (err) {
       setTemplateDetail(null);
       setTemplateError(err.message || "Không thể tải chi tiết biểu mẫu khám lâm sàng.");
@@ -281,7 +344,7 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
       setClassifiedResult(result);
       setTemplateAnswers({});
       setCurrentStep(3);
-      await loadTemplateDetail(result.template_id);
+      await loadTemplateDetail(result.template_id, result);
     } catch {
       // Error toast handled by interceptor
     } finally {
@@ -363,15 +426,17 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
         } else if (["radio", "select"].includes(qType) && Array.isArray(q.options) && q.options.length > 0) {
           const matchedOpt = q.options.find(
             (opt) =>
-              opt.option_text === rawVal ||
-              opt.option_value === rawVal ||
-              String(opt.id) === String(rawVal)
+              resolveOptionText(opt) === rawVal ||
+              opt?.option_value === rawVal ||
+              String(opt?.id) === String(rawVal)
           );
           if (matchedOpt) {
             formattedAnswers.push({
               question_id: String(q.question_id),
-              question_option_id: Number(matchedOpt.id),
-              answer_text: matchedOpt.option_text || matchedOpt.option_value || String(rawVal),
+              ...(matchedOpt?.id != null && Number.isFinite(Number(matchedOpt.id))
+                ? { question_option_id: Number(matchedOpt.id) }
+                : {}),
+              answer_text: resolveOptionText(matchedOpt) || String(rawVal),
             });
           } else {
             formattedAnswers.push({
@@ -1105,14 +1170,16 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
                               }
                             >
                               <option value="">Chọn phương án</option>
-                              {(q.options || []).map((opt, optIdx) => {
-                                const optText = resolveOptionText(opt);
-                                return (
-                                  <option key={resolveOptionKey(opt, optIdx)} value={optText}>
-                                    {optText}
-                                  </option>
-                                );
-                              })}
+                              {(q.options || [])
+                                .filter((opt) => resolveOptionText(opt).trim() !== "")
+                                .map((opt, optIdx) => {
+                                  const optText = resolveOptionText(opt);
+                                  return (
+                                    <option key={resolveOptionKey(opt, optIdx)} value={optText}>
+                                      {optText}
+                                    </option>
+                                  );
+                                })}
                             </Select>
                           ) : qType === "radio" ? (
                             <div className="flex flex-wrap gap-2">

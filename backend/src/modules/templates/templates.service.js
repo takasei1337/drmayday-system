@@ -214,18 +214,30 @@ function serializeShowIfAnswer(value) {
 function formatStoredOptions(rawOptions) {
   if (!Array.isArray(rawOptions)) return [];
   return rawOptions
-    .map((opt, idx) => ({
-      id: String(opt.id ?? idx + 1),
-      option_text: opt.option_text ?? '',
-      option_value: opt.option_value ?? '',
-      order: String(opt.order ?? idx + 1),
-      trigger_image_upload:
-        opt.trigger_image_upload === true ||
-        opt.trigger_image_upload === 1 ||
-        String(opt.trigger_image_upload) === '1'
-          ? '1'
-          : '0',
-    }))
+    .map((opt, idx) => {
+      if (typeof opt === 'string' || typeof opt === 'number') {
+        const text = String(opt);
+        return {
+          id: String(idx + 1),
+          option_text: text,
+          option_value: text,
+          order: String(idx + 1),
+          trigger_image_upload: '0',
+        };
+      }
+      return {
+        id: String(opt?.id ?? idx + 1),
+        option_text: opt?.option_text ?? opt?.label ?? opt?.text ?? '',
+        option_value: opt?.option_value ?? opt?.value ?? opt?.option_text ?? '',
+        order: String(opt?.order ?? idx + 1),
+        trigger_image_upload:
+          opt?.trigger_image_upload === true ||
+          opt?.trigger_image_upload === 1 ||
+          String(opt?.trigger_image_upload) === '1'
+            ? '1'
+            : '0',
+      };
+    })
     .sort((a, b) => Number(a.order) - Number(b.order));
 }
 

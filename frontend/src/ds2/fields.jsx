@@ -643,7 +643,7 @@ export function Select({
             onClick={(event) => event.stopPropagation()}
           >
             {menuOptions.map((opt, idx) => {
-              const isSelected = String(opt.value) === String(currentValue);
+              const isSelected = idx === selectedIndex;
               return (
                 <button
                   key={`${String(opt.value)}-${idx}`}
