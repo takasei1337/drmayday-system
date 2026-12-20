@@ -30,94 +30,6 @@ function resolveOptionKey(opt, idx) {
   return `${resolveOptionText(opt)}-${idx}`;
 }
 
-const SEEDED_QUESTION_OPTIONS = {
-  ACUTE_SUSPECTED_TRIGGER: ["Thức ăn", "Thuốc", "Nhiễm trùng hô hấp/tiêu hóa", "Côn trùng đốt", "Tiếp xúc / Thời tiết", "Không rõ"],
-  "Yếu tố nghi ngờ khởi phát (thức ăn, thuốc, côn trùng, nhiễm trùng...)": ["Thức ăn", "Thuốc", "Nhiễm trùng hô hấp/tiêu hóa", "Côn trùng đốt", "Tiếp xúc / Thời tiết", "Không rõ"],
-  ACUTE_ANGIOEDEMA: ["Có", "Không", "Không rõ"],
-  "Có kèm phù mạch (sưng môi, mí mắt, mặt, bàn tay/chân) không?": ["Có", "Không", "Không rõ"],
-  INFECTION_SIGN: ["Có", "Không"],
-  "Có dấu hiệu nhiễm trùng gần đây (sốt, viêm họng, rối loạn tiêu hóa)?": ["Có", "Không"],
-  CHRONIC_FREQUENCY: ["Hàng ngày", "4-6 ngày/tuần", "2-3 ngày/tuần", "Dưới 2 ngày/tuần"],
-  "Tần suất xuất hiện sẩn phù trong tuần": ["Hàng ngày", "4-6 ngày/tuần", "2-3 ngày/tuần", "Dưới 2 ngày/tuần"],
-  CHRONIC_WHEAL_DURATION: ["Dưới 1 giờ", "1 - 24 giờ", "Trên 24 giờ (nghi viêm mạch)"],
-  "Mỗi nốt sẩn phù tồn tại bao lâu thì lặn hoàn toàn?": ["Dưới 1 giờ", "1 - 24 giờ", "Trên 24 giờ (nghi viêm mạch)"],
-  CHRONIC_INDUCIBLE_TRIGGER: ["Vẽ nổi da (gãi/ma sát)", "Lạnh", "Nhiệt/Cholinergic", "Tì đè muộn", "Ánh sáng mặt trời", "Nước", "Không có (Tự phát CSU)"],
-  "Có xuất hiện khi gặp kích thích vật lý (gãi, lạnh, nóng, ánh nắng, tì đè, vận động)?": ["Vẽ nổi da (gãi/ma sát)", "Lạnh", "Nhiệt/Cholinergic", "Tì đè muộn", "Ánh sáng mặt trời", "Nước", "Không có (Tự phát CSU)"],
-  PRIOR_ANTIHISTAMINE: ["Chưa điều trị", "Liều chuẩn có đáp ứng", "Tăng liều gấp 2-4 lần mới đỡ", "Không đáp ứng"],
-  "Đã từng điều trị bằng thuốc kháng Histamin H1 chưa? Đáp ứng thế nào?": ["Chưa điều trị", "Liều chuẩn có đáp ứng", "Tăng liều gấp 2-4 lần mới đỡ", "Không đáp ứng"],
-  THYROID_AUTOIMMUNE: ["Có", "Không", "Chưa từng tầm soát"],
-  "Tiền sử bệnh lý tuyến giáp hoặc bệnh tự miễn?": ["Có", "Không", "Chưa từng tầm soát"],
-  FOLLOWUP_MED_ADHERENCE: ["Uống đều đúng chỉ định", "Quên vài ngày", "Tự ý ngưng thuốc"],
-  "Mức độ tuân thủ đơn thuốc trong đợt vừa qua": ["Uống đều đúng chỉ định", "Quên vài ngày", "Tự ý ngưng thuốc"],
-  FOLLOWUP_SYMPTOM_CHANGE: ["Hết hoàn toàn", "Giảm rõ rệt", "Giảm ít", "Không đổi", "Nặng hơn"],
-  "Triệu chứng hiện tại so với lần khám trước": ["Hết hoàn toàn", "Giảm rõ rệt", "Giảm ít", "Không đổi", "Nặng hơn"],
-};
-
-function hydrateTemplateOptions(detail, classifyFallback) {
-  if (!detail || !Array.isArray(detail.sections)) return detail;
-  const fallbackSections = Array.isArray(classifyFallback?.sections)
-    ? classifyFallback.sections
-    : [];
-  const fallbackByText = new Map();
-  for (const fSec of fallbackSections) {
-    for (const fq of fSec?.questions || []) {
-      const key = String(fq?.question_text || "").trim();
-      if (key && Array.isArray(fq?.options) && fq.options.length > 0) {
-        fallbackByText.set(key, fq.options);
-      }
-    }
-  }
-
-  return {
-    ...detail,
-    sections: detail.sections.map((sec, sIdx) => ({
-      ...sec,
-      questions: (sec.questions || []).map((q, qIdx) => {
-        const currentOpts = Array.isArray(q.options) ? q.options : [];
-        const hasValidLabels =
-          currentOpts.length > 0 &&
-          currentOpts.some((o) => resolveOptionText(o).trim() !== "");
-        if (hasValidLabels) return q;
-
-        const qKey = String(q.question_id || "").trim();
-        const qText = String(q.question_text || "").trim();
-        const positionalOpts =
-          fallbackSections[sIdx]?.questions?.[qIdx]?.options;
-        const textMatchedOpts = fallbackByText.get(qText);
-        const seededOpts =
-          SEEDED_QUESTION_OPTIONS[qKey] || SEEDED_QUESTION_OPTIONS[qText];
-        const rawFallback =
-          (Array.isArray(textMatchedOpts) && textMatchedOpts.some((o) => resolveOptionText(o).trim() !== "")
-            ? textMatchedOpts
-            : Array.isArray(positionalOpts) && positionalOpts.some((o) => resolveOptionText(o).trim() !== "")
-              ? positionalOpts
-              : seededOpts || null);
-
-        if (!rawFallback) return q;
-        return {
-          ...q,
-          options: rawFallback.map((item, idx) => {
-            const text = resolveOptionText(item);
-            if (item && typeof item === "object") {
-              return {
-                ...item,
-                id: String(item.id ?? currentOpts[idx]?.id ?? idx + 1),
-                option_text: text,
-                option_value: item.option_value || text,
-              };
-            }
-            return {
-              id: String(currentOpts[idx]?.id ?? idx + 1),
-              option_text: text,
-              option_value: text,
-            };
-          }),
-        };
-      }),
-    })),
-  };
-}
-
 function formatGenderVi(raw) {
   const normalized = normalizeGender(raw);
   if (normalized === "male") return "Nam";
@@ -227,13 +139,13 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
     }
   }, []);
 
-  const loadTemplateDetail = useCallback(async (templateId, classifyFallback = null) => {
+  const loadTemplateDetail = useCallback(async (templateId) => {
     if (!templateId) return;
     setTemplateLoading(true);
     setTemplateError("");
     try {
       const detail = await medicalRecordService.getTemplateDetail(templateId, { silent: true });
-      setTemplateDetail(hydrateTemplateOptions(detail, classifyFallback));
+      setTemplateDetail(detail);
     } catch (err) {
       setTemplateDetail(null);
       setTemplateError(err.message || "Không thể tải chi tiết biểu mẫu khám lâm sàng.");
@@ -369,7 +281,7 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
       setClassifiedResult(result);
       setTemplateAnswers({});
       setCurrentStep(3);
-      await loadTemplateDetail(result.template_id, result);
+      await loadTemplateDetail(result.template_id);
     } catch {
       // Error toast handled by interceptor
     } finally {
@@ -1184,8 +1096,7 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
                               placeholder={q.placeholder || "Nhập số"}
                               className="base-input text-sm bg-white"
                             />
-                          ) : qType === "select" &&
-                            (q.options || []).some((opt) => resolveOptionText(opt).trim() !== "") ? (
+                          ) : qType === "select" ? (
                             <Select aria-label={q.question_text}
                               value={val || ""}
                               onChange={(e) =>
