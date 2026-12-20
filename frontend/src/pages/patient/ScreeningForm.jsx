@@ -20,6 +20,16 @@ function formatDateVi(value) {
   return Number.isNaN(parsed.getTime()) ? "" : parsed.toLocaleDateString("vi-VN");
 }
 
+function resolveOptionText(opt) {
+  if (typeof opt === "string" || typeof opt === "number") return String(opt);
+  return opt?.option_text || opt?.option_value || opt?.label || opt?.text || "";
+}
+
+function resolveOptionKey(opt, idx) {
+  if (opt && typeof opt === "object" && opt.id != null) return opt.id;
+  return `${resolveOptionText(opt)}-${idx}`;
+}
+
 function formatGenderVi(raw) {
   const normalized = normalizeGender(raw);
   if (normalized === "male") return "Nam";
@@ -1095,19 +1105,22 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
                               }
                             >
                               <option value="">Chọn phương án</option>
-                              {(q.options || []).map((opt) => (
-                                <option key={opt.id} value={opt.option_text || opt.option_value}>
-                                  {opt.option_text || opt.option_value}
-                                </option>
-                              ))}
+                              {(q.options || []).map((opt, optIdx) => {
+                                const optText = resolveOptionText(opt);
+                                return (
+                                  <option key={resolveOptionKey(opt, optIdx)} value={optText}>
+                                    {optText}
+                                  </option>
+                                );
+                              })}
                             </Select>
                           ) : qType === "radio" ? (
                             <div className="flex flex-wrap gap-2">
-                              {(q.options || []).map((opt) => {
-                                const optText = opt.option_text || opt.option_value;
+                              {(q.options || []).map((opt, optIdx) => {
+                                const optText = resolveOptionText(opt);
                                 return (
                                   <label
-                                    key={opt.id}
+                                    key={resolveOptionKey(opt, optIdx)}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--base-border-opaque)] bg-white text-xs cursor-pointer"
                                   >
                                     <input
@@ -1128,12 +1141,12 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
                             </div>
                           ) : ["multi_select", "multiselect", "checkbox"].includes(qType) ? (
                             <div className="flex flex-wrap gap-2">
-                              {(q.options || []).map((opt) => {
-                                const optText = opt.option_text || opt.option_value;
+                              {(q.options || []).map((opt, optIdx) => {
+                                const optText = resolveOptionText(opt);
                                 const checked = Array.isArray(val) && val.includes(optText);
                                 return (
                                   <label
-                                    key={opt.id}
+                                    key={resolveOptionKey(opt, optIdx)}
                                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--base-border-opaque)] bg-white text-xs cursor-pointer"
                                   >
                                     <input
