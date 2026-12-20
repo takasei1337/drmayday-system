@@ -1,27 +1,51 @@
-import { useState } from "react";
+import { CircleX, Eye, EyeOff } from "lucide-react";
+import { useState, useId } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
-import apiClient from "../../services/apiClient";
+import { authService } from "../../services";
 import Select from "../../components/ui/Select";
+import PasswordRequirements from "../../components/ui/PasswordRequirements";
+import { evaluatePasswordRules, validateVietnamesePhone } from "../../utils/validationUtils";
+
+const CAREER_OPTIONS = [
+  { value: "", label: "-- Chọn nghề nghiệp --" },
+  { value: "Cong nhan", label: "Công nhân" },
+  { value: "Nong dan", label: "Nông dân" },
+  { value: "Hoc sinh - Sinh vien", label: "Học sinh - Sinh viên" },
+  { value: "Can bo cong chuc", label: "Cán bộ công chức" },
+  { value: "Khac", label: "Khác" },
+];
+
+const GENDER_OPTIONS = [
+  { value: "female", label: "Nữ" },
+  { value: "male", label: "Nam" },
+];
 
 export default function RegisterPage() {
   const navigate = useNavigate();
 
-  // Mode: 'first_time' or 'has_his'
-  const [regMode, setRegMode] = useState("first_time");
-  const [hisCodeInput, setHisCodeInput] = useState("");
-  const [hisFound, setHisFound] = useState(false);
+  const fullNameId = useId();
+  const phoneId = useId();
+  const yobId = useId();
+  const genderId = useId();
+  const careerId = useId();
+  const bhytId = useId();
+  const cityId = useId();
+  const communeId = useId();
+  const hamletId = useId();
+  const pwdId = useId();
+  const confirmId = useId();
 
-  // Form State
+  // Form State (strictly aligned with DB tables public.nguoi & public.benhnhan, zero ma_his exposed to patient)
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [yearOfBirth, setYearOfBirth] = useState("");
   const [gender, setGender] = useState("female");
-  const [heightCm, setHeightCm] = useState("");
-  const [weightKg, setWeightKg] = useState("");
   const [career, setCareer] = useState("");
   const [bhyt, setBhyt] = useState("");
-  const [address, setAddress] = useState("");
+  const [cityAddress, setCityAddress] = useState("");
+  const [communeAddress, setCommuneAddress] = useState("");
+  const [hamletAddress, setHamletAddress] = useState("");
 
   // Passwords
   const [password, setPassword] = useState("");
@@ -31,80 +55,49 @@ export default function RegisterPage() {
 
   // Terms & Submission
   const [agreeTerms, setAgreeTerms] = useState(false);
+  const [phoneTouched, setPhoneTouched] = useState(false);
+  const [confirmTouched, setConfirmTouched] = useState(false);
+  const [yearTouched, setYearTouched] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  // BMI Calculation (Chuẩn WHO cho người Châu Á)
-  const heightVal = parseFloat(heightCm);
-  const weightVal = parseFloat(weightKg);
-  const bmiValue =
-    heightVal > 0 && weightVal > 0
-      ? Math.round((weightVal / ((heightVal / 100) * (heightVal / 100))) * 10) / 10
-      : 0;
+  const phoneCheck = validateVietnamesePhone(phone);
+  const pwdEval = evaluatePasswordRules(password, confirmPassword);
+  const yobNum = Number(yearOfBirth);
+  const yobValid =
+    !yearOfBirth || (Number.isInteger(yobNum) && yobNum >= 1900 && yobNum <= new Date().getFullYear());
+  const showPhoneError =
+    (phoneTouched || submitted) &&
+    !phoneCheck.isValid;
 
-  const getBmiClassification = (v) => {
-    if (v === 0) return { label: "Chưa đủ dữ liệu", tagClass: "base-tag-neutral" };
-    if (v < 18.5) return { label: "Thiếu cân (BMI < 18.5)", tagClass: "base-tag-warning" };
-    if (v < 23.0) return { label: "Bình thường (BMI 18.5 - 22.9)", tagClass: "base-tag-positive" };
-    if (v < 25.0) return { label: "Thừa cân / Tiền béo phì (BMI 23 - 24.9)", tagClass: "base-tag-warning" };
-    return { label: "Béo phì (BMI ≥ 25.0)", tagClass: "base-tag-negative" };
-  };
-
-  const bmiClassification = getBmiClassification(bmiValue);
-
-  const handleSwitchRegMode = (mode) => {
-    setRegMode(mode);
-    if (mode === "first_time" && (hisFound || hisCodeInput)) {
-      setHisFound(false);
-      setHisCodeInput("");
-      setFullName("");
-      setPhone("");
-      setYearOfBirth("");
-      setGender("female");
-      setHeightCm("");
-      setWeightKg("");
-      setCareer("");
-      setBhyt("");
-      setAddress("");
-    }
-  };
-
-  // Handle HIS Lookup
-  const handleLookupHis = async () => {
-    if (!hisCodeInput.trim()) {
-      toast.error("Vui lòng nhập mã bệnh nhân HIS!");
-      return;
-    }
-    try {
-      const res = await apiClient.get("/auth/his-lookup", {
-        params: { code: hisCodeInput.trim() },
-      });
-      const d = res.data || {};
-      if (d.full_name) setFullName(d.full_name);
-      if (d.phone) setPhone(d.phone);
-      if (d.date_of_birth) setYearOfBirth(String(d.date_of_birth).slice(0, 4));
-      if (d.gender) setGender(d.gender === "Nữ" ? "female" : "male");
-      if (d.bhyt_code !== undefined) setBhyt(d.bhyt_code);
-      if (d.address) setAddress(d.address);
-      setHisFound(true);
-      toast.success("Đã tìm thấy thông tin bệnh nhân trên hệ thống HIS!");
-    } catch {
-      setHisFound(false);
-    }
-  };
-
+  const mismatch = (confirmTouched || submitted) && pwdEval.confirmChecked && !pwdEval.confirmMatches;
+  const yearError = (yearTouched || submitted) && !yobValid;
   const handleSubmit = async (e) => {
     e.preventDefault();
-    const cleanPhone = phone.replace(/\s+/g, "").trim();
-    if (!fullName.trim() || !cleanPhone) {
-      toast.error("Vui lòng điền Họ và tên và Số điện thoại!");
+    if (isLoading) return;
+    setSubmitted(true);
+    const cleanPhone = phoneCheck.normalized;
+
+    if (!fullName.trim()) {
+      document.getElementById(fullNameId)?.focus();
+      toast.error("Vui lòng điền Họ và tên bệnh nhân!");
       return;
     }
-    if (!password || password.length < 6) {
-      toast.error("Mật khẩu phải có tối thiểu 6 ký tự!");
+    if (!phoneCheck.isValid) {
+      document.getElementById(phoneId)?.focus();
       return;
     }
-    if (password !== confirmPassword) {
-      toast.error("Xác nhận mật khẩu không trùng khớp!");
+    if (!yearOfBirth || !yobValid) {
+      document.getElementById(yobId)?.focus();
+      return;
+    }
+    if (!pwdEval.isValid) {
+      document.getElementById(pwdId)?.focus();
+      toast.error("Mật khẩu chưa đạt đủ điều kiện bảo mật bắt buộc!");
+      return;
+    }
+    if (!pwdEval.confirmMatches) {
+      document.getElementById(confirmId)?.focus();
       return;
     }
     if (!agreeTerms) {
@@ -114,16 +107,18 @@ export default function RegisterPage() {
 
     setIsLoading(true);
     try {
-      await apiClient.post("/auth/signup", {
+      await authService.signup({
         full_name: fullName.trim(),
         phone: cleanPhone,
         password,
-        year_of_birth: yearOfBirth ? Number(yearOfBirth) : undefined,
+        year_of_birth: Number(yearOfBirth),
         gender,
-        career: career.trim() || undefined,
+        career: career || undefined,
         health_insurance_number: bhyt.trim() || undefined,
-        city_address: address.trim() || undefined,
-        ma_his: regMode === "has_his" && hisCodeInput.trim() ? hisCodeInput.trim() : undefined,
+        city_address: cityAddress.trim() || undefined,
+        dia_chi_tinh_tp: cityAddress.trim() || undefined,
+        dia_chi_xa_phuong: communeAddress.trim() || undefined,
+        dia_chi_so_nha_thon_pho: hamletAddress.trim() || undefined,
       });
       toast.success("Đăng ký hồ sơ bệnh nhân thành công! Vui lòng đăng nhập.");
       navigate("/login");
@@ -135,354 +130,264 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Mobile Branding Header */}
-      <div className="lg:hidden flex items-center gap-3 mb-4">
-        <img
-          src="/images/logo/drmayday-logo.png"
-          alt="DrMayDay"
-          className="h-10 w-auto object-contain"
-        />
-      </div>
+    <div className="ds-card ds-group p-[var(--ds-card-padding)] mb-6">
 
-      {/* Header */}
+
       <div>
-        <h2 className="text-2xl font-bold text-[var(--base-brand-navy)] tracking-tight">
-          Đăng Ký Hồ Sơ Khám
-        </h2>
+        <h1 className="base-heading-h1 text-[var(--hospital-navy)] text-center">
+          Đăng ký hồ sơ khám
+        </h1>
       </div>
 
-      {/* Mode Selection: Lần đầu khám vs Đã từng khám */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <label
-          onClick={() => handleSwitchRegMode("first_time")}
-          className={`base-selection-card rounded-lg flex items-start gap-3 cursor-pointer transition-all ${
-            regMode === "first_time" ? "is-selected" : ""
-          }`}
-        >
-          <input
-            type="radio"
-            name="regMode"
-            checked={regMode === "first_time"}
-            onChange={() => handleSwitchRegMode("first_time")}
-            className="h-4 w-4 text-[var(--base-brand-blue)] mt-1"
-          />
-          <div>
-            <div className="text-xs font-bold text-gray-900">Lần đầu khám</div>
-            <p className="text-xs text-gray-500">Khởi tạo hồ sơ bệnh án điện tử mới</p>
-          </div>
-        </label>
-
-        <label
-          onClick={() => handleSwitchRegMode("has_his")}
-          className={`base-selection-card rounded-lg flex items-start gap-3 cursor-pointer transition-all ${
-            regMode === "has_his" ? "is-selected" : ""
-          }`}
-        >
-          <input
-            type="radio"
-            name="regMode"
-            checked={regMode === "has_his"}
-            onChange={() => handleSwitchRegMode("has_his")}
-            className="h-4 w-4 text-[var(--base-brand-blue)] mt-1"
-          />
-          <div>
-            <div className="text-xs font-bold text-gray-900">Đã từng khám tại viện</div>
-            <p className="text-xs text-gray-500">Liên kết mã bệnh nhân HIS có sẵn</p>
-          </div>
-        </label>
-      </div>
-
-      {/* HIS Lookup Sub-card (when has_his) */}
-      {regMode === "has_his" && (
-        <div className="p-4 rounded-lg bg-[var(--base-bg-surface-alt)] border border-[var(--base-border-opaque)] space-y-3">
-          <div className="flex items-center gap-2">
-            <span className="isax-b icon-hospital text-base text-[var(--base-brand-blue)]"></span>
-            <span className="text-xs font-bold text-gray-900">
-              Đối soát mã định danh HIS bệnh viện
-            </span>
-          </div>
-          <p className="text-xs text-gray-500">
-            Nhập mã in trên sổ khám hoặc đơn thuốc để tự động nạp thông tin cá nhân.
-          </p>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={hisCodeInput}
-              onChange={(e) => setHisCodeInput(e.target.value)}
-              placeholder="Ví dụ: DL-2026-0888"
-              className="base-input font-mono uppercase text-xs flex-1 rounded-lg"
-            />
-            <button
-              type="button"
-              onClick={handleLookupHis}
-              className="base-btn base-btn-secondary shrink-0 !px-4 !py-2 !gap-2 text-xs font-bold cursor-pointer rounded-lg"
-            >
-              <span className="isax icon-search-normal-1 text-xs"></span>
-              <span>Đối soát</span>
-            </button>
-          </div>
-
-          {hisFound && (
-            <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2">
-              <span className="isax-b icon-tick-circle text-base text-emerald-600"></span>
-              <span>Đã nạp thông tin hồ sơ HIS của bệnh nhân: <strong>{fullName}</strong></span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Main Registration Form */}
-      <form onSubmit={handleSubmit} autoComplete="off" className="space-y-6">
+      <form onSubmit={handleSubmit} className="ds-form">
         {/* Section 1: Demographics */}
-        <div className="space-y-4 pt-2 border-t border-[var(--base-border-opaque)]">
-          <h3 className="text-xs font-bold text-gray-900">
-            Thông tin nhân khẩu học
-          </h3>
+        <div className="space-y-4 pt-2 border-t border-[var(--dm-ink)]/10">
+          <h2 className="text-sm font-semibold text-[var(--dm-ink)]">
+            Thông tin cá nhân
+          </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Full Name */}
             <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Họ và tên bệnh nhân *
+              <label htmlFor={fullNameId} className="block base-label mb-1">
+                Họ và tên bệnh nhân <span className="text-[#DC2626]">*</span>
               </label>
               <input
+                id={fullNameId} autoComplete="name"
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Ví dụ: Nguyễn Thị Mai"
-                className="base-input text-xs rounded-lg"
+                className="base-input text-sm"
                 required
               />
             </div>
 
             {/* Phone */}
             <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Số điện thoại di động *
+              <label htmlFor={phoneId} className="block base-label mb-1">
+                Số điện thoại di động <span className="text-[#DC2626]">*</span>
               </label>
               <input
+                id={phoneId}
                 type="tel"
+                inputMode="numeric"
                 name="reg_phone"
-                autoComplete="off"
+                autoComplete="tel"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
-                placeholder="Ví dụ: 0988 776 655"
-                className="base-input text-xs font-mono rounded-lg"
+                onBlur={() => setPhoneTouched(true)}
+                placeholder="Ví dụ: 0988776655"
+                aria-invalid={showPhoneError}
+                aria-describedby={showPhoneError ? phoneId + "-error" : undefined}
+                className={`base-input text-sm base-mono ${
+                  showPhoneError ? "is-error" : ""
+                }`}
                 required
               />
+              {showPhoneError && (
+                <p
+                  role="alert" id={phoneId + "-error"}
+                  className="mt-1 text-[12px] font-medium flex items-center gap-1.5 text-[#DC2626] ds-transition"
+                >
+                  <CircleX size={17} className="text-[13px] shrink-0" aria-hidden="true" />
+                  <span>{phoneCheck.message}</span>
+                </p>
+              )}
             </div>
 
             {/* Year of birth */}
             <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Năm sinh *
+              <label htmlFor={yobId} className="block base-label mb-1">
+                Năm sinh <span className="text-[#DC2626]">*</span>
               </label>
               <input
+                id={yobId}
+                onBlur={() => setYearTouched(true)}
+                aria-invalid={yearError}
+                aria-describedby={yearError ? yobId + "-error" : undefined}
+                autoComplete="bday-year"
                 type="number"
+                inputMode="numeric"
                 value={yearOfBirth}
                 onChange={(e) => setYearOfBirth(e.target.value)}
-                min="1920"
-                max="2026"
+                min="1900"
+                max={new Date().getFullYear()}
                 placeholder="1995"
-                className="base-input text-xs font-mono rounded-lg"
+                className={`base-input text-sm base-mono ${yearError ? "is-error" : ""}`}
                 required
               />
+              {yearError && <p role="alert" id={yobId + "-error"} className="mt-1 text-xs text-[#B91C1C]">Nhập năm từ 1900 đến {new Date().getFullYear()}.</p>}
             </div>
 
-            {/* Gender */}
+            {/* Gender (strictly Nam / Nữ matching public.nguoi.gioi_tinh) */}
             <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Giới tính *
-              </label>
               <Select
+                id={genderId}
+                label="Giới tính"
+                required
                 value={gender}
                 onChange={(e) => setGender(e.target.value)}
-                className="text-xs rounded-lg"
-              >
-                <option value="female">Nữ</option>
-                <option value="male">Nam</option>
-                <option value="other">Khác</option>
-              </Select>
-            </div>
-
-            {/* Height & Weight */}
-            <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Chiều cao (cm)
-              </label>
-              <input
-                type="number"
-                value={heightCm}
-                onChange={(e) => setHeightCm(e.target.value)}
-                placeholder="162"
-                min="50"
-                max="250"
-                className="base-input text-xs font-mono rounded-lg"
+                options={GENDER_OPTIONS}
               />
             </div>
 
+            {/* Career (strictly 5 DB enum options + placeholder) */}
             <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Cân nặng (kg)
-              </label>
-              <input
-                type="number"
-                value={weightKg}
-                onChange={(e) => setWeightKg(e.target.value)}
-                placeholder="54"
-                min="10"
-                max="300"
-                className="base-input text-xs font-mono rounded-lg"
-              />
-            </div>
-          </div>
-
-          {/* Calculated BMI Banner */}
-          {bmiValue > 0 && (
-            <div className="p-3.5 rounded-lg bg-[var(--base-bg-surface-alt)] border border-[var(--base-border-opaque)] flex items-center justify-between">
-              <div>
-                <span className="text-xs text-gray-500 block">
-                  Chỉ số khối cơ thể (BMI Lâm sàng):
-                </span>
-                <div className="flex items-center gap-2 mt-0.5">
-                  <span className="text-base font-extrabold text-gray-900 font-mono">
-                    {bmiValue} kg/m²
-                  </span>
-                  <span className={`base-tag ${bmiClassification.tagClass} text-xs font-bold`}>
-                    {bmiClassification.label}
-                  </span>
-                </div>
-              </div>
-              <span className="text-xs text-gray-400 hidden sm:inline">
-                Chuẩn WHO cho người Châu Á
-              </span>
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Career */}
-            <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Nghề nghiệp
-              </label>
               <Select
+                id={careerId}
+                label="Nghề nghiệp"
                 value={career}
                 onChange={(e) => setCareer(e.target.value)}
-                className="text-xs rounded-lg"
-              >
-                <option value="Nhân viên văn phòng">Nhân viên văn phòng</option>
-                <option value="Công nhân">Công nhân</option>
-                <option value="Nông dân">Nông dân</option>
-                <option value="Học sinh - Sinh viên">Học sinh - Sinh viên</option>
-                <option value="Cán bộ công chức">Cán bộ công chức</option>
-                <option value="Lao động tự do">Lao động tự do</option>
-                <option value="Khác">Khác</option>
-              </Select>
+                options={CAREER_OPTIONS}
+                placeholder="-- Chọn nghề nghiệp --"
+              />
             </div>
 
             {/* Insurance Number */}
             <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
+              <label htmlFor={bhytId} className="block base-label mb-1">
                 Số thẻ Bảo hiểm Y tế (BHYT)
               </label>
               <input
+                id={bhytId}
                 type="text"
                 name="reg_bhyt"
                 autoComplete="off"
                 value={bhyt}
                 onChange={(e) => setBhyt(e.target.value)}
                 placeholder="Ví dụ: DN4010120894567"
-                className="base-input text-xs font-mono uppercase rounded-lg"
+                className="base-input text-sm base-mono uppercase placeholder:normal-case"
               />
             </div>
 
-            {/* Address */}
-            <div className="sm:col-span-2">
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Địa chỉ nơi cư trú (Tỉnh/Thành phố, Quận/Huyện)
+            {/* 3-Column Address matching public.nguoi */}
+            <div>
+              <label htmlFor={cityId} className="block base-label mb-1">
+                Tỉnh / Thành phố
               </label>
               <input
+                id={cityId} autoComplete="address-level1"
                 type="text"
-                name="reg_address"
-                autoComplete="street-address"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
+                value={cityAddress}
+                onChange={(e) => setCityAddress(e.target.value)}
                 placeholder="Ví dụ: Hà Nội"
-                className="base-input text-xs rounded-lg"
+                className="base-input text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor={communeId} className="block base-label mb-1">
+                Quận / Huyện / Xã / Phường
+              </label>
+              <input
+                id={communeId} autoComplete="address-level2"
+                type="text"
+                value={communeAddress}
+                onChange={(e) => setCommuneAddress(e.target.value)}
+                placeholder="Ví dụ: Phường Phương Mai"
+                className="base-input text-sm"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor={hamletId} className="block base-label mb-1">
+                Số nhà / Thôn / Phố
+              </label>
+              <input
+                id={hamletId}
+                type="text"
+                value={hamletAddress}
+                onChange={(e) => setHamletAddress(e.target.value)}
+                placeholder="Ví dụ: Số 15A Phương Mai"
+                className="base-input text-sm"
               />
             </div>
           </div>
         </div>
 
         {/* Section 2: Security & Credentials */}
-        <div className="space-y-4 pt-2 border-t border-[var(--base-border-opaque)]">
-          <h3 className="text-xs font-bold text-gray-900">
-            Thiết lập mật khẩu bảo mật
-          </h3>
+        <div className="space-y-4 pt-3 border-t border-[var(--dm-ink)]/10">
+          <h2 className="text-sm font-semibold text-[var(--dm-ink)]">
+            Tạo mật khẩu
+          </h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Mật khẩu bảo mật *
+              <label htmlFor={pwdId} className="block base-label mb-1">
+                Mật khẩu <span className="text-[#DC2626]">*</span>
               </label>
               <div className="relative">
                 <input
+                  id={pwdId} aria-describedby={pwdId + "-rules"} aria-invalid={submitted && !pwdEval.isValid}
                   type={showPassword ? "text" : "password"}
                   name="reg_password"
                   autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Tối thiểu 6 ký tự"
-                  className="base-input !pr-10 text-xs rounded-lg"
+                  placeholder="Tối thiểu 8 ký tự..."
+                  className="base-input !pr-11 text-sm"
                   required
                 />
                 <button
                   type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                  aria-pressed={showPassword}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-[8px] flex items-center justify-center text-[#64748B] hover:text-[var(--dm-ink)] hover:bg-[var(--dm-soft)] ds-transition cursor-pointer"
                 >
-                  <span className={`isax ${showPassword ? "icon-eye" : "icon-eye-slash"} text-base`}></span>
+                  {showPassword ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
                 </button>
               </div>
             </div>
 
             <div>
-              <label className="base-label-sm text-[var(--base-content-secondary)] block mb-1">
-                Xác nhận lại mật khẩu *
+              <label htmlFor={confirmId} className="block base-label mb-1">
+                Xác nhận lại mật khẩu <span className="text-[#DC2626]">*</span>
               </label>
               <div className="relative">
                 <input
+                  id={confirmId}
+                  onBlur={() => setConfirmTouched(true)}
+                  aria-invalid={mismatch}
+                  aria-describedby={mismatch ? confirmId + "-error" : undefined}
                   type={showConfirmPassword ? "text" : "password"}
                   name="reg_confirm_password"
                   autoComplete="new-password"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="Nhập lại mật khẩu"
-                  className="base-input !pr-10 text-xs rounded-lg"
+                  className={`base-input !pr-11 text-sm ${
+                    mismatch ? "is-error" : ""
+                  }`}
                   required
                 />
                 <button
                   type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={showConfirmPassword ? "Ẩn mật khẩu xác nhận" : "Hiện mật khẩu xác nhận"}
+                  aria-pressed={showConfirmPassword}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-[8px] flex items-center justify-center text-[#64748B] hover:text-[var(--dm-ink)] hover:bg-[var(--dm-soft)] ds-transition cursor-pointer"
                 >
-                  <span className={`isax ${showConfirmPassword ? "icon-eye" : "icon-eye-slash"} text-base`}></span>
+                  {showConfirmPassword ? <EyeOff size={18} aria-hidden /> : <Eye size={18} aria-hidden />}
                 </button>
               </div>
             </div>
           </div>
 
+          {mismatch && <p role="alert" id={confirmId + "-error"} className="mt-1 text-xs text-[#B91C1C]">Mật khẩu xác nhận chưa trùng khớp.</p>}
+          <PasswordRequirements id={pwdId + "-rules"} password={password} />
+
           {/* Agreement Checkbox */}
-          <label className="flex items-start gap-3 cursor-pointer pt-2">
+          <label className="flex items-start gap-3 cursor-pointer pt-1">
             <input
               type="checkbox"
               checked={agreeTerms}
               onChange={(e) => setAgreeTerms(e.target.checked)}
-              className="mt-1 h-4 w-4 rounded border-gray-300 text-[var(--base-brand-blue)] focus:ring-blue-500 cursor-pointer"
+              className="mt-1 h-4 w-4 rounded border-[var(--dm-ink)]/30 text-[var(--dm-ink)] focus:ring-[#3967B5] cursor-pointer"
               required
             />
-            <span className="text-xs text-gray-600 leading-relaxed">
+            <span className="text-xs text-[#334155] leading-relaxed">
               Tôi xác nhận các thông tin khai báo trên là trung thực và đồng ý để Bệnh viện Da liễu Trung ương quản lý hồ sơ bệnh án theo tiêu chuẩn bảo vệ dữ liệu cá nhân y tế.
             </span>
           </label>
@@ -493,21 +398,17 @@ export default function RegisterPage() {
           <button
             type="submit"
             disabled={isLoading}
-            className="base-btn base-btn-primary w-full py-3.5 text-xs font-bold justify-center cursor-pointer disabled:opacity-50"
+            className="base-btn base-btn-primary w-full h-12 text-sm font-semibold justify-center cursor-pointer ds-transition"
           >
-            {isLoading ? (
-              <span>Đang khởi tạo hồ sơ...</span>
-            ) : (
-              <span>Đăng Ký Hồ Sơ Khám</span>
-            )}
+            <span>{isLoading ? "Đang khởi tạo hồ sơ..." : "Đăng ký hồ sơ khám"}</span>
           </button>
         </div>
       </form>
 
       {/* Footer */}
-      <div className="pt-4 border-t border-[var(--base-border-opaque)] text-center text-xs text-[var(--base-content-secondary)]">
+      <div className="pt-4 border-t border-[var(--dm-ink)]/10 text-center text-xs text-[#475569]">
         Đã có tài khoản hồ sơ y tế?{" "}
-        <Link to="/login" className="text-[var(--base-brand-blue)] font-bold hover:underline">
+        <Link to="/login" className="text-[var(--dm-accent)] font-semibold hover:underline">
           Đăng nhập ngay
         </Link>
       </div>

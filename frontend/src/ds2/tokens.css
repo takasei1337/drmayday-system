@@ -1,0 +1,41 @@
+:root {
+  /* Typography */
+  --v2-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  /* Brand & Accent (Teal) */
+  --v2-teal-100: #ccf0e8;
+  --v2-teal-500: #00997a;
+  --v2-accent: #007d65;
+  --v2-hover: #006652;
+  --v2-soft: #eef8f6;
+  --v2-focus: #00b48d;
+
+  /* Surfaces & Neutrals */
+  --v2-canvas: #f6f9fb;
+  --v2-surface: #ffffff;
+  --v2-cell-bg: #ffffff;
+  --v2-slate-25: #fafbfd;
+  --v2-slate-50: #f2f6fa;
+  --v2-ink: #0f1c2e;
+  --v2-muted: #526275;
+  --v2-line: #dce5ee;
+  --v2-field-border: #cad6e0;
+
+  /* Semantic */
+  --v2-danger: #c81e3a;
+
+  /* Layout & Spacing */
+  --v2-page: clamp(16px, 2.2vw, 28px);
+  --v2-pad: 20px;
+  --v2-modal-pad: 24px;
+  --v2-gap: 20px;
+
+  /* Radii */
+  --v2-panel-radius: 14px;
+  --v2-control-radius: 8px;
+
+  /* Elevation & Motion */
+  --v2-shadow: 0 1px 2px rgba(15, 28, 46, 0.05), 0 1px 3px rgba(15, 28, 46, 0.04);
+  --v2-elevated: 0 12px 32px -8px rgba(15, 28, 46, 0.14), 0 2px 6px rgba(15, 28, 46, 0.06);
+  --v2-speed: 150ms;
+}

@@ -15,15 +15,21 @@ router.post('/login', authController.login);
 router.post('/refresh-token', authController.refreshToken);
 router.post('/refresh_token', authController.refreshToken);
 
-// 1.3 Đăng xuất (Sheet 1.3 logout)
+// 1.3 Đăng xuất & Quản lý phiên thiết bị (Sheet 1.3 + 30_11_ver2)
 router.post('/logout', authenticate, authController.logout);
+router.post('/logout-all', authenticate, authController.logoutAllOtherSessions);
+router.post('/logout_all', authenticate, authController.logoutAllOtherSessions);
+router.get('/sessions', authenticate, authController.listSessions);
+router.delete('/sessions/:id', authenticate, authController.revokeSession);
 
 router.get('/his-lookup', authController.hisLookup);
 router.get('/his_lookup', authController.hisLookup);
 
-// 1.4 Quên mật khẩu & Đặt lại mật khẩu
+// 1.4 Quên mật khẩu, Xác minh OTP & Đặt lại mật khẩu (14_12 makhoiphuc)
 router.post('/forgot_password', authController.forgotPassword);
 router.post('/forgot-password', authController.forgotPassword);
+router.post('/verify_otp', authController.verifyResetOtp);
+router.post('/verify-otp', authController.verifyResetOtp);
 router.post('/reset_password', authController.resetPassword);
 router.post('/reset-password', authController.resetPassword);
 

@@ -136,25 +136,33 @@ function formatBranchDetail(row, meta) {
   };
 }
 
-function formatDepartmentDetail(dept) {
+function formatDepartmentDetail(row) {
+  const nowIso = new Date().toISOString();
   return {
-    id: Number(dept.id),
-    name: dept.departmentName,
-    description: dept.description ?? null,
-    branch_id: Number(dept.maChiNhanh),
-    created_at: dept.createdAt.toISOString(),
-    updated_at: dept.updatedAt.toISOString(),
+    id: Number(row.ma_khoa_phong),
+    name: row.ten_khoa_phong,
+    type: row.loai_khoa || 'Lâm sàng',
+    description: row.mo_ta ?? null,
+    branch_id: Number(row.ma_chi_nhanh),
+    created_at: nowIso,
+    updated_at: nowIso,
   };
 }
 
 function formatRoomDetail(row, meta) {
   const nowIso = new Date().toISOString();
-  const hasDept = meta?.departmentId !== null && meta?.departmentId !== undefined;
+  const deptVal =
+    row.ma_khoa_phong !== null && row.ma_khoa_phong !== undefined
+      ? Number(row.ma_khoa_phong)
+      : meta?.departmentId !== null && meta?.departmentId !== undefined
+      ? Number(meta.departmentId)
+      : null;
   return {
     id: Number(row.ma_phong_kham),
     name: row.ten_phong_kham,
     description: meta?.description ?? null,
-    department_id: hasDept ? Number(meta.departmentId) : null,
+    department_id: deptVal,
+    branch_id: row.ma_chi_nhanh !== undefined ? Number(row.ma_chi_nhanh) : null,
     created_at: meta?.createdAt ? meta.createdAt.toISOString() : nowIso,
     updated_at: meta?.updatedAt ? meta.updatedAt.toISOString() : nowIso,
   };
@@ -220,18 +228,14 @@ class TopologyService {
       throw err;
     }
 
-    try {
-      const meta = await prisma.branchMeta.upsert({
+    const meta = await prisma.branchMeta
+      .upsert({
         where: { maChiNhanh: BigInt(row.ma_chi_nhanh) },
         create: { maChiNhanh: BigInt(row.ma_chi_nhanh) },
         update: { updatedAt: new Date() },
-      });
-      return formatBranchDetail(row, meta);
-    } catch (err) {
-      // Compensate Main DB row if Sub DB metadata write fails
-      await db.query('DELETE FROM public.chinhanh WHERE ma_chi_nhanh = $1', [row.ma_chi_nhanh]).catch(() => {});
-      throw err;
-    }
+      })
+      .catch(() => null);
+    return formatBranchDetail(row, meta);
   }
 
   async listBranches() {
@@ -246,11 +250,13 @@ class TopologyService {
     const rows = result.rows;
     if (rows.length === 0) return [];
 
-    const metas = await prisma.branchMeta.findMany({
-      where: {
-        maChiNhanh: { in: rows.map((r) => BigInt(r.ma_chi_nhanh)) },
-      },
-    });
+    const metas = await prisma.branchMeta
+      .findMany({
+        where: {
+          maChiNhanh: { in: rows.map((r) => BigInt(r.ma_chi_nhanh)) },
+        },
+      })
+      .catch(() => []);
     const metaMap = new Map(metas.map((m) => [String(m.maChiNhanh), m]));
     const nowIso = new Date().toISOString();
 
@@ -283,9 +289,11 @@ class TopologyService {
       throw createSheetError('Không tìm thấy chi nhánh', 9992, 404);
     }
 
-    const meta = await prisma.branchMeta.findUnique({
-      where: { maChiNhanh: BigInt(branchId) },
-    });
+    const meta = await prisma.branchMeta
+      .findUnique({
+        where: { maChiNhanh: BigInt(branchId) },
+      })
+      .catch(() => null);
 
     return formatBranchDetail(result.rows[0], meta);
   }
@@ -339,11 +347,13 @@ class TopologyService {
       [nextName, nextAddress, nextPhone, branchId]
     );
 
-    const meta = await prisma.branchMeta.upsert({
-      where: { maChiNhanh: BigInt(branchId) },
-      create: { maChiNhanh: BigInt(branchId) },
-      update: { updatedAt: new Date() },
-    });
+    const meta = await prisma.branchMeta
+      .upsert({
+        where: { maChiNhanh: BigInt(branchId) },
+        create: { maChiNhanh: BigInt(branchId) },
+        update: { updatedAt: new Date() },
+      })
+      .catch(() => null);
 
     return formatBranchDetail(updatedRes.rows[0], meta);
   }
@@ -359,13 +369,13 @@ class TopologyService {
       throw createSheetError('Không tìm thấy chi nhánh', 9992, 404);
     }
 
-    const [deptCount, roomRes, staffRes] = await Promise.all([
-      prisma.department.count({ where: { maChiNhanh: BigInt(branchId) } }),
+    const [deptRes, roomRes, staffRes] = await Promise.all([
+      db.query('SELECT COUNT(*)::int AS cnt FROM public.khoaphong WHERE ma_chi_nhanh = $1', [branchId]),
       db.query('SELECT COUNT(*)::int AS cnt FROM public.phongkham WHERE ma_chi_nhanh = $1', [branchId]),
       db.query('SELECT COUNT(*)::int AS cnt FROM public.nhanvien WHERE ma_chi_nhanh = $1', [branchId]),
     ]);
 
-    if (deptCount > 0 || roomRes.rows[0].cnt > 0 || staffRes.rows[0].cnt > 0) {
+    if (deptRes.rows[0].cnt > 0 || roomRes.rows[0].cnt > 0 || staffRes.rows[0].cnt > 0) {
       throw createSheetError('Chi nhánh đang có khoa/phòng/nhân viên trực thuộc', 1009);
     }
 
@@ -378,15 +388,17 @@ class TopologyService {
       throw err;
     }
 
-    await prisma.branchMeta.deleteMany({
-      where: { maChiNhanh: BigInt(branchId) },
-    });
+    await prisma.branchMeta
+      .deleteMany({
+        where: { maChiNhanh: BigInt(branchId) },
+      })
+      .catch(() => null);
 
     return {};
   }
 
   // =========================================================================
-  // 2. DEPARTMENTS (prisma.department)
+  // 2. DEPARTMENTS (15_12 Main DB public.khoaphong)
   // =========================================================================
 
   async createDepartment(body = {}) {
@@ -399,6 +411,7 @@ class TopologyService {
     }
     const branchId = parsePositiveBodyInt(body.branch_id, 'branch_id');
     const description = parseOptionalDescription(body.description);
+    const loaiKhoa = parseOptionalNonEmptyString(body.type || body.loai_khoa, 'loai_khoa', 100) || 'Lâm sàng';
 
     const branchRes = await db.query(
       'SELECT ma_chi_nhanh FROM public.chinhanh WHERE ma_chi_nhanh = $1',
@@ -408,53 +421,45 @@ class TopologyService {
       throw createSheetError('Chi nhánh không tồn tại', 9992, 404);
     }
 
-    const dept = await withDeptCreationLock(`${branchId}:${name.toLowerCase()}`, async () => {
-      const existingInBranch = await prisma.department.findFirst({
-        where: {
-          maChiNhanh: BigInt(branchId),
-          departmentName: { equals: name, mode: 'insensitive' },
-        },
-        select: { id: true },
-      });
-      if (existingInBranch) {
+    const row = await withDeptCreationLock(`${branchId}:${name.toLowerCase()}`, async () => {
+      const dupRes = await db.query(
+        'SELECT ma_khoa_phong FROM public.khoaphong WHERE ma_chi_nhanh = $1 AND LOWER(TRIM(ten_khoa_phong)) = LOWER($2) LIMIT 1',
+        [branchId, name]
+      );
+      if (dupRes.rows.length > 0) {
         throw createSheetError('Khoa/phòng ban đã tồn tại trong chi nhánh này', 9996, 409);
       }
 
-      const rand = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const departmentCode = `DEPT_${Date.now()}_${rand}`;
-
-      return prisma.department.create({
-        data: {
-          maChiNhanh: BigInt(branchId),
-          departmentCode,
-          departmentName: name,
-          description: description !== undefined ? description : null,
-        },
-      });
+      const ins = await db.query(
+        `INSERT INTO public.khoaphong (ten_khoa_phong, loai_khoa, mo_ta, ma_chi_nhanh)
+         VALUES ($1, $2, $3, $4)
+         RETURNING ma_khoa_phong, ten_khoa_phong, loai_khoa, mo_ta, ma_chi_nhanh`,
+        [name, loaiKhoa, description !== undefined ? description : null, branchId]
+      );
+      return ins.rows[0];
     });
 
     return {
-      id: Number(dept.id),
-      name: dept.departmentName,
-      branch_id: Number(dept.maChiNhanh),
-      description: dept.description ?? null,
-      created_at: dept.createdAt.toISOString(),
+      id: Number(row.ma_khoa_phong),
+      name: row.ten_khoa_phong,
+      type: row.loai_khoa,
+      branch_id: Number(row.ma_chi_nhanh),
+      description: row.mo_ta ?? null,
+      created_at: new Date().toISOString(),
     };
   }
 
   async listDepartments(query = {}) {
-    const where = {};
+    const conditions = [];
+    const params = [];
     if (query.branch_id !== undefined && query.branch_id !== '') {
       const branchId = parsePositiveInt(query.branch_id, 'branch_id');
-      where.maChiNhanh = BigInt(branchId);
+      params.push(branchId);
+      conditions.push(`ma_chi_nhanh = $${params.length}`);
     }
 
-    const findOpts = {
-      where,
-      // Trả mới nhất lên đầu để khoa vừa tạo luôn xuất hiện ngay cả khi client truyền ?limit=
-      orderBy: [{ id: 'desc' }],
-    };
-
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    let limitClause = '';
     const hasPage = query.page !== undefined && query.page !== '';
     const hasLimit = query.limit !== undefined && query.limit !== '';
     if (hasPage || hasLimit) {
@@ -463,31 +468,42 @@ class TopologyService {
       if (limit > 200) {
         throw createSheetError('limit không được vượt quá 200', 1004, 400);
       }
-      findOpts.skip = (page - 1) * limit;
-      findOpts.take = limit;
+      const offset = (page - 1) * limit;
+      params.push(limit, offset);
+      limitClause = `LIMIT $${params.length - 1} OFFSET $${params.length}`;
     }
 
-    const depts = await prisma.department.findMany(findOpts);
+    const res = await db.query(
+      `SELECT ma_khoa_phong, ten_khoa_phong, loai_khoa, mo_ta, ma_chi_nhanh
+       FROM public.khoaphong
+       ${whereSql}
+       ORDER BY ma_khoa_phong DESC
+       ${limitClause}`,
+      params
+    );
 
-    return depts.map((d) => ({
-      id: Number(d.id),
-      name: d.departmentName,
-      branch_id: Number(d.maChiNhanh),
-      description: d.description ?? null,
-      created_at: d.createdAt.toISOString(),
+    const nowIso = new Date().toISOString();
+    return res.rows.map((d) => ({
+      id: Number(d.ma_khoa_phong),
+      name: d.ten_khoa_phong,
+      type: d.loai_khoa,
+      branch_id: Number(d.ma_chi_nhanh),
+      description: d.mo_ta ?? null,
+      created_at: nowIso,
     }));
   }
 
   async getDepartmentById(rawId) {
     const deptId = parsePositiveInt(rawId, 'id');
-    const dept = await prisma.department.findUnique({
-      where: { id: deptId },
-    });
-    if (!dept) {
+    const res = await db.query(
+      'SELECT ma_khoa_phong, ten_khoa_phong, loai_khoa, mo_ta, ma_chi_nhanh FROM public.khoaphong WHERE ma_khoa_phong = $1 LIMIT 1',
+      [deptId]
+    );
+    if (!res.rows[0]) {
       throw createSheetError('Không tìm thấy khoa/phòng ban', 9992, 404);
     }
 
-    return formatDepartmentDetail(dept);
+    return formatDepartmentDetail(res.rows[0]);
   }
 
   async updateDepartment(rawId, body = {}) {
@@ -495,27 +511,32 @@ class TopologyService {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw createSheetError('Kiểu dữ liệu payload không hợp lệ', 1003, 400);
     }
-    if (body.name === undefined && body.description === undefined && body.branch_id === undefined) {
+    if (
+      body.name === undefined &&
+      body.description === undefined &&
+      body.branch_id === undefined &&
+      body.type === undefined &&
+      body.loai_khoa === undefined
+    ) {
       throw createSheetError('Thiếu dữ liệu cập nhật khoa/phòng ban', 1002, 400);
     }
-    const existing = await prisma.department.findUnique({
-      where: { id: deptId },
-    });
+    const existingRes = await db.query(
+      'SELECT ma_khoa_phong, ten_khoa_phong, loai_khoa, mo_ta, ma_chi_nhanh FROM public.khoaphong WHERE ma_khoa_phong = $1 LIMIT 1',
+      [deptId]
+    );
+    const existing = existingRes.rows[0];
     if (!existing) {
       throw createSheetError('Không tìm thấy khoa/phòng ban', 9992, 404);
     }
 
     const name = parseOptionalNonEmptyString(body.name, 'name', 100);
     const description = parseOptionalDescription(body.description);
+    const loaiKhoa = parseOptionalNonEmptyString(body.type || body.loai_khoa, 'loai_khoa', 100);
 
-    const updateData = {};
-    if (name !== undefined) updateData.departmentName = name;
-    if (description !== undefined) updateData.description = description;
-
-    let targetBranchBig = existing.maChiNhanh;
+    let targetBranchId = Number(existing.ma_chi_nhanh);
     if (body.branch_id !== undefined) {
       const newBranchId = parsePositiveBodyInt(body.branch_id, 'branch_id');
-      if (BigInt(newBranchId) !== existing.maChiNhanh) {
+      if (newBranchId !== targetBranchId) {
         const branchRes = await db.query(
           'SELECT ma_chi_nhanh FROM public.chinhanh WHERE ma_chi_nhanh = $1',
           [newBranchId]
@@ -523,62 +544,73 @@ class TopologyService {
         if (branchRes.rows.length === 0) {
           throw createSheetError('Chi nhánh không tồn tại', 9992, 404);
         }
-        updateData.maChiNhanh = BigInt(newBranchId);
-        targetBranchBig = BigInt(newBranchId);
+        targetBranchId = newBranchId;
       }
     }
 
-    const targetName = name !== undefined ? name : existing.departmentName;
+    const targetName = name !== undefined ? name : existing.ten_khoa_phong;
+    const targetLoai = loaiKhoa !== undefined ? loaiKhoa : existing.loai_khoa;
+    const targetMoTa = description !== undefined ? description : existing.mo_ta;
+
     if (name !== undefined || body.branch_id !== undefined) {
-      const dupDept = await prisma.department.findFirst({
-        where: {
-          maChiNhanh: targetBranchBig,
-          departmentName: { equals: targetName, mode: 'insensitive' },
-          NOT: { id: deptId },
-        },
-        select: { id: true },
-      });
-      if (dupDept) {
+      const dupRes = await db.query(
+        'SELECT ma_khoa_phong FROM public.khoaphong WHERE ma_chi_nhanh = $1 AND LOWER(TRIM(ten_khoa_phong)) = LOWER($2) AND ma_khoa_phong <> $3 LIMIT 1',
+        [targetBranchId, targetName, deptId]
+      );
+      if (dupRes.rows.length > 0) {
         throw createSheetError('Khoa/phòng ban đã tồn tại trong chi nhánh này', 9996, 409);
       }
     }
 
-    const updated = await prisma.department.update({
-      where: { id: deptId },
-      data: updateData,
-    });
-
-    return formatDepartmentDetail(updated);
+    try {
+      const updRes = await db.query(
+        `UPDATE public.khoaphong
+         SET ten_khoa_phong = $1, loai_khoa = $2, mo_ta = $3, ma_chi_nhanh = $4
+         WHERE ma_khoa_phong = $5
+         RETURNING ma_khoa_phong, ten_khoa_phong, loai_khoa, mo_ta, ma_chi_nhanh`,
+        [targetName, targetLoai, targetMoTa, targetBranchId, deptId]
+      );
+      return formatDepartmentDetail(updRes.rows[0]);
+    } catch (err) {
+      if (err.code === '23503') {
+        throw createSheetError('Không thể đổi chi nhánh vì khoa đang có phòng khám hoặc nhân viên trực thuộc', 1009, 409);
+      }
+      throw err;
+    }
   }
 
   async deleteDepartment(rawId) {
     const deptId = parsePositiveInt(rawId, 'id');
-    const existing = await prisma.department.findUnique({
-      where: { id: deptId },
-    });
-    if (!existing) {
+    const existingRes = await db.query(
+      'SELECT ma_khoa_phong FROM public.khoaphong WHERE ma_khoa_phong = $1 LIMIT 1',
+      [deptId]
+    );
+    if (!existingRes.rows[0]) {
       throw createSheetError('Không tìm thấy khoa/phòng ban', 9992, 404);
     }
 
-    await prisma.$transaction(async (tx) => {
-      await tx.roomMeta.updateMany({
-        where: { departmentId: deptId },
-        data: { departmentId: null },
-      });
-      await tx.staffAssignmentMeta.updateMany({
-        where: { departmentId: deptId },
-        data: { departmentId: null },
-      });
-      await tx.department.delete({
-        where: { id: deptId },
-      });
-    });
+    const client = await db.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('UPDATE public.nhanvien SET ma_phong_kham = NULL, ma_khoa_phong = NULL WHERE ma_khoa_phong = $1', [deptId]);
+      await client.query('UPDATE public.phongkham SET ma_khoa_phong = NULL WHERE ma_khoa_phong = $1', [deptId]);
+      await client.query('DELETE FROM public.khoaphong WHERE ma_khoa_phong = $1', [deptId]);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      if (err.code === '23503') {
+        throw createSheetError('Khoa/phòng ban đang có dữ liệu liên kết, không thể xóa', 1009, 409);
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
 
     return {};
   }
 
   // =========================================================================
-  // 3. ROOMS (phongkham + prisma.roomMeta)
+  // 3. ROOMS (15_12 Main DB public.phongkham với ma_khoa_phong)
   // =========================================================================
 
   async createRoom(body = {}) {
@@ -592,14 +624,16 @@ class TopologyService {
     const deptId = parsePositiveBodyInt(body.department_id, 'department_id');
     const description = parseOptionalDescription(body.description);
 
-    const dept = await prisma.department.findUnique({
-      where: { id: deptId },
-    });
+    const deptRes = await db.query(
+      'SELECT ma_khoa_phong, ma_chi_nhanh FROM public.khoaphong WHERE ma_khoa_phong = $1 LIMIT 1',
+      [deptId]
+    );
+    const dept = deptRes.rows[0];
     if (!dept) {
       throw createSheetError('Khoa/phòng ban không tồn tại', 9992, 404);
     }
 
-    const branchId = Number(dept.maChiNhanh);
+    const branchId = Number(dept.ma_chi_nhanh);
     const dupInBranch = await db.query(
       'SELECT ma_phong_kham FROM public.phongkham WHERE ma_chi_nhanh = $1 AND LOWER(TRIM(ten_phong_kham)) = LOWER($2) LIMIT 1',
       [branchId, name]
@@ -612,11 +646,11 @@ class TopologyService {
     try {
       const insertRes = await db.query(
         `
-          INSERT INTO public.phongkham (ma_chi_nhanh, ten_phong_kham)
-          VALUES ($1, $2)
-          RETURNING ma_phong_kham, ma_chi_nhanh, ten_phong_kham
+          INSERT INTO public.phongkham (ma_chi_nhanh, ma_khoa_phong, ten_phong_kham)
+          VALUES ($1, $2, $3)
+          RETURNING ma_phong_kham, ma_chi_nhanh, ma_khoa_phong, ten_phong_kham
         `,
-        [branchId, name]
+        [branchId, deptId, name]
       );
       row = insertRes.rows[0];
     } catch (err) {
@@ -624,13 +658,13 @@ class TopologyService {
         throw createSheetError('Phòng khám đã tồn tại trong chi nhánh này', 9996, 409);
       }
       if (err.code === '23503') {
-        throw createSheetError('Chi nhánh không tồn tại', 9992, 404);
+        throw createSheetError('Chi nhánh hoặc khoa không tồn tại', 9992, 404);
       }
       throw err;
     }
 
-    try {
-      const meta = await prisma.roomMeta.upsert({
+    const meta = await prisma.roomMeta
+      .upsert({
         where: { maPhongKham: BigInt(row.ma_phong_kham) },
         create: {
           maPhongKham: BigInt(row.ma_phong_kham),
@@ -641,76 +675,73 @@ class TopologyService {
           departmentId: deptId,
           description: description !== undefined ? description : null,
         },
-      });
+      })
+      .catch(() => null);
 
-      return {
-        id: Number(row.ma_phong_kham),
-        name: row.ten_phong_kham,
-        department_id: Number(deptId),
-        description: meta.description ?? null,
-        created_at: meta.createdAt.toISOString(),
-      };
-    } catch (err) {
-      // Compensate Main DB insert if Sub DB metadata write fails
-      await db.query('DELETE FROM public.phongkham WHERE ma_phong_kham = $1', [row.ma_phong_kham]).catch(() => {});
-      throw err;
-    }
+    return {
+      id: Number(row.ma_phong_kham),
+      name: row.ten_phong_kham,
+      department_id: Number(row.ma_khoa_phong),
+      branch_id: Number(row.ma_chi_nhanh),
+      description: meta?.description ?? description ?? null,
+      created_at: meta?.createdAt ? meta.createdAt.toISOString() : new Date().toISOString(),
+    };
   }
 
   async listRooms(query = {}) {
-    let deptIdFilter = null;
-    if (query.department_id !== undefined && query.department_id !== '') {
-      deptIdFilter = parsePositiveInt(query.department_id, 'department_id');
-    }
-
-    let branchIdFilter = null;
-    if (query.branch_id !== undefined && query.branch_id !== '') {
-      branchIdFilter = parsePositiveInt(query.branch_id, 'branch_id');
-    }
-
-    let sql = 'SELECT ma_phong_kham, ma_chi_nhanh, ten_phong_kham FROM public.phongkham';
+    const conditions = [];
     const params = [];
-    if (branchIdFilter !== null) {
-      sql += ' WHERE ma_chi_nhanh = $1';
-      params.push(branchIdFilter);
+    if (query.department_id !== undefined && query.department_id !== '') {
+      params.push(parsePositiveInt(query.department_id, 'department_id'));
+      conditions.push(`ma_khoa_phong = $${params.length}`);
     }
-    sql += ' ORDER BY ma_phong_kham ASC';
+    if (query.branch_id !== undefined && query.branch_id !== '') {
+      params.push(parsePositiveInt(query.branch_id, 'branch_id'));
+      conditions.push(`ma_chi_nhanh = $${params.length}`);
+    }
 
-    const result = await db.query(sql, params);
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const result = await db.query(
+      `SELECT ma_phong_kham, ma_chi_nhanh, ma_khoa_phong, ten_phong_kham
+       FROM public.phongkham
+       ${whereSql}
+       ORDER BY ma_phong_kham ASC`,
+      params
+    );
     const rows = result.rows;
     if (rows.length === 0) return [];
 
-    const metas = await prisma.roomMeta.findMany({
-      where: {
-        maPhongKham: { in: rows.map((r) => BigInt(r.ma_phong_kham)) },
-      },
-    });
+    const metas = await prisma.roomMeta
+      .findMany({
+        where: {
+          maPhongKham: { in: rows.map((r) => BigInt(r.ma_phong_kham)) },
+        },
+      })
+      .catch(() => []);
     const metaMap = new Map(metas.map((m) => [String(m.maPhongKham), m]));
     const nowIso = new Date().toISOString();
 
-    const mapped = [];
-    for (const row of rows) {
+    return rows.map((row) => {
       const meta = metaMap.get(String(row.ma_phong_kham));
-      const deptId = meta?.departmentId ?? null;
-      if (deptIdFilter !== null && deptId !== deptIdFilter) {
-        continue;
-      }
-      mapped.push({
+      const deptId = row.ma_khoa_phong !== null && row.ma_khoa_phong !== undefined
+        ? Number(row.ma_khoa_phong)
+        : meta?.departmentId ?? null;
+      return {
         id: Number(row.ma_phong_kham),
         name: row.ten_phong_kham,
         department_id: deptId !== null && deptId !== undefined ? Number(deptId) : null,
+        branch_id: Number(row.ma_chi_nhanh),
         description: meta?.description ?? null,
         created_at: meta?.createdAt ? meta.createdAt.toISOString() : nowIso,
-      });
-    }
-    return mapped;
+      };
+    });
   }
 
   async getRoomById(rawId) {
     const roomId = parsePositiveInt(rawId, 'id');
     const result = await db.query(
       `
-        SELECT ma_phong_kham, ma_chi_nhanh, ten_phong_kham
+        SELECT ma_phong_kham, ma_chi_nhanh, ma_khoa_phong, ten_phong_kham
         FROM public.phongkham
         WHERE ma_phong_kham = $1
       `,
@@ -720,9 +751,11 @@ class TopologyService {
       throw createSheetError('Không tìm thấy phòng khám', 9992, 404);
     }
 
-    const meta = await prisma.roomMeta.findUnique({
-      where: { maPhongKham: BigInt(roomId) },
-    });
+    const meta = await prisma.roomMeta
+      .findUnique({
+        where: { maPhongKham: BigInt(roomId) },
+      })
+      .catch(() => null);
 
     return formatRoomDetail(result.rows[0], meta);
   }
@@ -738,7 +771,7 @@ class TopologyService {
 
     const existingRes = await db.query(
       `
-        SELECT ma_phong_kham, ma_chi_nhanh, ten_phong_kham
+        SELECT ma_phong_kham, ma_chi_nhanh, ma_khoa_phong, ten_phong_kham
         FROM public.phongkham
         WHERE ma_phong_kham = $1
       `,
@@ -749,30 +782,34 @@ class TopologyService {
     }
 
     const existing = existingRes.rows[0];
-    const existingMeta = await prisma.roomMeta.findUnique({
-      where: { maPhongKham: BigInt(roomId) },
-    });
+    const existingMeta = await prisma.roomMeta
+      .findUnique({
+        where: { maPhongKham: BigInt(roomId) },
+      })
+      .catch(() => null);
 
     const name = parseOptionalNonEmptyString(body.name, 'name', 100);
     const description = parseOptionalDescription(body.description);
 
     let nextBranchId = Number(existing.ma_chi_nhanh);
-    let nextDeptId = existingMeta?.departmentId ?? null;
+    let nextDeptId =
+      existing.ma_khoa_phong !== null && existing.ma_khoa_phong !== undefined
+        ? Number(existing.ma_khoa_phong)
+        : existingMeta?.departmentId ?? null;
 
     if (body.department_id !== undefined) {
       if (body.department_id === null) {
         throw createSheetError('department_id không được null', 1004, 400);
       }
       const parsedDeptId = parsePositiveBodyInt(body.department_id, 'department_id');
-      if (parsedDeptId !== existingMeta?.departmentId) {
-        const dept = await prisma.department.findUnique({
-          where: { id: parsedDeptId },
-        });
-        if (!dept) {
-          throw createSheetError('Khoa/phòng ban không tồn tại', 9992, 404);
-        }
-        nextBranchId = Number(dept.maChiNhanh);
+      const deptRes = await db.query(
+        'SELECT ma_khoa_phong, ma_chi_nhanh FROM public.khoaphong WHERE ma_khoa_phong = $1 LIMIT 1',
+        [parsedDeptId]
+      );
+      if (!deptRes.rows[0]) {
+        throw createSheetError('Khoa/phòng ban không tồn tại', 9992, 404);
       }
+      nextBranchId = Number(deptRes.rows[0].ma_chi_nhanh);
       nextDeptId = parsedDeptId;
     }
 
@@ -784,11 +821,11 @@ class TopologyService {
       const updatedRes = await db.query(
         `
           UPDATE public.phongkham
-          SET ten_phong_kham = $1, ma_chi_nhanh = $2
-          WHERE ma_phong_kham = $3
-          RETURNING ma_phong_kham, ma_chi_nhanh, ten_phong_kham
+          SET ten_phong_kham = $1, ma_chi_nhanh = $2, ma_khoa_phong = $3
+          WHERE ma_phong_kham = $4
+          RETURNING ma_phong_kham, ma_chi_nhanh, ma_khoa_phong, ten_phong_kham
         `,
-        [nextName, nextBranchId, roomId]
+        [nextName, nextBranchId, nextDeptId, roomId]
       );
       updatedRow = updatedRes.rows[0];
     } catch (err) {
@@ -796,23 +833,25 @@ class TopologyService {
         throw createSheetError('Phòng khám đã tồn tại trong chi nhánh này', 9996, 409);
       }
       if (err.code === '23503') {
-        throw createSheetError('Chi nhánh không tồn tại', 9992, 404);
+        throw createSheetError('Chi nhánh/khoa không tồn tại hoặc có nhân viên đang gán vào phòng khám này', 1009, 409);
       }
       throw err;
     }
 
-    const meta = await prisma.roomMeta.upsert({
-      where: { maPhongKham: BigInt(roomId) },
-      create: {
-        maPhongKham: BigInt(roomId),
-        departmentId: nextDeptId,
-        description: nextDescription,
-      },
-      update: {
-        departmentId: nextDeptId,
-        description: nextDescription,
-      },
-    });
+    const meta = await prisma.roomMeta
+      .upsert({
+        where: { maPhongKham: BigInt(roomId) },
+        create: {
+          maPhongKham: BigInt(roomId),
+          departmentId: nextDeptId,
+          description: nextDescription,
+        },
+        update: {
+          departmentId: nextDeptId,
+          description: nextDescription,
+        },
+      })
+      .catch(() => null);
 
     return formatRoomDetail(updatedRow, meta);
   }
@@ -835,10 +874,13 @@ class TopologyService {
       throw createSheetError('Phòng khám đang có phiên khám liên kết', 1010, 409);
     }
 
-    await prisma.staffAssignmentMeta.updateMany({
-      where: { roomId: BigInt(roomId) },
-      data: { roomId: null },
-    });
+    await db.query('UPDATE public.nhanvien SET ma_phong_kham = NULL WHERE ma_phong_kham = $1', [roomId]);
+    await prisma.staffAssignmentMeta
+      .updateMany({
+        where: { roomId: BigInt(roomId) },
+        data: { roomId: null },
+      })
+      .catch(() => null);
 
     try {
       await db.query('DELETE FROM public.phongkham WHERE ma_phong_kham = $1', [roomId]);
@@ -849,9 +891,11 @@ class TopologyService {
       throw err;
     }
 
-    await prisma.roomMeta.deleteMany({
-      where: { maPhongKham: BigInt(roomId) },
-    });
+    await prisma.roomMeta
+      .deleteMany({
+        where: { maPhongKham: BigInt(roomId) },
+      })
+      .catch(() => null);
 
     return {};
   }

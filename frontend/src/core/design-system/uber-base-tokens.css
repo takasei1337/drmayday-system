@@ -1,456 +1,9 @@
 /* ==========================================================================
-   PATIENT MANAGEMENT SYSTEM — FIGMA DESIGN SYSTEM v1.0.0
-   Brand Primary: #091F5B | Typography: Inter Only (Exclusive) | Primary Surface: White
-   Aligned with Uber Base tokens & National Hospital of Dermatology & Venereology
-   Zero external branding/logos. Strictly system engineering foundations.
+   DR. MAYDAY DESIGN SYSTEM — FRONTEND UTILITY BRIDGE
+   Imports single source of truth from /design-system/tokens.css (Light-only,
+   WCAG 2.1 AAA, Inter Only, Spacious 4px Grid, Option B Radii).
    ========================================================================== */
-
-/* 1. ICON FONT INTEGRATION (ICONSAX OUTLINE & BOLD) - Imported at top of styles.css */
-
-/* 2. BASE FOUNDATIONAL DESIGN TOKENS */
-:root {
-  /* --- A. PRIMITIVE PALETTE (Design System v1.0.0) --- */
-  --base-primitive-black: #000000;
-  --base-primitive-white: #ffffff;
-
-  /* Brand / Primary Palette (v1.0.0) */
-  --base-brand-primary-50: #f3f6fc;   /* very subtle brand-tinted surfaces (surface/page) */
-  --base-brand-primary-100: #e0e9f6;  /* selected navigation, subtle selection */
-  --base-brand-primary-200: #c0d0eb;  /* decorative chart/support */
-  --base-brand-primary-300: #91add9;  /* secondary visualizations */
-  --base-brand-primary-400: #648ac8;  /* chart series */
-  --base-brand-primary-500: #3967b5;  /* secondary actions, focus */
-  --base-brand-primary-600: #244a96;  /* links and interactive emphasis */
-  --base-brand-primary-700: #153477;  /* hover state */
-  --base-brand-primary-800: #091f5b;  /* core brand, sidebar, primary CTA */
-  --base-brand-primary-900: #06143d;  /* pressed state / deepest navy */
-
-  /* Aliases for clinical consistency */
-  --base-brand-navy: #091f5b;         /* Brand Primary core (#091F5B) */
-  --base-brand-blue: #244a96;         /* Primary 600 - links, interactive emphasis */
-  --base-brand-accent: #3967b5;       /* Primary 500 - secondary actions, focus */
-  --base-brand-sky: #648ac8;          /* Primary 400 */
-  --base-brand-tint: #e0e9f6;         /* Primary 100 */
-  --base-brand-canvas: #f3f6fc;       /* Primary 50 (surface/page) */
-
-  /* Neutral Monochromatic Scale (0 -> 900) */
-  --base-gray-0: #ffffff;             /* neutral/0: card and input surface */
-  --base-gray-50: #f9fafb;           /* neutral/50: subtle background */
-  --base-gray-100: #f3f4f6;          /* neutral/100: disabled/subtle fill */
-  --base-gray-200: #e5e7eb;          /* neutral/200: default border/divider */
-  --base-gray-300: #d1d5db;          /* neutral/300: strong border */
-  --base-gray-400: #9ca3af;          /* neutral/400: disabled icon/text */
-  --base-gray-500: #6b7280;          /* neutral/500: tertiary text */
-  --base-gray-600: #4b5563;          /* neutral/600: secondary text */
-  --base-gray-700: #374151;          /* neutral/700: strong body text */
-  --base-gray-800: #1f2937;          /* neutral/800: headings */
-  --base-gray-900: #111827;          /* neutral/900: primary text */
-
-  /* Semantic Palettes (WCAG AA >= 4.5:1 on white) */
-  /* Success: Main #15803D (5.13:1), Surface #DCFCE7, Border #86EFAC, Text #166534 */
-  --base-semantic-success-main: #15803d;
-  --base-semantic-success-surface: #dcfce7;
-  --base-semantic-success-border: #86efac;
-  --base-semantic-success-text: #166534;
-
-  /* Warning: Main #B45309 (5.02:1), Surface #FEF3C7, Border #FCD34D, Text #92400E */
-  --base-semantic-warning-main: #b45309;
-  --base-semantic-warning-surface: #fef3c7;
-  --base-semantic-warning-border: #fcd34d;
-  --base-semantic-warning-text: #92400e;
-
-  /* Danger: Main #DC2626 (4.83:1), Surface #FEE2E2, Border #FCA5A5, Text #991B1B */
-  --base-semantic-danger-main: #dc2626;
-  --base-semantic-danger-surface: #fee2e2;
-  --base-semantic-danger-border: #fca5a5;
-  --base-semantic-danger-text: #991b1b;
-
-  /* Info: Main #0369A1 (5.93:1), Surface #E0F2FE, Border #7DD3FC, Text #075985 */
-  --base-semantic-info-main: #0369a1;
-  --base-semantic-info-surface: #e0f2fe;
-  --base-semantic-info-border: #7dd3fc;
-  --base-semantic-info-text: #075985;
-
-  /* Teal (UAS7 = 0 Urticaria-free): Main #0F766E (5.47:1), Surface #CCFBF1 */
-  --base-semantic-teal-main: #0f766e;
-  --base-semantic-teal-surface: #ccfbf1;
-  --base-semantic-teal-border: #5eead4;
-  --base-semantic-teal-text: #115e59;
-
-  /* Functional / Semantic Primitives (Mapped) */
-  --base-positive-primary: var(--base-semantic-success-main);
-  --base-positive-hover: #166534;
-  --base-positive-tint: var(--base-semantic-success-surface);
-  --base-positive-border: var(--base-semantic-success-border);
-  --base-positive-fill: var(--base-semantic-success-main);
-
-  --base-negative-primary: var(--base-semantic-danger-main);
-  --base-negative-hover: #991b1b;
-  --base-negative-tint: var(--base-semantic-danger-surface);
-  --base-negative-border: var(--base-semantic-danger-border);
-  --base-negative-fill: var(--base-semantic-danger-main);
-
-  --base-warning-primary: var(--base-semantic-warning-main);
-  --base-warning-hover: #92400e;
-  --base-warning-tint: var(--base-semantic-warning-surface);
-  --base-warning-border: var(--base-semantic-warning-border);
-  --base-warning-fill: var(--base-semantic-warning-main);
-
-  --base-info-primary: var(--base-semantic-info-main);
-  --base-info-hover: #075985;
-  --base-info-tint: var(--base-semantic-info-surface);
-  --base-info-border: var(--base-semantic-info-border);
-  --base-info-fill: var(--base-semantic-info-main);
-
-  /* --- B. SEMANTIC ROLE TOKENS (v1.0.0 SPECIFICATION) --- */
-  /* Content (Typography & Icons) */
-  --base-content-primary: var(--base-gray-900);      /* text/primary: #111827 */
-  --base-content-secondary: var(--base-gray-600);    /* text/secondary: #4B5563 */
-  --base-content-tertiary: var(--base-gray-500);     /* text/tertiary: #6B7280 */
-  --base-content-disabled: var(--base-gray-400);     /* text/disabled: #9CA3AF */
-  --base-content-inverse: var(--base-primitive-white);/* text/inverse: #FFFFFF */
-  --base-content-link: var(--base-brand-primary-600);/* text/link: #244A96 */
-  --base-content-accent: var(--base-brand-primary-600);
-  --base-content-positive: var(--base-semantic-success-text);
-  --base-content-negative: var(--base-semantic-danger-text);
-  --base-content-warning: var(--base-semantic-warning-text);
-  --base-content-info: var(--base-semantic-info-text);
-
-  /* Background (Canvas, Surfaces & Fills - v1.0.0) */
-  --base-bg-canvas: #f3f6fc;          /* surface/page: #F3F6FC */
-  --base-bg-surface: #ffffff;         /* surface/card: #FFFFFF */
-  --base-bg-surface-alt: #f9fafb;     /* surface/subtle: #F9FAFB */
-  --base-bg-subtle: #f9fafb;          /* surface/subtle: #F9FAFB */
-  --base-bg-secondary: #f9fafb;
-  --base-bg-tertiary: var(--base-gray-100);
-  --base-bg-inverse: var(--base-brand-primary-800); /* surface/inverse: #091F5B */
-  --base-bg-disabled: var(--base-gray-100);
-
-  /* 3-Layer Architecture Semantic Aliases */
-  --color-brand-primary: var(--base-brand-primary-800);
-  --color-brand-navy: var(--base-brand-primary-800);
-  --color-brand-blue: var(--base-brand-primary-600);
-  --color-brand-sky: var(--base-brand-primary-400);
-  --color-brand-tint: var(--base-brand-primary-100);
-  --color-background-primary: var(--base-bg-surface);
-  --color-background-secondary: var(--base-bg-canvas);
-  --color-background-surface: var(--base-bg-surface);
-  --color-content-primary: var(--base-content-primary);
-  --color-content-secondary: var(--base-content-secondary);
-  --color-content-tertiary: var(--base-content-tertiary);
-  --color-border-opaque: var(--base-gray-200);
-  --color-accent-fill: var(--base-brand-primary-600);
-  --color-positive-fill: var(--base-semantic-success-main);
-  --color-status-negative: var(--base-semantic-danger-main);
-  --color-status-warning: var(--base-semantic-warning-main);
-  --color-status-positive: var(--base-semantic-success-main);
-  --color-accent-blue: var(--base-brand-primary-600);
-
-  --base-bg-accent-tint: var(--base-brand-primary-100);
-  --base-bg-positive-tint: var(--base-semantic-success-surface);
-  --base-bg-negative-tint: var(--base-semantic-danger-surface);
-  --base-bg-warning-tint: var(--base-semantic-warning-surface);
-  --base-bg-info-tint: var(--base-semantic-info-surface);
-
-  /* Borders & Dividers (v1.0.0) */
-  --base-border-opaque: #e5e7eb;      /* border/default: #E5E7EB */
-  --base-border-strong: #d1d5db;      /* border/strong: #D1D5DB */
-  --base-border-focus: #3967b5;       /* border/focus: #3967B5 */
-  --base-border-selected: #091f5b;    /* brand/primary/800 */
-  --base-border-accent: #244a96;
-  --base-border-positive: var(--base-semantic-success-border);
-  --base-border-negative: var(--base-semantic-danger-border);
-  --base-border-warning: var(--base-semantic-warning-border);
-  --base-border-info: var(--base-semantic-info-border);
-
-  /* --- COMPONENT TOKENS (BUTTON SPECIFICATION v1.0.0) --- */
-  --base-button-primary-bg: #091f5b;  /* navy fill (brand/primary/800) */
-  --base-button-primary-border: #091f5b;
-  --base-button-primary-text: #ffffff;
-  --base-button-primary-hover: #153477; /* brand/primary/700 */
-  --base-button-primary-active: #06143d; /* brand/primary/900 */
-  --base-button-secondary-bg: #ffffff;
-  --base-button-secondary-border: #d1d5db;
-  --base-button-secondary-text: #091f5b;
-  --base-button-secondary-hover: #f9fafb;
-
-  --base-input-bg: var(--base-primitive-white);
-  --base-input-border: var(--base-border-opaque);
-  --base-input-border-focus: var(--base-border-focus);
-  --base-input-text: var(--base-content-primary);
-  --base-input-placeholder: var(--base-gray-500);
-
-  /* --- C. SPACING SCALE (UBER BASE 4PX GRID v1.0.0) --- */
-  --base-scale-0: 0px;
-  --base-scale-100: 4px;
-  --base-scale-200: 8px;
-  --base-scale-300: 12px;
-  --base-scale-400: 16px;
-  --base-scale-500: 20px;
-  --base-scale-600: 24px;
-  --base-scale-700: 32px;
-  --base-scale-800: 40px;
-  --base-scale-900: 48px;
-  --base-scale-1000: 56px;
-  --base-scale-1100: 64px;
-
-  /* --- D. BORDER RADII (Clinical Enterprise Restrained Standard: 6-8px Buttons/Inputs, 8-12px Cards, 10px Modals, 4px Badges) --- */
-  --base-radius-none: 0px;
-  --base-radius-xs: 2px;
-  --base-radius-sm: 4px;
-  --base-radius-md: 6px;
-  --base-radius-lg: 8px;
-  --base-radius-xl: 10px;
-  --base-radius-full: 999px;
-  --base-radius-round: 50%;
-
-  /* Aliases for backwards compatibility & consistency */
-  --base-radius-100: 2px;
-  --base-radius-200: 4px;
-  --base-radius-300: 6px;
-  --base-radius-400: 8px;
-  --base-radius-500: 10px;
-  --base-radius-pill: 999px;
-  --base-radius-button: 6px;
-  --base-radius-card: 8px;
-  --base-radius-input: 6px;
-  --base-radius-modal: 10px;
-  --base-radius-badge: 4px;
-  --base-radius-round: 50%;
-
-  /* --- E. ELEVATION / SHADOWS (v1.0.0 Specification) --- */
-  --base-elevation-100: 0 1px 2px rgba(17, 24, 39, 0.06);  /* shadow/sm: subtle raised control */
-  --base-elevation-200: 0 2px 8px rgba(17, 24, 39, 0.08);  /* shadow/md: dropdown, card */
-  --base-elevation-300: 0 8px 24px rgba(17, 24, 39, 0.12); /* shadow/lg: modal/popover */
-  --base-elevation-400: 0 12px 32px rgba(17, 24, 39, 0.16);
-
-  /* --- F. INTERACTION & ACCESSIBILITY --- */
-  --base-focus-ring: 2px solid var(--base-border-focus);
-  --base-focus-offset: 2px;
-  --base-tap-min: 44px;
-
-  /* --- G. LAYOUT DIMENSIONS (v1.0.0) --- */
-  --base-layout-sidebar-width: 248px;
-  --base-layout-topbar-height: 64px;
-  --base-layout-page-padding: 24px;
-  --base-layout-content-max-width: 1200px;
-  --base-layout-grid-columns: 12;
-  --base-layout-grid-gutter: 24px;
-
-  /* === NEW DESIGN SYSTEM CANONICAL TOKENS (v2.0.0) === */
-
-  /* Color Primary Scale (task spec naming) */
-  --color-primary-50: var(--base-brand-primary-50);
-  --color-primary-100: var(--base-brand-primary-100);
-  --color-primary-200: var(--base-brand-primary-200);
-  --color-primary-300: var(--base-brand-primary-300);
-  --color-primary-400: var(--base-brand-primary-400);
-  --color-primary-500: var(--base-brand-primary-500);
-  --color-primary-600: #091F5B;
-  --color-primary-700: var(--base-brand-primary-700);
-  --color-primary-800: var(--base-brand-primary-900);
-  --color-primary-900: #030D22;
-
-  /* Neutral (Slate) Scale */
-  --color-neutral-0: #FFFFFF;
-  --color-neutral-50: #F8FAFC;
-  --color-neutral-100: #F1F5F9;
-  --color-neutral-200: #E2E8F0;
-  --color-neutral-300: #CBD5E1;
-  --color-neutral-400: #94A3B8;
-  --color-neutral-500: #64748B;
-  --color-neutral-600: #475569;
-  --color-neutral-700: #334155;
-  --color-neutral-800: #1E293B;
-  --color-neutral-900: #0F172A;
-
-  /* Semantic Pairs (WCAG AA >= 4.5:1) */
-  --color-success-bg: #DCFCE7;
-  --color-success-fg: #15803D;
-  --color-warning-bg: #FEF3C7;
-  --color-warning-fg: #B45309;
-  --color-error-bg: #FEE2E2;
-  --color-error-fg: #DC2626;
-  --color-info-bg: #E0F2FE;
-  --color-info-fg: #0369A1;
-  --color-teal-bg: #CCFBF1;
-  --color-teal-fg: #0F766E;
-
-  /* Semantic Role Tokens */
-  --color-bg-page: #F3F6FC;
-  --color-bg-surface: #FFFFFF;
-  --color-bg-elevated: #FFFFFF;
-  --color-border-default: #E2E8F0;
-  --color-border-strong: #CBD5E1;
-  --color-text-primary: #0F172A;
-  --color-text-secondary: #334155;
-  --color-text-muted: #64748B;
-  --color-text-inverse: #FFFFFF;
-  --color-icon-default: #334155;
-  --color-icon-muted: #94A3B8;
-
-  /* Layout */
-  --layout-sidebar-width: 272px;
-  --layout-topbar-height: 80px;
-  --layout-content-inset: 20px;
-  --layout-max-width: 1440px;
-
-  /* Shadow Scale */
-  --shadow-xs: 0 1px 2px 0 rgba(0,0,0,0.05);
-  --shadow-sm: 0 1px 3px 0 rgba(0,0,0,0.10), 0 1px 2px -1px rgba(0,0,0,0.10);
-  --shadow-md: 0 4px 6px -1px rgba(0,0,0,0.10), 0 2px 4px -2px rgba(0,0,0,0.10);
-  --shadow-lg: 0 10px 15px -3px rgba(0,0,0,0.10), 0 4px 6px -4px rgba(0,0,0,0.10);
-
-  /* Typography Tokens (Inter Only — Exclusive Font Family) */
-  --base-font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-family-base: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-family-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --base-font-mono: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-
-  /* Typography Scale Tokens (Strictly Max: 36px, Min: 12px) */
-  --font-size-display: 36px;
-  --font-size-h1: 28px;
-  --font-size-h2: 24px;
-  --font-size-h3: 20px;
-  --font-size-h4: 18px;
-  --font-size-body-lg: 16px;
-  --font-size-body: 14px;
-  --font-size-label: 12px;
-  --font-size-caption: 12px;
-
-  --line-height-display: 44px;
-  --line-height-h1: 36px;
-  --line-height-h2: 32px;
-  --line-height-h3: 28px;
-  --line-height-h4: 24px;
-  --line-height-body-lg: 24px;
-  --line-height-body: 20px;
-  --line-height-label: 16px;
-  --line-height-caption: 16px;
-
-  /* Spacing Scale Tokens (Bội số 4px chuẩn Design System v2.0) */
-  --spacing-0: 0px;
-  --spacing-1: 4px;
-  --spacing-2: 8px;
-  --spacing-3: 12px;
-  --spacing-4: 16px;
-  --spacing-5: 20px;
-  --spacing-6: 24px;
-  --spacing-8: 32px;
-  --spacing-10: 40px;
-  --spacing-12: 48px;
-  --spacing-14: 56px;
-  --spacing-16: 64px;
-
-  /* Spacing Semantic Aliases */
-  --spacing-xs: 4px;
-  --spacing-sm: 8px;
-  --spacing-md: 16px;
-  --spacing-lg: 24px;
-  --spacing-xl: 32px;
-  --spacing-2xl: 48px;
-  --spacing-3xl: 64px;
-
-  /* Border Radii Tokens (Clinical Enterprise Standard) */
-  --radius-none: 0px;
-  --radius-xs: 2px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
-  --radius-xl: 10px;
-  --radius-button: 6px;
-  --radius-input: 6px;
-  --radius-card: 8px;
-  --radius-modal: 10px;
-  --radius-badge: 4px;
-  --radius-default: 8px;
-  --radius-full: 999px;
-}
-
-/* ROLE-BASED DENSITY & TYPOGRAPHY */
-[data-density="patient"] {
-  --font-size-body: 16px;
-  --line-height-body: 24px;
-  --font-size-h1: 28px;
-  --line-height-h1: 36px;
-  --font-size-h2: 22px;
-  --line-height-h2: 30px;
-  --font-size-h3: 18px;
-  --line-height-h3: 26px;
-  --base-tap-min: 48px;
-}
-
-[data-density="clinician"] {
-  --font-size-body: 14px;
-  --line-height-body: 20px;
-  --font-size-h1: 24px;
-  --line-height-h1: 32px;
-  --font-size-h2: 18px;
-  --line-height-h2: 26px;
-  --font-size-h3: 16px;
-  --line-height-h3: 24px;
-  --base-tap-min: 36px;
-}
-
-/* DARK MODE TOKENS OVERRIDE (HIGH-CONTRAST NIGHT SHIFT) */
-.dark, [data-theme="dark"] {
-  --base-content-primary: #F8FAFC;
-  --base-content-secondary: #CBD5E1;
-  --base-content-tertiary: #94A3B8;
-  --base-content-disabled: #64748B;
-  --base-content-inverse: #091F5B;
-  --base-content-accent: #93C5FD;
-
-  --base-bg-canvas: #090F1D;
-  --base-bg-surface: #111A2E;
-  --base-bg-surface-alt: #18233C;
-  --base-bg-secondary: #18233C;
-  --base-bg-tertiary: #233254;
-  --base-bg-inverse: #F8FAFC;
-
-  --color-bg-page: #090F1D;
-  --color-bg-surface: #111A2E;
-  --color-bg-elevated: #18233C;
-  --color-border-default: #2B3B5E;
-  --color-border-strong: #3B507D;
-  --color-text-primary: #F8FAFC;
-  --color-text-secondary: #CBD5E1;
-  --color-text-muted: #94A3B8;
-
-  --color-background-primary: #111A2E;
-  --color-background-secondary: #090F1D;
-  --color-background-surface: #18233C;
-  --color-content-primary: #F8FAFC;
-  --color-content-secondary: #CBD5E1;
-  --color-content-tertiary: #CBD5E1;
-  --color-border-opaque: #2B3B5E;
-
-  --base-semantic-success-main: #4ADE80;
-  --base-semantic-warning-main: #FBBF24;
-  --base-semantic-danger-main: #F87171;
-  --base-semantic-info-main: #38BDF8;
-
-  --base-bg-accent-tint: rgba(59, 130, 246, 0.2);
-  --base-bg-positive-tint: rgba(22, 163, 74, 0.22);
-  --base-bg-negative-tint: rgba(220, 38, 38, 0.22);
-  --base-bg-warning-tint: rgba(217, 119, 6, 0.22);
-  --base-bg-info-tint: rgba(2, 132, 199, 0.22);
-
-  --base-border-opaque: #2B3B5E;
-  --base-border-strong: #3B507D;
-  --base-border-selected: #93C5FD;
-
-  --base-button-primary-bg: #2563EB;
-  --base-input-bg: #18233C;
-  --base-input-border: #2B3B5E;
-  --base-input-text: #F8FAFC;
-  --base-input-placeholder: #94A3B8;
-
-  --base-elevation-100: 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-  --base-elevation-200: 0 4px 6px -1px rgba(0, 0, 0, 0.5);
-  --base-elevation-300: 0 10px 15px -3px rgba(0, 0, 0, 0.6);
-  --base-elevation-400: 0 20px 25px -5px rgba(0, 0, 0, 0.7);
-}
+@import "../../../../../design-system/tokens.css";
 
 /* 3. UBER BASE & FIGMA v1.0.0 TYPOGRAPHY CLASSES (INTER) — STRICT SCALE (MIN: 12px, MAX: 36px) */
 .base-display {
@@ -535,7 +88,7 @@
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: var(--font-size-label, 12px);
   line-height: var(--line-height-label, 16px);
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.1px;
 }
 .base-caption,
@@ -591,20 +144,20 @@
 }
 
 /* 4. BASE WEB ATOM COMPONENTS */
-/* Buttons (Clinical Enterprise: Restrained 6px corner radius, calm interactions) */
+/* Buttons (LOCK TF IN Tactile Pill Keycaps with Hospital Navy Primary) */
 .base-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--base-scale-200);
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  font-weight: 500;
+  font-weight: 600;
   font-size: 14px;
   line-height: 20px;
-  border-radius: var(--radius-button, 6px);
-  border: 1px solid var(--base-border-strong, #cbd5e1);
+  border-radius: var(--radius-button, 9999px);
+  border: 1px solid transparent;
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  transition: all 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
   text-decoration: none;
   white-space: nowrap;
   user-select: none;
@@ -613,7 +166,7 @@
 .base-btn-icon-only,
 .base-btn-icon,
 .btn-icon {
-  border-radius: var(--radius-button, 6px);
+  border-radius: 50%;
   padding: 0;
   width: 36px;
   height: 36px;
@@ -632,17 +185,12 @@
 .base-btn.base-btn-full-width {
   width: 100%;
 }
-.base-btn:hover {
-  /* Restrained hover: color shift only, no translateY or elevation jump */
-  transform: none !important;
-  box-shadow: none !important;
-}
-.base-btn:active {
-  /* Restrained active state */
+.base-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
 }
 .base-btn:focus-visible {
-  outline: var(--base-focus-ring);
-  outline-offset: var(--base-focus-offset);
+  outline: 2px solid var(--hospital-focus, #3967b5);
+  outline-offset: 2px;
 }
 .base-btn:disabled {
   opacity: 0.5;
@@ -650,19 +198,20 @@
   pointer-events: none;
 }
 
-/* Button Kinds (v1.0.0 Specification: Primary = Navy #091F5B, Secondary = White/Navy, Tertiary = Transparent) */
+/* Button Kinds (Primary = Tactile Navy #091F5B, Secondary = Crisp Elevated White, Tertiary = Subtle Ghost) */
 .base-btn-primary {
-  background-color: var(--base-brand-primary-800, #091f5b);
+  background-color: var(--hospital-navy, #091f5b);
   color: #ffffff;
-  border: 1px solid var(--base-brand-primary-800, #091f5b) !important;
+  border-color: transparent !important;
+  box-shadow: var(--ds-shadow-interactive-primary);
 }
 .base-btn-primary:hover {
-  background-color: var(--base-brand-primary-700, #153477);
-  border-color: var(--base-brand-primary-700, #153477) !important;
+  background-color: var(--hospital-navy-hover, #153477);
+  box-shadow: 0 2px 8px rgba(9, 31, 91, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
 .base-btn-primary:active {
-  background-color: var(--base-brand-primary-900, #06143d);
-  border-color: var(--base-brand-primary-900, #06143d) !important;
+  background-color: var(--hospital-navy-active, #06143d);
+  box-shadow: var(--ds-shadow-inset);
 }
 .dark .base-btn-primary {
   background-color: var(--base-primitive-white);
@@ -672,34 +221,36 @@
 
 .base-btn-secondary {
   background-color: #ffffff;
-  color: var(--base-brand-primary-800, #091f5b);
-  border: 1px solid var(--base-border-strong, #d1d5db) !important;
+  color: var(--hospital-navy, #091f5b);
+  border-color: transparent !important;
+  box-shadow: var(--ds-shadow-interactive);
 }
 .base-btn-secondary:hover {
-  background-color: var(--base-gray-50, #f9fafb);
-  border-color: var(--base-gray-400, #9ca3af) !important;
+  background-color: var(--surface-page, #f5f8fd);
+  box-shadow: 0 2px 6px rgba(9, 31, 91, 0.08), 0 0 0 1px rgba(9, 31, 91, 0.14);
 }
 
 .base-btn-tertiary,
 .base-btn-ghost {
   background-color: transparent;
-  color: var(--base-content-secondary, #4b5563);
+  color: var(--color-text-secondary, #334155);
   border: 1px solid transparent !important;
+  box-shadow: none;
 }
 .base-btn-tertiary:hover,
 .base-btn-ghost:hover {
-  background-color: var(--base-gray-100, #f3f4f6);
-  color: var(--base-content-primary, #111827);
+  background-color: var(--surface-inset, #eef3fa);
+  color: var(--hospital-navy, #091f5b);
 }
 
 .base-btn-accent {
-  background-color: var(--base-brand-primary-600, #244a96);
+  background-color: var(--hospital-teal, #0f766e);
   color: var(--base-primitive-white);
-  border: 1px solid var(--base-brand-primary-600, #244a96) !important;
+  border-color: transparent !important;
+  box-shadow: 0 1px 2px rgba(15, 118, 110, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 .base-btn-accent:hover {
-  background-color: var(--base-brand-primary-700, #153477);
-  border-color: var(--base-brand-primary-700, #153477) !important;
+  background-color: #0d625b;
 }
 
 .base-btn-negative,
@@ -707,13 +258,13 @@
 .base-btn-destructive {
   background-color: var(--base-semantic-danger-main, #dc2626);
   color: var(--base-primitive-white);
-  border: 1px solid var(--base-semantic-danger-main, #dc2626) !important;
+  border-color: transparent !important;
+  box-shadow: 0 1px 3px rgba(220, 38, 38, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 .base-btn-negative:hover,
 .base-btn-danger:hover,
 .base-btn-destructive:hover {
   background-color: #b91c1c;
-  border-color: #b91c1c !important;
 }
 
 /* Button Sizes (sm 32, md 40, lg 48 v1.0.0) */
@@ -741,110 +292,110 @@
   font-size: 12px;
 }
 
-/* Base Inputs (Clinical Enterprise: radius: 6px, crisp 1px border #CBD5E1, focus #091F5B) */
+/* Base Inputs (LOCK TF IN Recessed Inset #EEF3FA -> Crisp White on Focus, radius: 10px) */
 .base-input {
   width: 100%;
-  height: 36px;
-  padding: 0 var(--base-scale-300, 12px);
+  height: 40px;
+  padding: 0 14px;
   font-size: 14px;
   font-family: inherit;
   color: var(--base-content-primary);
-  background-color: var(--base-bg-surface);
-  border: 1px solid var(--base-border-opaque, #cbd5e1) !important;
-  border-radius: var(--radius-input, 6px) !important;
-  transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+  background-color: var(--surface-inset, #eef3fa);
+  border: 1px solid rgba(9, 31, 91, 0.08);
+  border-radius: var(--radius-input, 10px);
+  box-shadow: var(--ds-shadow-inset);
+  transition: all 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .base-input:focus {
   outline: none;
-  border-color: var(--base-brand-navy, #091f5b) !important;
-  box-shadow: 0 0 0 1px var(--base-brand-navy, #091f5b) !important;
+  background-color: #ffffff;
+  border-color: var(--hospital-focus, #3967b5);
+  box-shadow: 0 0 0 2px rgba(57, 103, 181, 0.22);
 }
 .base-input.is-error {
-  border-color: var(--base-semantic-danger-main, #dc2626) !important;
-  box-shadow: 0 0 0 1px var(--base-semantic-danger-main, #dc2626) !important;
+  background-color: #ffffff;
+  border-color: var(--base-semantic-danger-main, #dc2626);
+  box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.16);
 }
 
-/* Base Tags & Badges (Clinical Enterprise: 4px radius, clear legible clinical text) */
+/* Base Tags & Badges (LOCK TF IN Informational Pill, 1px subtle inset hairline) */
 .base-tag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
+  padding: 3px 10px;
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 16px;
-  border-radius: var(--radius-badge, 4px) !important;
-  border: 1px solid transparent;
+  border-radius: var(--radius-badge, 9999px);
+  border: none;
+  box-shadow: var(--ds-shadow-informational);
   white-space: nowrap !important;
 }
 .base-tag-neutral {
-  background-color: var(--color-neutral-100, #F1F5F9);
+  background-color: var(--surface-inset, #EEF3FA);
   color: var(--color-neutral-700, #334155);
-  border-color: var(--color-neutral-200, #E2E8F0);
 }
 .base-tag-positive,
 .base-tag-success {
-  background-color: var(--color-success-bg, #ECFDF3);
-  color: var(--color-success-fg, #15803D);
-  border-color: #A7F3D0;
+  background-color: var(--color-success-bg, #DCFCE7);
+  color: var(--base-semantic-success-text, #14532D);
+  box-shadow: inset 0 0 0 1px rgba(21, 128, 61, 0.18);
 }
 .base-tag-negative,
 .base-tag-danger {
-  background-color: var(--color-error-bg, #FEF2F2);
-  color: var(--color-error-fg, #DC2626);
-  border-color: #FECACA;
+  background-color: var(--color-error-bg, #FEE2E2);
+  color: var(--base-semantic-danger-text, #7F1D1D);
+  box-shadow: inset 0 0 0 1px rgba(220, 38, 38, 0.18);
 }
 .base-tag-warning {
-  background-color: var(--color-warning-bg, #FFFBEB);
-  color: var(--color-warning-fg, #B45309);
-  border-color: #FDE68A;
+  background-color: var(--color-warning-bg, #FEF3C7);
+  color: var(--base-semantic-warning-text, #78350F);
+  box-shadow: inset 0 0 0 1px rgba(180, 83, 9, 0.18);
 }
 .base-tag-info {
-  background-color: var(--color-info-bg, #EFF6FF);
-  color: var(--color-info-fg, #2563EB);
-  border-color: #BFDBFE;
+  background-color: var(--color-info-bg, #E0F2FE);
+  color: var(--base-semantic-info-text, #0C4A6E);
+  box-shadow: inset 0 0 0 1px rgba(3, 105, 161, 0.18);
 }
 
-/* 5. BASE WEB COMPLEX MOLECULES & SURFACES (Cards: radius: 8px, border #E2E8F0, clean flat surface) */
+/* 5. BASE WEB COMPLEX MOLECULES & SURFACES (LOCK TF IN Floating Whisper-Border Cards: radius 16px) */
 .base-card {
   background-color: var(--base-bg-surface, #ffffff);
-  border: 1px solid var(--base-border-opaque, #e2e8f0) !important;
-  border-radius: var(--radius-card, 8px) !important;
-  box-shadow: none;
-  transition: border-color 0.15s ease;
+  border: none;
+  border-radius: var(--radius-card, 16px);
+  box-shadow: var(--ds-shadow-card);
+  transition: box-shadow 200ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 200ms ease;
 }
 .base-card:hover {
-  border-color: var(--base-brand-primary-400, #94a3b8) !important;
-  transform: none !important;
-  box-shadow: none !important;
+  box-shadow: var(--ds-shadow-card);
 }
 .dark .base-card {
   background-color: #0b1324;
-  border-color: #1e293b !important;
-  border-radius: var(--radius-card, 8px) !important;
+  border: 1px solid #1e293b;
+  border-radius: var(--radius-card, 16px);
 }
 .dark .base-card:hover {
   border-color: var(--base-brand-blue);
 }
 
-/* Interactive Card State (Clinical Enterprise: color/border shift only) */
+/* Interactive Card State */
 a.base-card,
 button.base-card,
 .base-card-interactive {
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: box-shadow 200ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 200ms ease;
 }
 a.base-card:hover,
 button.base-card:hover,
 .base-card-interactive:hover {
-  border-color: var(--base-brand-blue, #244a96);
-  transform: none !important;
-  box-shadow: none !important;
+  background-color: var(--surface-page, #f5f8fd);
+  box-shadow: 0 2px 6px rgba(9, 31, 91, 0.08), 0 0 0 1px rgba(9, 31, 91, 0.14);
 }
 a.base-card:active,
 button.base-card:active,
 .base-card-interactive:active {
-  background-color: var(--color-neutral-50, #F8FAFC);
+  background-color: var(--surface-inset, #eef3fa);
 }
 .dark a.base-card:hover,
 .dark button.base-card:hover,
@@ -879,12 +430,12 @@ button.base-card:active,
   }
 }
 .base-card-header {
-  padding: 14px 20px;
+  padding: var(--spacing-4, 16px) var(--space-card-pad, 24px);
   border-bottom: 1px solid var(--base-border-opaque) !important;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--base-scale-300);
+  gap: var(--spacing-3, 12px);
 }
 .base-card-title {
   font-size: 15px;
@@ -893,14 +444,11 @@ button.base-card:active,
   margin: 0;
   letter-spacing: -0.01em;
 }
-.dark .base-card-title {
-  color: var(--base-primitive-white);
-}
 .base-card-body {
-  padding: 20px;
+  padding: var(--space-card-pad, 24px);
 }
 .base-card-footer {
-  padding: 12px 20px;
+  padding: var(--spacing-4, 16px) var(--space-card-pad, 24px);
   border-top: 1px solid var(--base-border-opaque) !important;
   background-color: var(--base-bg-surface-alt);
   border-radius: 0 !important;
@@ -1020,8 +568,8 @@ button.base-card:active,
   font-weight: 600;
 }
 .base-breadcrumb-separator {
-  color: var(--base-content-disabled);
-  font-size: 10px;
+  color: var(--base-content-tertiary);
+  font-size: 12px;
 }
 
 /* Base Banners (Hero / Clinical Headers) */
@@ -1205,13 +753,13 @@ button.base-card:active,
   justify-content: center;
   height: 20px;
   min-width: 20px;
-  padding: 0 5px;
+  padding: 0 6px;
   border-radius: 9999px;
   background: var(--base-brand-blue);
   color: var(--base-primitive-white);
   font-family: var(--base-font-mono, 'Inter', sans-serif);
   font-variant-numeric: tabular-nums;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   box-shadow: 0 1px 3px rgba(59, 99, 168, 0.25);
@@ -1321,33 +869,36 @@ button.base-card:active,
 /* Base Form Controls */
 .base-textarea {
   width: 100%;
-  padding: var(--base-scale-300);
+  padding: 10px 14px;
   font-size: 14px;
   line-height: 20px;
   color: var(--base-content-primary);
-  background-color: var(--base-bg-surface);
-  border: 1px solid var(--base-border-opaque);
-  border-radius: var(--base-radius-300);
-  transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+  background-color: var(--surface-inset, #eef3fa);
+  border: 1px solid rgba(9, 31, 91, 0.08);
+  border-radius: var(--radius-input, 10px);
+  box-shadow: var(--ds-shadow-inset);
+  transition: all 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
   resize: vertical;
 }
 .base-textarea:focus {
   outline: none;
-  border-color: var(--base-border-selected) !important;
-  box-shadow: 0 4px 14px rgba(9, 31, 91, 0.16) !important;
+  background-color: #ffffff;
+  border-color: var(--hospital-focus, #3967b5);
+  box-shadow: 0 0 0 2px rgba(57, 103, 181, 0.22);
 }
 
 .base-select {
   width: 100%;
-  height: 36px;
-  padding: 0 36px 0 12px;
-  font-size: 13px;
+  height: 40px;
+  padding: 0 36px 0 14px;
+  font-size: 14px;
   font-family: inherit;
   color: var(--base-content-primary);
-  background-color: var(--base-bg-surface);
-  border: 1px solid var(--base-border-opaque, #cbd5e1);
-  border-radius: var(--radius-input, 6px);
-  transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+  background-color: var(--surface-inset, #eef3fa);
+  border: 1px solid rgba(9, 31, 91, 0.08);
+  border-radius: var(--radius-input, 10px);
+  box-shadow: var(--ds-shadow-inset);
+  transition: all 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
   cursor: pointer;
   -webkit-appearance: none;
   -moz-appearance: none;
@@ -1360,30 +911,31 @@ button.base-card:active,
 }
 .base-select:focus {
   outline: none;
-  border-color: var(--base-brand-navy, #091f5b) !important;
-  box-shadow: 0 0 0 1px var(--base-brand-navy, #091f5b) !important;
+  background-color: #ffffff;
+  border-color: var(--hospital-focus, #3967b5);
+  box-shadow: 0 0 0 2px rgba(57, 103, 181, 0.22);
 }
 
-/* Base Selection Cards (Clinical Enterprise: radius: 8px) */
+/* Base Selection Cards */
 .base-selection-card {
   display: flex;
   align-items: flex-start;
   gap: var(--base-scale-300, 12px);
-  padding: 10px 14px;
-  border: 1px solid var(--base-border-opaque, #e2e8f0);
-  border-radius: var(--radius-card, 8px);
+  padding: 12px 16px;
+  border: none;
+  box-shadow: var(--ds-shadow-informational);
+  border-radius: var(--radius-lg, 14px);
   background-color: var(--base-bg-surface, #ffffff);
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: all 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .base-selection-card:hover {
-  border-color: var(--base-gray-300, #d1d5db);
-  background-color: var(--base-gray-50, #f9fafb);
+  background-color: var(--surface-page, #f5f8fd);
+  box-shadow: var(--ds-shadow-interactive);
 }
 .base-selection-card.is-selected {
-  border-color: var(--base-brand-primary-800, #091f5b);
-  background-color: var(--base-brand-primary-50, #f3f6fc);
-  box-shadow: 0 0 0 1px var(--base-brand-primary-800, #091f5b);
+  background-color: var(--hospital-navy-tint, #ebf1fa);
+  box-shadow: 0 0 0 2px var(--hospital-navy, #091f5b);
 }
 .dark .base-selection-card.is-selected {
   border-color: var(--base-brand-primary-500, #3967b5);
@@ -1514,44 +1066,56 @@ button.base-card:active,
   background-color: #fee2e2;
 }
 
-/* Invoika Modal / Dialog Structure */
+/* LOCK TF IN Borderless Modal / Dialog Structure */
 .base-modal-backdrop {
   position: fixed;
   inset: 0;
-  background-color: rgba(9, 31, 91, 0.45);
-  backdrop-filter: blur(4px);
+  background-color: rgba(9, 31, 91, 0.42);
+  backdrop-filter: blur(3px);
   z-index: 99990;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
-  padding: 16px;
+  padding: 0;
+}
+@media (min-width: 640px) {
+  .base-modal-backdrop {
+    align-items: center;
+    padding: 16px;
+  }
 }
 .base-modal-dialog {
   position: relative;
   width: 100%;
   max-width: 540px;
   background-color: var(--base-primitive-white);
-  border-radius: var(--radius-modal, 10px) !important;
-  border: 1px solid var(--base-border-opaque);
-  box-shadow: var(--base-elevation-300);
+  border-radius: 24px 24px 0 0;
+  border: none;
+  box-shadow: var(--ds-shadow-dialog);
   overflow: hidden;
   z-index: 99999;
 }
+@media (min-width: 640px) {
+  .base-modal-dialog {
+    border-radius: var(--radius-modal, 20px);
+  }
+}
 .dark .base-modal-dialog {
   background-color: #0b1324;
-  border-color: #1e293b;
+  border: 1px solid #1e293b;
 }
 .base-modal-header {
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--base-border-opaque);
+  padding: 18px 24px;
+  border-bottom: 1px solid var(--border-whisper, rgba(9, 31, 91, 0.08));
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 .base-modal-title {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--base-brand-navy);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--hospital-navy, #091f5b);
+  letter-spacing: -0.015em;
   margin: 0;
 }
 .dark .base-modal-title {
@@ -1566,64 +1130,63 @@ button.base-card:active,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 50% !important;
-  transition: all 0.15s ease;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  transition: all 180ms ease;
 }
 .base-modal-close:hover {
-  background-color: var(--base-bg-surface-alt);
-  color: var(--base-content-primary);
+  background-color: var(--surface-inset, #eef3fa);
+  color: var(--hospital-navy, #091f5b);
 }
 .base-modal-body {
-  padding: 20px;
+  padding: 24px;
   color: var(--base-content-primary);
   font-size: 14px;
   line-height: 1.5;
 }
 .base-modal-footer {
-  padding: 14px 20px;
-  border-top: 1px solid var(--base-border-opaque) !important;
-  background-color: var(--base-bg-surface-alt);
+  padding: 16px 24px;
+  border-top: 1px solid var(--border-whisper, rgba(9, 31, 91, 0.08));
+  background-color: var(--surface-subtle, #f8fafc);
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--base-scale-300);
 }
 
-/* Invoika Action Tables (Clinical Enterprise: radius: 8px, clean border clipping & smooth horizontal scroll) */
+/* Action Tables (LOCK TF IN Floating Card Table + Single-line + Sticky Right Action Column) */
 .base-table-container {
   width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  border: 1px solid var(--base-border-opaque, #e5e7eb) !important;
-  border-radius: var(--radius-card, 8px) !important;
+  border: none;
+  border-radius: var(--radius-card, 16px);
+  box-shadow: var(--ds-shadow-card);
   background-color: var(--base-bg-surface, #ffffff);
   scrollbar-width: thin;
-  scrollbar-color: #CBD5E1 #F1F5F9;
+  scrollbar-color: rgba(9, 31, 91, 0.18) transparent;
 }
 
-/* Custom Sleek Scrollbar for Data Tables across all browsers */
+/* Slim 6px Pill Scrollbar */
 .base-table-container::-webkit-scrollbar,
 .overflow-x-auto::-webkit-scrollbar {
-  height: 8px;
-  width: 8px;
+  height: 6px;
+  width: 6px;
 }
 .base-table-container::-webkit-scrollbar-track,
 .overflow-x-auto::-webkit-scrollbar-track {
-  background: #F1F5F9;
-  border-radius: 999px;
-  margin: 0 4px;
+  background: transparent;
+  margin: 0 8px;
 }
 .base-table-container::-webkit-scrollbar-thumb,
 .overflow-x-auto::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
-  border-radius: 999px;
-  border: 2px solid #F1F5F9;
+  background: rgba(9, 31, 91, 0.18);
+  border-radius: 9999px;
 }
 .base-table-container::-webkit-scrollbar-thumb:hover,
 .overflow-x-auto::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: rgba(9, 31, 91, 0.32);
 }
 
 .base-table {
@@ -1635,31 +1198,31 @@ button.base-card:active,
   padding: 12px 16px;
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.05em;
-  color: var(--base-content-secondary, #4b5563);
-  background-color: var(--base-bg-surface-alt, #f9fafb);
-  border-bottom: 1px solid var(--base-border-opaque, #e5e7eb) !important;
-  white-space: nowrap;
+  letter-spacing: 0.02em;
+  color: var(--color-text-secondary, #334155);
+  background-color: var(--surface-page, #f5f8fd);
+  border-bottom: 1px solid var(--border-whisper, rgba(9, 31, 91, 0.08));
+  white-space: nowrap !important;
 }
 .base-table td {
-  padding: 12px 16px;
+  padding: 13px 16px;
   font-size: 13px;
-  color: var(--base-content-primary, #111827);
-  border-bottom: 1px solid var(--base-border-opaque, #e5e7eb) !important;
+  color: var(--color-text-primary, #0f172a);
+  border-bottom: 1px solid var(--border-whisper, rgba(9, 31, 91, 0.06));
   vertical-align: middle;
   white-space: nowrap !important;
 }
 .base-table-cell-nowrap {
-  white-space: nowrap;
+  white-space: nowrap !important;
 }
 .base-table tbody tr {
-  transition: background-color 0.12s ease;
+  transition: background-color 140ms ease;
 }
 .base-table tbody tr:hover {
-  background-color: var(--base-bg-surface-alt, #f9fafb);
+  background-color: var(--surface-page, #f5f8fd);
 }
 .base-table tbody tr:last-child td {
-  border-bottom: none !important;
+  border-bottom: none;
 }
 
 /* Table Action Buttons — Uniform dimensions & vertical alignment in table columns */
@@ -1671,7 +1234,7 @@ button.base-card:active,
   text-align: center;
 }
 
-/* --- STICKY ACTION COLUMN (Ghim cố định cột Thao tác trên bảng trượt ngang) --- */
+/* --- STICKY ACTION COLUMN (Always active on scrollable tables across desktop & tablet) --- */
 .base-table th.sticky-action-col,
 .base-table td.sticky-action-col,
 .base-table th.base-table-col-sticky-right,
@@ -1683,8 +1246,8 @@ button.base-card:active,
   position: sticky !important;
   right: 0 !important;
   z-index: 10 !important;
-  background-color: var(--base-bg-surface, #ffffff);
-  box-shadow: -4px 0 8px -2px rgba(0, 0, 0, 0.06);
+  background-color: #ffffff;
+  box-shadow: -6px 0 12px -4px rgba(9, 31, 91, 0.08);
 }
 
 .base-table thead th.sticky-action-col,
@@ -1694,7 +1257,7 @@ button.base-card:active,
 .base-table-head th.base-table-col-sticky-right,
 th.base-table-cell.sticky-right {
   z-index: 15 !important;
-  background-color: var(--base-bg-surface-alt, #f9fafb) !important;
+  background-color: var(--surface-page, #f5f8fd) !important;
 }
 
 .base-table tbody tr:hover td.sticky-action-col,
@@ -1702,7 +1265,7 @@ th.base-table-cell.sticky-right {
 .base-table.has-sticky-actions tbody tr:hover td:last-child,
 .base-table.is-hoverable .base-table-row:hover .base-table-cell.sticky-right,
 .base-table.is-hoverable .base-table-row:hover .base-table-cell.is-action-cell {
-  background-color: var(--base-bg-surface-alt, #f9fafb) !important;
+  background-color: var(--surface-page, #f5f8fd) !important;
 }
 
 .base-table tbody tr.is-selected td.sticky-action-col,
@@ -1710,7 +1273,7 @@ th.base-table-cell.sticky-right {
 .base-table.has-sticky-actions tbody tr.is-selected td:last-child,
 .base-table-row.is-selected .base-table-cell.sticky-right,
 .base-table-row.is-selected .base-table-cell.is-action-cell {
-  background-color: var(--color-primary-50, #f0f3fa) !important;
+  background-color: var(--hospital-navy-tint, #ebf1fa) !important;
 }
 
 .dark .base-table th.sticky-action-col,
@@ -1723,18 +1286,6 @@ th.base-table-cell.sticky-right {
 .dark .base-table-cell.is-action-cell {
   background-color: #0b1324 !important;
   box-shadow: -4px 0 10px -2px rgba(0, 0, 0, 0.45);
-}
-@media (max-width: 1399px) {
-  .base-table th.sticky-action-col,
-  .base-table td.sticky-action-col,
-  .base-table th.base-table-col-sticky-right,
-  .base-table td.base-table-col-sticky-right,
-  .base-table-cell.sticky-right,
-  .base-table-cell.is-action-cell,
-  .sticky-action-col {
-    position: static !important;
-    box-shadow: none !important;
-  }
 }
 
 .dark .base-table thead th.sticky-action-col,
@@ -1762,116 +1313,59 @@ th.base-table-cell.sticky-right {
    premium micro-interactions & typography rhythm enhancements
    ========================================================================== */
 
-/* --- HERO BANNER (Clinical Enterprise: Restrained Solid Navy, radius: 8px) --- */
-.base-hero {
-  position: relative;
-  overflow: hidden;
-  margin: 0 0 1.25rem 0;
-  border-radius: var(--radius-card, 8px) !important;
-  background-color: var(--base-brand-navy, #091F5B);
-  padding: 16px 20px;
-  color: var(--base-primitive-white);
-  border: 1px solid var(--base-border-opaque, #E2E8F0);
-}
-.base-hero.base-hero-boxed {
-  margin: 0 0 1.25rem 0;
-  border-radius: var(--radius-card, 8px) !important;
-}
+/* Page header shared by workspaces */
+.base-hero { position:relative; min-width:0; color:var(--dm-ink); padding:0; }
 .base-hero-content {
   position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: var(--space-card-gap, 20px);
 }
-.base-hero-title {
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--base-primitive-white);
-  line-height: 1.25;
+ .base-hero-title {
+  font-size:clamp(24px, 2.2vw, 30px);
+  letter-spacing:-.035em;
+  font-weight:700;
+  line-height:1.25;
+  color:var(--dm-ink);
+  overflow-wrap:anywhere;
 }
-.base-hero-subtitle {
-  font-size: 12px;
-  color: rgba(255, 255, 255, 0.78);
-  margin-top: 2px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.base-hero-content > * { min-width:0; max-width:100% }
+.base-hero-subtitle { color:var(--dm-muted); font-size:14px; margin-top:8px }
+.base-hero-actions { display:flex;align-items:center;gap:12px;flex-wrap:wrap }
+.base-btn-hero-primary,.base-btn-hero-accent {
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  padding:8px 16px;min-height:44px;border-radius:var(--radius-button);
+  font-size:14px;font-weight:600;background:var(--dm-accent);color:white;cursor:pointer
 }
-.base-hero-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.base-btn-hero-primary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border-radius: var(--radius-button, 6px) !important;
-  font-size: 13px;
-  font-weight: 500;
-  background: rgba(255,255,255,0.12);
-  border: 1px solid rgba(255,255,255,0.25);
-  color: var(--base-primitive-white);
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-  text-decoration: none;
-}
-.base-btn-hero-primary:hover {
-  background: rgba(255,255,255,0.2);
-  border-color: rgba(255,255,255,0.4);
-}
-.base-btn-hero-accent {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border-radius: var(--radius-button, 6px) !important;
-  font-size: 13px;
-  font-weight: 600;
-  background: var(--base-primitive-white);
-  border: 1px solid transparent;
-  color: var(--base-brand-navy);
-  cursor: pointer;
-  transition: background-color 0.15s ease;
-  text-decoration: none;
-}
-.base-btn-hero-accent:hover {
-  background: var(--color-neutral-100, #F1F5F9);
-}
+.base-btn-hero-primary:hover,.base-btn-hero-accent:hover { background:var(--dm-hover) }
 
-/* --- STAT METRIC CARD (Clinical Enterprise: radius: 8px, clean surface) --- */
+/* --- STAT METRIC CARD (Floating Card: radius 12px, spacious 24px/28px pad) --- */
 .base-stat-card {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-inline-gap, 8px);
   background: var(--base-primitive-white);
-  border: 1px solid var(--base-border-opaque) !important;
-  border-radius: var(--radius-card, 8px) !important;
-  box-shadow: none;
-  padding: 16px 18px;
-  transition: border-color 0.15s ease;
+  border: 1px solid var(--base-border-opaque);
+  border-radius: var(--radius-card, 12px);
+  box-shadow: var(--ds-shadow-card);
+  padding: var(--space-card-pad, 24px);
+  transition: box-shadow 200ms cubic-bezier(0.2, 0.8, 0.2, 1), background-color 200ms ease, border-color 200ms ease;
   overflow: hidden;
 }
 .base-stat-card:hover {
-  border-color: var(--base-border-strong, #cbd5e1) !important;
-  transform: none !important;
-  box-shadow: none !important;
+  box-shadow: 0 2px 6px rgba(9, 31, 91, 0.08), 0 0 0 1px rgba(9, 31, 91, 0.12);
 }
 .dark .base-stat-card {
   background: #0f1c35;
   border-color: #1e3050;
 }
 .base-stat-card-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--base-content-secondary);
 }
 .base-stat-card-value {
@@ -2096,10 +1590,10 @@ th.base-table-cell.sticky-right {
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: var(--base-radius-100);
-  font-size: 10px;
+  border-radius: 9999px;
+  font-size: 12px;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.02em;
   text-transform: uppercase;
 }
 .base-role-badge-admin { background: rgba(9,31,91,0.10); color: var(--base-brand-navy); }

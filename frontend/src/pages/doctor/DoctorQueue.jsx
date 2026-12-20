@@ -1,10 +1,122 @@
-import { useState, useEffect, useCallback } from "react";
+import RecordDetailAction from "../../components/common/RecordDetailAction";
+import "../../ds2/Queue.css";
+import { useList, useResource } from "../../hooks/useList";
+import { withSource } from "../../utils/navigation";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
-import apiClient from "../../services/apiClient";
-import Pagination from "../../components/common/Pagination";
-import { TabBar, Button, StatusBadge, getMedicalRecordStatusMeta, Select } from "../../components/ui";
+import { doctorService, getStoredUser } from "../../services";
+
+import {
+  FilterPanel,
+  TableHeader,
+  Button,
+  Avatar,
+  getClinicalTypeMeta,
+  Select,
+  ExpandableSearchForm,
+  Tooltip,
+  TruncatedText,
+  TableSkeleton,
+  EmptyState,
+  Pagination,
+  Table,
+  TableHead,
+  TableBody,
+  TableRow,
+  TableCell,
+  Card,
+  Badge,
+  Alert,
+} from "../../ds2/index";
 import { UAS7_BANDS, getUas7Band } from "../../utils/uas7";
+import { filterAndRankEndToEnd } from "../../utils/searchUtils";
+import {
+  CLINICAL_TYPE_FILTER_OPTIONS,
+  normalizeClinicalType,
+} from "../../utils/filterUtils";
+
+const queueStatuses = [
+  { id: "pending", label: "Chờ tiếp nhận" },
+  { id: "in_progress", label: "Đang phụ trách" },
+  { id: "completed", label: "Hoàn thành" },
+];
+const scoreBands = [...UAS7_BANDS].reverse().concat(getUas7Band(null));
+
+function QueueSummary({ records, selected, onSelect }) {
+  const counts = new Map();
+  for (const row of records) {
+    const { key } = getUas7Band(row.uas7_total);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const bands = scoreBands.filter((b) => counts.has(b.key));
+  let end = 0;
+  const arcs = bands.map((b) => {
+    const start = end;
+    const size = (counts.get(b.key) * 100) / records.length;
+    end += size;
+    return (
+      <circle
+        key={b.key}
+        cx="90"
+        cy="90"
+        r="72"
+        pathLength="100"
+        stroke={b.barColor}
+        strokeDasharray={bands.length === 1 ? undefined : `${size - Math.min(0.8, size / 3)} 100`}
+        strokeDashoffset={-start}
+      />
+    );
+  });
+  return (
+    <section className="v2-q-summary" aria-labelledby="queue-summary-title">
+      <div className="v2-q-total">
+        <h2 id="queue-summary-title">Tổng quan ca khám</h2>
+        <strong>{records.length}</strong>
+        <span>ca khám</span>
+      </div>
+      <div className="v2-q-ring" aria-hidden="true">
+        <svg viewBox="0 0 180 180" fill="none">
+          <g strokeWidth="22" transform="rotate(-90 90 90)">
+            <circle cx="90" cy="90" r="72" stroke="var(--v2-line)" />
+            {arcs}
+          </g>
+        </svg>
+      </div>
+      <div className="v2-q-breakdown">
+        <h3>Mức độ UAS7</h3>
+        <div
+          className="v2-q-legend"
+          role="group"
+          aria-label="Lọc theo mức độ UAS7"
+        >
+          {bands.map((b) => {
+            const count = counts.get(b.key);
+            return (
+              <button
+                key={b.key}
+                type="button"
+                aria-pressed={selected === b.key}
+                onClick={() => onSelect(selected === b.key ? null : b.key)}
+              >
+                <span>{b.shortLabel}</span>
+                <strong>{count}</strong>
+                <span className="v2-q-track" aria-hidden="true">
+                  <i
+                    style={{
+                      width: (count * 100) / records.length + "%",
+                      background: b.barColor,
+                    }}
+                  />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
 
 function mapQueueRow(r) {
   return {
@@ -14,8 +126,9 @@ function mapQueueRow(r) {
     patient_id: String(r.patient_id),
     patient_name: r.patient_name || "Bệnh nhân",
     patient_phone: r.phone || "",
-    clinical_type: r.clinical_type || "acute",
-    room_name: r.room_name || "Phòng Khám Tiếp Đón",
+    clinical_type: r.clinical_type,
+    room_name: r.room_name || "—",
+    assigned_doctor_id: r.assigned_doctor_id,
     assigned_doctor_name: r.assigned_doctor_name || "Chưa phân công",
     status: r.status || "pending",
     uas7_total: r.uas7_total,
@@ -24,117 +137,128 @@ function mapQueueRow(r) {
 
 export default function DoctorQueue() {
   const navigate = useNavigate();
-  const [records, setRecords] = useState([]);
-  const [searchResults, setSearchResults] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState("all"); // 'all', 'pending', 'in_progress', 'completed'
-  const [uasFilter, setUasFilter] = useState("all");
-  const [sortBy, setSortBy] = useState("uas7_desc");
-  const [search, setSearch] = useState("");
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(5);
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [newPatient, setNewPatient] = useState({
-    name: "",
-    phone: "",
-    gender: "female",
-    age: 30,
-    clinical_type: "chronic",
-  });
-
-  const loadQueue = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await apiClient.get("/doctor/queue", {
-        params: { status: "all", include_completed: "true" },
-      });
-      const raw = Array.isArray(res.data) ? res.data : [];
-      setRecords(raw.map(mapQueueRow));
-    } catch {
-      // Handled by interceptor
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadQueue();
-  }, [loadQueue]);
-
-  useEffect(() => {
-    const q = search.trim();
-    if (q.length < 2) {
-      setSearchResults(null);
-      return;
-    }
-    const timer = setTimeout(() => {
-      const ql = q.toLowerCase();
-      const localMatches = records.filter(
-        (r) =>
-          r.record_code.toLowerCase().includes(ql) ||
-          String(r.medical_record_id || "").toLowerCase().includes(ql) ||
-          r.patient_name.toLowerCase().includes(ql) ||
-          r.patient_phone.toLowerCase().includes(ql)
+  const {
+    params,
+    page: currentPage,
+    limit: pageSize,
+    setPage: setCurrentPage,
+    setLimit: setPageSize,
+    change,
+  } = useList(5);
+  const filter =
+    queueStatuses.find((item) => item.id === params.get("status"))?.id ?? "all";
+  const uasFilter = params.get("uas") || "all";
+  const typeFilter = params.get("type") || "all";
+  const roomFilter = params.get("room") || "all";
+  const doctorFilter = params.get("doctor") || "all";
+  const sortBy = params.get("sort") || "uas7_desc";
+  const search = params.get("q") || "";
+  const doctorId = getStoredUser().user_id;
+  const state = useResource(
+    async (signal) => {
+      // The server limits each response to 200 cases. Keep the same coverage
+      // as the separate status views, even when one status dominates.
+      const batches = await Promise.all(
+        queueStatuses.map(({ id }) =>
+          doctorService.getQueue(
+            { status: id, include_completed: "true" },
+            { signal, silent: true },
+          ),
+        ),
       );
-
-      apiClient
-        .get("/doctor/patients/search", { params: { keyword: q } })
-        .then((res) => {
-          const rows = Array.isArray(res.data) ? res.data : [];
-          const matchedPatientIds = new Set(rows.map((x) => String(x.user_id || x.patient_id)));
-          const matchedFromQueue = records.filter((r) => matchedPatientIds.has(String(r.patient_id)));
-          const mergedQueueMap = new Map();
-          for (const r of [...localMatches, ...matchedFromQueue]) {
-            mergedQueueMap.set(String(r.id), r);
-          }
-          const mergedQueue = Array.from(mergedQueueMap.values());
-          const queuePidSet = new Set(mergedQueue.map((r) => String(r.patient_id)));
-          const extraPatients = rows
-            .filter((x) => !queuePidSet.has(String(x.user_id || x.patient_id)))
-            .map((x) =>
-              mapQueueRow({
-                ...x,
-                patient_id: x.patient_id || x.user_id,
-                patient_name: x.patient_name || x.full_name,
-              })
-            );
-          setSearchResults([...mergedQueue, ...extraPatients]);
-        })
-        .catch(() => {
-          setSearchResults(localMatches);
-        });
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [search, records]);
-
-  const handleFilterChange = (newFilter) => {
-    setFilter(newFilter);
-    setCurrentPage(1);
+      const records = new Map();
+      for (const batch of batches) {
+        for (const row of batch) {
+          const r = mapQueueRow(row);
+          if (!queueStatuses.some((item) => item.id === r.status)) continue;
+          if (
+            r.status === "in_progress" &&
+            (!r.assigned_doctor_id ||
+              Number(r.assigned_doctor_id) !== Number(doctorId))
+          )
+            continue;
+          records.set(r.id, r);
+        }
+      }
+      return [...records.values()];
+    },
+    [doctorId],
+  );
+  const { loading, data: records = [], retry: loadQueue } = state;
+  const handleSearchChange = (q) => change({ q }, true);
+  const [accepting, setAccepting] = useState(false);
+  const [draft, setDraft] = useState(null);
+  const closeFilters = () => setDraft(null);
+  const applyFilters = () => {
+    change({
+      status: draft.status === "all" ? null : draft.status,
+      uas: draft.uas === "all" ? null : draft.uas,
+      type: draft.type === "all" ? null : draft.type,
+      room: draft.room === "all" ? null : draft.room,
+      doctor: draft.doctor === "all" ? null : draft.doctor,
+      sort: draft.sort === "uas7_desc" ? null : draft.sort,
+    });
+    closeFilters();
   };
+  const activeFilterCount =
+    Number(filter !== "all") +
+    Number(uasFilter !== "all") +
+    Number(typeFilter !== "all") +
+    Number(roomFilter !== "all") +
+    Number(doctorFilter !== "all") +
+    Number(sortBy !== "uas7_desc");
+  const roomOptions = [
+    ...new Set(
+      records
+        .map((r) => r.room_name)
+        .filter((name) => name && name !== "—"),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "vi"));
+  const doctorOptions = [
+    ...new Set(
+      records
+        .map((r) => r.assigned_doctor_name)
+        .filter((name) => name && name !== "Chưa phân công"),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "vi"));
+  const hasAnyFilter = activeFilterCount > 0;
+  const groupRecords =
+    filter === "all" ? records : records.filter((r) => r.status === filter);
+  const showDoctor = groupRecords.some(
+    (r) => r.assigned_doctor_id || r.assigned_doctor_name !== "Chưa phân công",
+  );
+  const searchScoped = filterAndRankEndToEnd(groupRecords, search, (r) => [
+    r.record_code,
+    r.medical_record_id,
+    r.patient_name,
+    r.patient_phone,
+    r.room_name,
+    r.assigned_doctor_name,
+  ]);
 
-  const handleSearchChange = (val) => {
-    setSearch(val);
-    setCurrentPage(1);
-  };
-
-  const baseSource = searchResults !== null ? searchResults : records;
-  const filtered = baseSource
+  const filtered = searchScoped
     .filter((r) => {
-      const matchFilter = filter === "all" ? true : r.status === filter;
-      const band = getUas7Band(r.uas7_total);
-      const matchUas = uasFilter === "all" ? true : band.key === uasFilter;
-      if (searchResults !== null) return matchFilter && matchUas;
-      const q = search.toLowerCase();
-      const matchSearch =
-        !q ||
-        r.patient_name.toLowerCase().includes(q) ||
-        r.record_code.toLowerCase().includes(q) ||
-        r.patient_phone.includes(q);
-      return matchFilter && matchUas && matchSearch;
+      return (
+        (uasFilter === "all" || getUas7Band(r.uas7_total).key === uasFilter) &&
+        (typeFilter === "all" ||
+          normalizeClinicalType(r.clinical_type) === typeFilter) &&
+        (roomFilter === "all" || r.room_name === roomFilter) &&
+        (doctorFilter === "all" ||
+          (doctorFilter === "unassigned"
+            ? !r.assigned_doctor_id ||
+              r.assigned_doctor_name === "Chưa phân công"
+            : r.assigned_doctor_name === doctorFilter))
+      );
     })
     .sort((a, b) => {
-      const sa = a.uas7_total !== null && a.uas7_total !== undefined ? Number(a.uas7_total) : -1;
-      const sb = b.uas7_total !== null && b.uas7_total !== undefined ? Number(b.uas7_total) : -1;
+      const sa =
+        a.uas7_total !== null && a.uas7_total !== undefined
+          ? Number(a.uas7_total)
+          : -1;
+      const sb =
+        b.uas7_total !== null && b.uas7_total !== undefined
+          ? Number(b.uas7_total)
+          : -1;
       if (sortBy === "uas7_desc") {
         if (sb !== sa) return sb - sa;
       } else if (sortBy === "uas7_asc") {
@@ -146,374 +270,414 @@ export default function DoctorQueue() {
     });
 
   const totalPages = Math.ceil(filtered.length / pageSize) || 1;
-  const paginatedRecords = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const visiblePage = Math.min(currentPage, totalPages);
+  const paginatedRecords = filtered.slice(
+    (visiblePage - 1) * pageSize,
+    visiblePage * pageSize,
+  );
 
   const handleAssignToMe = async (record) => {
     if (!record.medical_record_id) return;
+    if (accepting) return;
+    setAccepting(true);
     try {
-      await apiClient.post(`/doctor/medical-records/${record.medical_record_id}/accept`, {});
-      sessionStorage.setItem("activeDoctorRecordId", String(record.medical_record_id));
-      toast.success(`Đã tiếp nhận ca khám ${record.record_code}!`);
-      navigate(`/doctor/prescriptions?recordId=${record.medical_record_id}`);
-    } catch {
-      // Handled by interceptor
+      await doctorService.acceptRecord(record.medical_record_id);
+      toast.success("Đã tiếp nhận " + record.record_code);
+      handleOpenDetail(record);
+    } catch (error) {
+      toast.error(
+        error.message || "Không nhận được ca. Đang tải lại danh sách.",
+      );
+      loadQueue();
+    } finally {
+      setAccepting(false);
     }
   };
 
   const handleOpenDetail = (record) => {
-    if (record.medical_record_id) {
-      sessionStorage.setItem("activeDoctorRecordId", String(record.medical_record_id));
-      navigate(`/doctor/prescriptions?recordId=${record.medical_record_id}`);
-    } else {
-      navigate("/doctor/prescriptions");
-    }
-  };
-
-  const handleCreatePatient = async (e) => {
-    e.preventDefault();
-    const cleanPhone = newPatient.phone.replace(/\s+/g, "").trim();
-    if (!newPatient.name.trim() || !cleanPhone) {
-      toast.error("Vui lòng nhập họ tên và số điện thoại 10 chữ số!");
-      return;
-    }
-    const birthYear = Math.max(1920, new Date().getFullYear() - (Number(newPatient.age) || 30));
-    try {
-      const patRes = await apiClient.post("/doctor/patients", {
-        full_name: newPatient.name.trim(),
-        phone: cleanPhone,
-        password: `Mayday@${cleanPhone.slice(-4)}`,
-        gender: newPatient.gender,
-        year_of_birth: birthYear,
-      });
-      const createdPatientId = patRes.data?.user_id || patRes.data?.ma_benh_nhan;
-      let createdRecordCode = patRes.data?.record_code || "";
-      if (createdPatientId) {
-        const isChronic = newPatient.clinical_type === "chronic";
-        const recRes = await apiClient.post("/medical_records", {
-          patient_id: createdPatientId,
-          template_id: isChronic ? "TMPL_URTICARIA_CHRONIC_INIT" : "TMPL_URTICARIA_ACUTE",
-          loai_benh_an: isChronic ? "MAN" : "CAP",
-          chan_doan_ban_dau_phong_kham: isChronic ? "Mày đay mạn tính" : "Mày đay cấp tính",
-        });
-        createdRecordCode = recRes.data?.medical_record_id ? `HS-${recRes.data.medical_record_id}` : createdRecordCode;
-      }
-      setShowAddModal(false);
-      setNewPatient({ name: "", phone: "", gender: "female", age: 30, clinical_type: "chronic" });
-      toast.success(`Đã tiếp nhận bệnh nhân${createdRecordCode ? `: ${createdRecordCode}` : "!"}`);
-      await loadQueue();
-    } catch {
-      // Handled by interceptor
-    }
+    navigate(
+      withSource(
+        record.medical_record_id
+          ? "/doctor/overview?recordId=" + record.medical_record_id
+          : "/doctor/patients/" + record.patient_id,
+      ),
+    );
   };
 
   return (
-    <div className="space-y-6">
-      {/* Hero Banner */}
-      <div className="base-hero">
-        <div className="base-hero-content">
-          <div>
-            <h1 className="base-hero-title">Hàng Đợi Khám Bệnh</h1>
-          </div>
-          <div className="base-hero-actions">
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="base-btn-hero-accent cursor-pointer text-xs"
-            >
-              <span className="isax icon-user-add text-sm"></span>
-              <span>Tiếp nhận BN</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Unified Filter & Search Bar */}
-      <div className="bg-white p-4 rounded-lg border border-[var(--base-border-opaque)] flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
-        <TabBar
-          tabs={[
-            { id: "all", label: "Tất cả", icon: "document-text" },
-            { id: "pending", label: "Chờ khám", icon: "clock" },
-            { id: "in_progress", label: "Đang khám", icon: "health" },
-            { id: "completed", label: "Đã khám", icon: "tick-circle" },
-          ]}
-          activeTab={filter}
-          onChange={handleFilterChange}
-          variant="underline"
-        />
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative w-full sm:w-56">
-            <span className="isax icon-search-normal-1 text-xs absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></span>
-            <input
-              type="text"
+    <div className="v2-queue">
+      <header className="v2-q-head">
+        <h1>Ca khám</h1>
+      </header>
+      <div className="v2-q-grid">
+        {records.length > 0 && (
+          <QueueSummary
+            records={records}
+            selected={uasFilter}
+            onSelect={(uas) => change({ uas })}
+          />
+        )}
+        <Card padding="none">
+          <TableHeader title="Danh sách ca">
+            <ExpandableSearchForm
               value={search}
-              onChange={(e) => handleSearchChange(e.target.value)}
-              placeholder="Tìm mã HS, tên, SĐT, HIS, BHYT..."
-              style={{ paddingLeft: 36 }}
-              className="base-input !pl-9 text-xs w-full"
+              onChange={handleSearchChange}
+              onSubmit={handleSearchChange}
+              historyScope="doctor_queue"
+              placeholder="Mã hồ sơ, tên, SĐT"
+              ariaLabel="Tìm kiếm hồ sơ trong hàng đợi"
             />
-          </div>
-          <Select
-            aria-label="Lọc theo mức độ UAS7"
-            value={uasFilter}
-            onChange={(e) => {
-              setUasFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-            wrapperClassName="!w-auto"
-            className="!h-9 px-3 rounded-lg text-xs font-medium text-slate-700"
-            style={{ minWidth: 170 }}
-          >
-            <option value="all">Mức UAS7: Tất cả</option>
-            {UAS7_BANDS.slice().reverse().map((b) => (
-              <option key={b.key} value={b.key}>
-                {b.label} ({b.rangeLabel})
-              </option>
-            ))}
-          </Select>
-
-          <Select
-            aria-label="Sắp xếp hàng đợi"
-            value={sortBy}
-            onChange={(e) => {
-              setSortBy(e.target.value);
-              setCurrentPage(1);
-            }}
-            wrapperClassName="!w-auto"
-            className="!h-9 px-3 rounded-lg text-xs font-medium text-slate-700"
-            style={{ minWidth: 190 }}
-          >
-            <option value="uas7_desc">Ưu tiên: UAS7 giảm dần</option>
-            <option value="uas7_asc">UAS7 tăng dần</option>
-            <option value="name_asc">Tên A → Z</option>
-          </Select>
-        </div>
-      </div>
-
-      {/* Bảng danh sách hàng đợi — Ưu tiên giữ Tên + UAS7 + Trạng thái + Thao tác khi hẹp */}
-      <div className="base-card overflow-hidden">
-        <div className="overflow-x-auto base-table-container">
-          <table className="base-table w-full">
-            <thead>
-              <tr>
-                <th className="hidden md:table-cell whitespace-nowrap">Mã BA</th>
-                <th className="whitespace-nowrap">Bệnh nhân</th>
-                <th className="whitespace-nowrap">UAS7 (0–42)</th>
-                <th className="hidden lg:table-cell whitespace-nowrap">Số điện thoại</th>
-                <th className="hidden xl:table-cell whitespace-nowrap">Thể bệnh</th>
-                <th className="hidden xl:table-cell whitespace-nowrap">Phòng</th>
-                <th className="hidden lg:table-cell whitespace-nowrap">Bác sĩ</th>
-                <th className="whitespace-nowrap">Trạng thái</th>
-                <th className="text-right w-[124px] whitespace-nowrap sticky-action-col">Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={9} className="text-center py-10 text-gray-400 text-xs">
-                    Đang đồng bộ hàng đợi khám bệnh từ máy chủ...
-                  </td>
-                </tr>
-              ) : paginatedRecords.length > 0 ? (
-                paginatedRecords.map((r) => {
-                  const band = getUas7Band(r.uas7_total);
-                  const hasScore = r.uas7_total !== null && r.uas7_total !== undefined;
-                  return (
-                  <tr key={r.id}>
-                    <td className="hidden md:table-cell font-mono font-bold text-xs text-[var(--base-brand-navy)] whitespace-nowrap">
-                      {r.record_code}
-                    </td>
-                    <td className="font-bold text-xs text-gray-900 whitespace-nowrap">
-                      <div>{r.patient_name}</div>
-                      <div className="md:hidden font-mono text-[11px] font-medium text-slate-500">{r.record_code}</div>
-                    </td>
-                    <td className="whitespace-nowrap">
-                      <span
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-bold font-mono"
-                        style={{ backgroundColor: band.bg, color: band.fg, border: `1px solid ${band.border}` }}
-                      >
-                        <span>{hasScore ? `${String(r.uas7_total).padStart(2, "0")}/42` : "—"}</span>
-                        <span className="font-sans">· {band.label}</span>
-                      </span>
-                    </td>
-                    <td className="hidden lg:table-cell font-mono text-xs text-gray-600 whitespace-nowrap">
-                      {r.patient_phone || "—"}
-                    </td>
-                    <td className="hidden xl:table-cell whitespace-nowrap">
-                      {r.clinical_type === "chronic" ? (
-                        <span className="base-tag base-tag-info font-bold text-xs">
-                          Mạn tính
-                        </span>
-                      ) : (
-                        <span className="base-tag base-tag-warning font-bold text-xs">
-                          Cấp tính
-                        </span>
-                      )}
-                    </td>
-                    <td className="hidden xl:table-cell text-xs text-gray-600 whitespace-nowrap">{r.room_name}</td>
-                    <td className="hidden lg:table-cell text-xs font-semibold text-gray-800 whitespace-nowrap">
-                      {r.assigned_doctor_name}
-                    </td>
-                    <td className="whitespace-nowrap">
-                      {(() => {
-                        const statusMeta = getMedicalRecordStatusMeta(r.status);
-                        return (
-                          <StatusBadge
-                            variant={statusMeta.variant}
-                            label={statusMeta.label}
-                            dot
-                          />
-                        );
-                      })()}
-                    </td>
-                    <td className="text-right whitespace-nowrap sticky-action-col">
-                      {r.status === "pending" ? (
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          tableAction
-                          leadingIcon="user-tick"
-                          onClick={() => handleAssignToMe(r)}
-                        >
-                          Khám
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          tableAction
-                          leadingIcon="health"
-                          onClick={() => handleOpenDetail(r)}
-                        >
-                          Chi tiết
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan={9} className="text-center py-10 text-gray-400 text-xs">
-                    <span className="isax icon-document text-3xl block mb-2 text-gray-300"></span>
-                    Không có ca khám nào phù hợp.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <Pagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          totalItems={filtered.length}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
-          onPageSizeChange={(newSize) => {
-            setPageSize(newSize);
-            setCurrentPage(1);
-          }}
-          pageSizeOptions={[5, 10, 20]}
-        />
-      </div>
-
-      {/* Modal Tiếp nhận BN mới */}
-      {showAddModal && (
-        <div className="base-modal-backdrop">
-          <div className="base-modal-dialog max-w-md w-full">
-            <div className="base-modal-header">
-              <h3 className="base-modal-title">Tiếp nhận bệnh nhân tại quầy</h3>
-              <button
-                onClick={() => setShowAddModal(false)}
-                className="base-modal-close cursor-pointer"
-                aria-label="Đóng"
+            <div className="v2-q-filters">
+              <FilterPanel
+                open={Boolean(draft)}
+                activeCount={activeFilterCount}
+                onOpen={() =>
+                  setDraft({
+                    status: filter,
+                    uas: uasFilter,
+                    type: typeFilter,
+                    room: roomFilter,
+                    doctor: doctorFilter,
+                    sort: sortBy,
+                  })
+                }
+                onCancel={closeFilters}
+                onReset={() =>
+                  setDraft({
+                    status: "all",
+                    uas: "all",
+                    type: "all",
+                    room: "all",
+                    doctor: "all",
+                    sort: "uas7_desc",
+                  })
+                }
+                onApply={applyFilters}
               >
-                <span className="isax-b icon-close-circle text-xl"></span>
-              </button>
+                <Select
+                  label="Trạng thái ca khám"
+                  value={draft?.status ?? filter}
+                  onChange={(e) =>
+                    setDraft({ ...draft, status: e.target.value })
+                  }
+                >
+                  <option value="all">Tất cả trạng thái</option>
+                  {queueStatuses.map(({ id, label }) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  label="Thể bệnh"
+                  value={draft?.type ?? typeFilter}
+                  onChange={(e) => setDraft({ ...draft, type: e.target.value })}
+                  options={CLINICAL_TYPE_FILTER_OPTIONS}
+                />
+                <Select
+                  label="Mức độ UAS7"
+                  value={draft?.uas ?? uasFilter}
+                  onChange={(e) => setDraft({ ...draft, uas: e.target.value })}
+                >
+                  <option value="all">Tất cả mức độ</option>
+                  {scoreBands.map((b) => (
+                    <option key={b.key} value={b.key}>
+                      {b.key === "unrecorded"
+                        ? b.label
+                        : `${b.label} (${b.rangeLabel})`}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  label="Phòng khám"
+                  value={draft?.room ?? roomFilter}
+                  onChange={(e) => setDraft({ ...draft, room: e.target.value })}
+                >
+                  <option value="all">Tất cả phòng khám</option>
+                  {roomOptions.map((roomName) => (
+                    <option key={roomName} value={roomName}>
+                      {roomName}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  label="Bác sĩ phụ trách"
+                  value={draft?.doctor ?? doctorFilter}
+                  onChange={(e) =>
+                    setDraft({ ...draft, doctor: e.target.value })
+                  }
+                >
+                  <option value="all">Tất cả</option>
+                  <option value="unassigned">Chưa phân công</option>
+                  {doctorOptions.map((docName) => (
+                    <option key={docName} value={docName}>
+                      {docName}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  label="Thứ tự ưu tiên"
+                  value={draft?.sort ?? sortBy}
+                  onChange={(e) => setDraft({ ...draft, sort: e.target.value })}
+                >
+                  <option value="uas7_desc">UAS7 giảm dần</option>
+                  <option value="uas7_asc">UAS7 tăng dần</option>
+                  <option value="name_asc">Tên từ A đến Z</option>
+                </Select>
+              </FilterPanel>
+              {activeFilterCount > 0 && (
+                <Button
+                  variant="ghost"
+                  onClick={() =>
+                    change({
+                      status: null,
+                      uas: null,
+                      type: null,
+                      room: null,
+                      doctor: null,
+                      sort: null,
+                    })
+                  }
+                >
+                  Xóa bộ lọc
+                </Button>
+              )}
             </div>
+          </TableHeader>
 
-            <form onSubmit={handleCreatePatient}>
-              <div className="base-modal-body space-y-4">
-                <div>
-                  <label className="text-xs font-bold text-gray-700 block mb-1">Họ và tên *</label>
-                  <input
-                    type="text"
-                    value={newPatient.name}
-                    onChange={(e) => setNewPatient({ ...newPatient, name: e.target.value })}
-                    placeholder="VD: Trần Văn Bình"
-                    className="base-input text-xs"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-gray-700 block mb-1">Số điện thoại (10 số) *</label>
-                  <input
-                    type="tel"
-                    value={newPatient.phone}
-                    onChange={(e) => setNewPatient({ ...newPatient, phone: e.target.value })}
-                    placeholder="VD: 0987654321"
-                    className="base-input text-xs font-mono"
-                    required
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1">Giới tính</label>
-                    <Select
-                      value={newPatient.gender}
-                      onChange={(e) => setNewPatient({ ...newPatient, gender: e.target.value })}
-                      className="text-xs"
+          {state.error ? (
+            <Alert
+              variant="error"
+              message="Không tải được danh sách ca khám."
+              actions={[{ label: "Thử lại", onClick: loadQueue }]}
+            />
+          ) : loading ? (
+            <TableSkeleton rows={5} cols={6} />
+          ) : !paginatedRecords.length ? (
+            <EmptyState
+              icon="document"
+              title={
+                search || hasAnyFilter
+                  ? "Không tìm thấy ca phù hợp"
+                  : "Chưa có ca khám"
+              }
+              description={
+                search || hasAnyFilter ? (
+                  <span className="flex flex-wrap justify-center gap-3">
+                    <button
+                      type="button"
+                      className="underline min-h-11"
+                      onClick={() =>
+                        change({
+                          q: null,
+                          status: null,
+                          uas: null,
+                          type: null,
+                          room: null,
+                          doctor: null,
+                          sort: null,
+                        })
+                      }
                     >
-                      <option value="female">Nữ</option>
-                      <option value="male">Nam</option>
-                    </Select>
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1">Tuổi</label>
-                    <input
-                      type="number"
-                      value={newPatient.age}
-                      onChange={(e) => setNewPatient({ ...newPatient, age: e.target.value })}
-                      className="base-input text-xs font-mono"
-                    />
-                  </div>
-                </div>
+                      Xóa từ khóa và bộ lọc
+                    </button>
+                    {search.trim() && (
+                      <button
+                        type="button"
+                        className="underline min-h-11"
+                        onClick={() =>
+                          navigate(
+                            "/doctor/patients?q=" + encodeURIComponent(search),
+                          )
+                        }
+                      >
+                        Tìm trong danh sách bệnh nhân
+                      </button>
+                    )}
+                  </span>
+                ) : (
+                  ""
+                )
+              }
+            />
+          ) : (
+            <>
+              <Table
+                stickyActions
+                minWidth={showDoctor ? 1120 : 940}
+                aria-label="Danh sách ca khám"
+              >
+                <TableHead>
+                  <TableRow>
+                    <TableCell header className="v2-q-col-code">
+                      Mã hồ sơ
+                    </TableCell>
+                    <TableCell
+                      header
+                      className="v2-q-col-patient"
+                      sortable
+                      sortDir={sortBy === "name_asc" ? "asc" : null}
+                      onSort={() => change({ sort: "name_asc" })}
+                    >
+                      Bệnh nhân
+                    </TableCell>
+                    <TableCell header className="v2-q-col-phone">
+                      Số điện thoại
+                    </TableCell>
+                    <TableCell header className="v2-q-col-type">
+                      Thể bệnh
+                    </TableCell>
+                    <TableCell
+                      header
+                      className="v2-q-col-score"
+                      sortable
+                      sortDir={
+                        sortBy === "uas7_asc"
+                          ? "asc"
+                          : sortBy === "uas7_desc"
+                            ? "desc"
+                            : null
+                      }
+                      onSort={() =>
+                        change({
+                          sort: sortBy === "uas7_desc" ? "uas7_asc" : null,
+                        })
+                      }
+                    >
+                      UAS7 (0–42)
+                    </TableCell>
+                    <TableCell header className="v2-q-col-room">
+                      Phòng khám
+                    </TableCell>
+                    {showDoctor && (
+                      <TableCell header className="v2-q-col-doctor">
+                        Bác sĩ phụ trách
+                      </TableCell>
+                    )}
+                    <TableCell header className="v2-q-col-status">
+                      Trạng thái
+                    </TableCell>
+                    <TableCell header className="v2-q-col-actions">
+                      <span className="sr-only">Thao tác</span>
+                    </TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {paginatedRecords.map((r) => {
+                    const band = getUas7Band(r.uas7_total);
+                    const hasScore =
+                      r.uas7_total !== null && r.uas7_total !== undefined;
+                    const clinicalMeta = getClinicalTypeMeta(r.clinical_type);
+                    const pending =
+                      r.status === "pending" && r.medical_record_id;
+                    return (
+                      <TableRow key={r.id}>
+                        <TableCell className="v2-q-col-code" data-label="Mã hồ sơ">
+                          <span className="v2-q-code">{r.record_code}</span>
+                        </TableCell>
+                        <TableCell className="v2-q-col-patient">
+                          <div className="v2-q-person">
+                            <span aria-hidden="true">
+                              <Avatar name={r.patient_name} size="md" />
+                            </span>
+                            <TruncatedText
+                              text={r.patient_name}
+                              maxWidthClass="max-w-[200px]"
+                            />
+                          </div>
+                        </TableCell>
+                        <TableCell className="v2-q-col-phone" data-label="Số điện thoại">
+                          {r.patient_phone || "—"}
+                        </TableCell>
+                        <TableCell className="v2-q-col-type" data-label="Thể bệnh">
+                          <Tooltip content={clinicalMeta.label}>
+                            <span>{clinicalMeta.shortLabel}</span>
+                          </Tooltip>
+                        </TableCell>
+                        <TableCell className="v2-q-col-score" data-label="UAS7 (0–42)">
+                          <span className="v2-q-score">
+                            {hasScore && <strong>{r.uas7_total}</strong>}
+                            <Tooltip
+                              content={
+                                hasScore
+                                  ? `${band.label} (${r.uas7_total}/42 điểm)`
+                                  : band.label
+                              }
+                            >
+                              <Badge
+                                size="sm"
+                                style={{
+                                  backgroundColor: band.bg,
+                                  color: `color-mix(in srgb, ${band.fg} 76%, black)`,
+                                }}
+                              >
+                                {band.shortLabel}
+                              </Badge>
+                            </Tooltip>
+                          </span>
+                        </TableCell>
+                        <TableCell className="v2-q-col-room" data-label="Phòng khám">
+                          <TruncatedText
+                            text={r.room_name}
+                            maxWidthClass="max-w-[220px]"
+                          />
+                        </TableCell>
+                        {showDoctor && (
+                          <TableCell className="v2-q-col-doctor" data-label="Bác sĩ phụ trách">
+                            <TruncatedText
+                              text={r.assigned_doctor_name}
+                              maxWidthClass="max-w-[200px]"
+                            />
+                          </TableCell>
+                        )}
+                        <TableCell className="v2-q-col-status" data-label="Trạng thái">
+                          <Badge variant={r.status} dot>
+                            {
+                              queueStatuses.find((item) => item.id === r.status)
+                                ?.label
+                            }
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="v2-q-col-actions">
+                          <div className="v2-q-actions">
+                            {pending && (
+                              <button
+                                className="v2-q-accept"
+                                type="button"
+                                disabled={accepting}
+                                aria-label={`Tiếp nhận ${r.record_code}`}
+                                onClick={() => handleAssignToMe(r)}
+                              >
+                                Tiếp nhận
+                              </button>
+                            )}
+                            <RecordDetailAction
+                              code={r.record_code}
+                              onClick={() => handleOpenDetail(r)}
+                            />
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
 
-                <div>
-                  <label className="text-xs font-bold text-gray-700 block mb-1">Thể bệnh dự kiến</label>
-                  <Select
-                    value={newPatient.clinical_type}
-                    onChange={(e) => setNewPatient({ ...newPatient, clinical_type: e.target.value })}
-                    className="text-xs"
-                  >
-                    <option value="chronic">Mạn tính (≥ 6 tuần)</option>
-                    <option value="acute">Cấp tính (&lt; 6 tuần)</option>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="base-modal-footer">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setShowAddModal(false)}
-                >
-                  Hủy
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  type="submit"
-                >
-                  Tiếp nhận vào hàng đợi
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+              <Pagination
+                currentPage={visiblePage}
+                totalPages={totalPages}
+                totalItems={filtered.length}
+                pageSize={pageSize}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={(newSize) => {
+                  setPageSize(newSize);
+                }}
+                pageSizeOptions={[5, 10, 20]}
+              />
+            </>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }

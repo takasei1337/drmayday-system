@@ -35,7 +35,7 @@ class Medrec13Service {
       maBenhNhan = await findPatientIdInMainDb(targetId);
     }
 
-    // Query Main DB theo patient_id, sắp xếp mới nhất giảm dần theo created_at & ma_ho_so
+    // Query Main DB từ v_hosobenhan_hieu_luc (14_12: ẩn hồ sơ đã hủy) theo patient_id
     const mainRes = await db.query(
       `
       SELECT
@@ -45,7 +45,7 @@ class Medrec13Service {
         thoi_diem_kham_lan_dau,
         ngay_bat_dau_dieu_tri_ngoai_tru,
         chan_doan_ban_dau_phong_kham
-      FROM public.hosobenhan
+      FROM public.v_hosobenhan_hieu_luc
       WHERE ma_benh_nhan = $1
       ORDER BY COALESCE(thoi_diem_kham_lan_dau, ngay_bat_dau_dieu_tri_ngoai_tru::timestamptz) DESC NULLS LAST, ma_ho_so DESC
       `,

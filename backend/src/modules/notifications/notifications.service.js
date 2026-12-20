@@ -1,9 +1,31 @@
 const db = require('../../config/db');
-const prisma = require('../../config/prisma');
 const { createAppError, isStaffRole, parsePositiveIntId } = require('../patient/patient.helpers');
 
+const APP_CODE = process.env.APP_CODE || 'DRMAYDAY_WEB';
 const ALLOWED_DEVICE_TYPES = new Set(['WEB', 'ANDROID', 'IOS', 'FLUTTER']);
-const ALLOWED_NOTIF_TYPES = new Set(['SYSTEM', 'INFO', 'PRESCRIPTION', 'UAS7', 'ALERT', 'DOCTOR', 'LESION', 'TOPOLOGY', 'FORM', 'USER']);
+const ALLOWED_PROVIDERS = new Set(['FCM', 'APNS', 'WEB_PUSH']);
+const ALLOWED_NOTIF_TYPES = new Set([
+  'SYSTEM', 'INFO', 'PRESCRIPTION', 'UAS7', 'ALERT', 'DOCTOR', 'LESION', 'TOPOLOGY', 'FORM', 'USER',
+  'HE_THONG', 'NHAC_TAI_KHAM', 'NHAC_NHAT_KY', 'KET_QUA_CAN_LAM_SANG', 'DON_THUOC',
+]);
+
+function _mapNotifTypeToDb(rawType) {
+  const t = String(rawType || 'HE_THONG').trim().toUpperCase();
+  if (['HE_THONG', 'NHAC_TAI_KHAM', 'NHAC_NHAT_KY', 'KET_QUA_CAN_LAM_SANG', 'DON_THUOC'].includes(t)) {
+    return t;
+  }
+  if (t === 'PRESCRIPTION') return 'DON_THUOC';
+  if (t === 'UAS7' || t === 'AAS') return 'NHAC_NHAT_KY';
+  if (t === 'LAB') return 'KET_QUA_CAN_LAM_SANG';
+  if (t === 'FOLLOWUP') return 'NHAC_TAI_KHAM';
+  return 'HE_THONG';
+}
+
+function _mapPlatformToDb(deviceType) {
+  const upper = String(deviceType || 'WEB').trim().toUpperCase();
+  if (upper === 'ANDROID' || upper === 'IOS' || upper === 'WEB') return upper;
+  return 'WEB';
+}
 
 function _assertSafeText(raw, label, { required = false, maxLen = 500 } = {}) {
   if (raw === undefined || raw === null) {
@@ -23,23 +45,24 @@ function _assertSafeText(raw, label, { required = false, maxLen = 500 } = {}) {
   return trimmed;
 }
 
-function _formatNotification(n) {
+function _formatNotification(row) {
   return {
-    id: String(n.id),
-    user_id: String(n.userId),
-    title: n.title,
-    message: n.body,
-    body: n.body,
-    type: n.type || 'SYSTEM',
-    is_read: Boolean(n.isRead),
-    data: n.data ?? null,
-    created_at: n.createdAt ? n.createdAt.toISOString() : new Date().toISOString(),
+    id: String(row.ma_thong_bao),
+    user_id: String(row.ma_tai_khoan),
+    title: row.tieu_de,
+    message: row.noi_dung,
+    body: row.noi_dung,
+    type: row.ma_loai_thong_bao || 'HE_THONG',
+    is_read: Boolean(row.thoi_diem_doc),
+    read_at: row.thoi_diem_doc ? new Date(row.thoi_diem_doc).toISOString() : null,
+    data: row.du_lieu ?? null,
+    created_at: row.thoi_diem_tao ? new Date(row.thoi_diem_tao).toISOString() : new Date().toISOString(),
   };
 }
 
 class NotificationsService {
   /**
-   * token01: Đăng ký / cập nhật FCM Device Token cho thiết bị của người dùng
+   * token01: Đăng ký / cập nhật Device Push Token trên Main DB (14_12 fn_dang_ky_thiet_bi)
    */
   async registerDeviceToken(user, body = {}, { strictLowercase = false } = {}) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -76,25 +99,37 @@ class NotificationsService {
       deviceType = upper;
     }
 
-    const saved = await prisma.deviceToken.upsert({
-      where: { fcmToken },
-      create: {
-        userId: BigInt(user.ma_tai_khoan),
-        fcmToken,
-        deviceType,
-      },
-      update: {
-        userId: BigInt(user.ma_tai_khoan),
-        deviceType,
-      },
-    });
+    const rawProvider = String(body.provider || body.nha_cung_cap || 'FCM').trim().toUpperCase();
+    const provider = ALLOWED_PROVIDERS.has(rawProvider) ? rawProvider : 'FCM';
+    const appCode =
+      typeof body.app_code === 'string' && body.app_code.trim()
+        ? body.app_code.trim().slice(0, 64)
+        : APP_CODE;
+    const nenTang = _mapPlatformToDb(deviceType);
+    const maPhien = user?.sid ? Number(user.sid) : null;
+
+    let maThietBi;
+    try {
+      const res = await db.query(
+        'SELECT public.fn_dang_ky_thiet_bi($1, $2, $3, $4, $5, $6, $7::jsonb) AS ma_thiet_bi',
+        [Number(user.ma_tai_khoan), appCode, provider, fcmToken, nenTang, maPhien, null]
+      );
+      maThietBi = Number(res.rows[0].ma_thiet_bi);
+    } catch (err) {
+      if (err.code === 'P0001') {
+        throw createAppError(err.message, 1004, 400);
+      }
+      throw err;
+    }
 
     return {
-      id: String(saved.id),
-      user_id: String(saved.userId),
-      fcm_token: saved.fcmToken,
-      device_type: saved.deviceType,
-      updated_at: saved.updatedAt ? saved.updatedAt.toISOString() : new Date().toISOString(),
+      id: String(maThietBi),
+      user_id: String(user.ma_tai_khoan),
+      fcm_token: fcmToken,
+      device_type: deviceType,
+      provider,
+      app_code: appCode,
+      updated_at: new Date().toISOString(),
     };
   }
 
@@ -109,20 +144,37 @@ class NotificationsService {
         ? body.device_token
         : body.token;
     const fcmToken = _assertSafeText(rawToken, 'fcm_token', { required: true, maxLen: 1000 });
+    const rawProvider = String(body.provider || body.nha_cung_cap || 'FCM').trim().toUpperCase();
+    const provider = ALLOWED_PROVIDERS.has(rawProvider) ? rawProvider : 'FCM';
 
-    const existing = await prisma.deviceToken.findUnique({ where: { fcmToken } });
+    const existingRes = await db.query(
+      `SELECT ma_thiet_bi, ma_tai_khoan
+       FROM public.thietbinhanthongbao
+       WHERE nha_cung_cap = $1 AND token = $2 AND thoi_diem_vo_hieu IS NULL
+       LIMIT 1`,
+      [provider, fcmToken]
+    );
+    const existing = existingRes.rows[0];
     if (!existing) {
       throw createAppError('Không tìm thấy device token', 9992, 404);
     }
-    if (Number(existing.userId) !== Number(user.ma_tai_khoan)) {
+    if (Number(existing.ma_tai_khoan) !== Number(user.ma_tai_khoan)) {
       throw createAppError('Không có quyền xóa device token của người dùng khác', 1009, 403);
     }
-    await prisma.deviceToken.delete({ where: { fcmToken } });
+
+    const allowedReasons = new Set(['TOKEN_HET_HIEU_LUC', 'NGUOI_DUNG_TAT', 'DANG_XUAT']);
+    const rawReason = String(body.reason || body.ly_do || 'NGUOI_DUNG_TAT').trim().toUpperCase();
+    const lyDo = allowedReasons.has(rawReason) ? rawReason : 'NGUOI_DUNG_TAT';
+
+    await db.query(
+      'SELECT public.fn_go_thiet_bi($1, $2, $3, $4)',
+      [provider, fcmToken, lyDo, Number(user.ma_tai_khoan)]
+    );
     return {};
   }
 
   /**
-   * notif01: Lấy danh sách thông báo của người dùng hiện tại
+   * notif01: Lấy danh sách thông báo từ Main DB (14_12 public.thongbao)
    */
   async listNotifications(user, queryParams = {}) {
     let page = 1;
@@ -137,41 +189,65 @@ class NotificationsService {
       }
     }
 
-    const where = { userId: BigInt(user.ma_tai_khoan) };
+    const maTaiKhoan = Number(user.ma_tai_khoan);
+    const appCode =
+      typeof queryParams.app_code === 'string' && queryParams.app_code.trim()
+        ? queryParams.app_code.trim()
+        : APP_CODE;
+
+    const conditions = [
+      'ma_tai_khoan = $1',
+      'thoi_diem_xoa IS NULL',
+      '(ma_ung_dung IS NULL OR ma_ung_dung = $2)',
+    ];
+    const params = [maTaiKhoan, appCode];
+
     if (queryParams.unread_only === 'true' || queryParams.is_read === 'false') {
-      where.isRead = false;
+      conditions.push('thoi_diem_doc IS NULL');
     } else if (queryParams.is_read === 'true') {
-      where.isRead = true;
+      conditions.push('thoi_diem_doc IS NOT NULL');
     }
 
     if (queryParams.type !== undefined && queryParams.type !== '') {
-      const cleanType = _assertSafeText(String(queryParams.type), 'type', { maxLen: 30 }).toUpperCase();
-      where.type = cleanType;
+      const cleanType = _assertSafeText(String(queryParams.type), 'type', { maxLen: 40 }).toUpperCase();
+      params.push(_mapNotifTypeToDb(cleanType));
+      conditions.push(`ma_loai_thong_bao = $${params.length}`);
     }
 
-    const skip = (page - 1) * limit;
-    const [rows, total, unreadCount] = await Promise.all([
-      prisma.notification.findMany({
-        where,
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-        skip,
-        take: limit,
-      }),
-      prisma.notification.count({ where }),
-      prisma.notification.count({ where: { userId: BigInt(user.ma_tai_khoan), isRead: false } }),
+    const whereSql = conditions.join(' AND ');
+    const offset = (page - 1) * limit;
+
+    const [rowsRes, totalRes, unreadRes] = await Promise.all([
+      db.query(
+        `SELECT * FROM public.thongbao
+         WHERE ${whereSql}
+         ORDER BY thoi_diem_tao DESC, ma_thong_bao DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      ),
+      db.query(`SELECT COUNT(*)::int AS total FROM public.thongbao WHERE ${whereSql}`, params),
+      db.query(
+        `SELECT COUNT(*)::int AS unread
+         FROM public.thongbao
+         WHERE ma_tai_khoan = $1
+           AND thoi_diem_xoa IS NULL
+           AND thoi_diem_doc IS NULL
+           AND (ma_ung_dung IS NULL OR ma_ung_dung = $2)`,
+        [maTaiKhoan, appCode]
+      ),
     ]);
 
     return {
-      items: rows.map(_formatNotification),
-      total,
-      unread_count: unreadCount,
+      items: rowsRes.rows.map(_formatNotification),
+      total: Number(totalRes.rows[0]?.total || 0),
+      unread_count: Number(unreadRes.rows[0]?.unread || 0),
       page,
       limit,
     };
   }
 
   /**
-   * Tạo thông báo (dành cho Admin/Staff hoặc nội bộ)
+   * Tạo thông báo trên Main DB (14_12 public.thongbao)
    */
   async createNotification(actor, body = {}) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -184,7 +260,10 @@ class NotificationsService {
       throw createAppError('Không có quyền gửi thông báo cho người dùng khác', 1009, 403);
     }
 
-    const accRes = await db.query('SELECT ma_tai_khoan FROM public.taikhoan WHERE ma_tai_khoan = $1 LIMIT 1', [targetUid]);
+    const accRes = await db.query(
+      'SELECT ma_tai_khoan FROM public.taikhoan WHERE ma_tai_khoan = $1 LIMIT 1',
+      [targetUid]
+    );
     if (!accRes.rows[0]) {
       throw createAppError(`Không tìm thấy người dùng #${targetUid}`, 9992, 404);
     }
@@ -193,94 +272,104 @@ class NotificationsService {
     const rawMsg = body.message !== undefined ? body.message : body.body;
     const message = _assertSafeText(rawMsg, 'message', { required: true, maxLen: 1000 });
 
-    let notifType = 'SYSTEM';
+    let notifType = 'HE_THONG';
     if (body.type !== undefined && body.type !== null) {
-      const t = _assertSafeText(body.type, 'type', { maxLen: 30 }).toUpperCase();
+      const t = _assertSafeText(body.type, 'type', { maxLen: 40 }).toUpperCase();
       if (!ALLOWED_NOTIF_TYPES.has(t)) {
         throw createAppError('type thông báo không hợp lệ', 1004, 400);
       }
-      notifType = t;
+      notifType = _mapNotifTypeToDb(t);
     }
 
     if (body.data !== undefined && body.data !== null && (typeof body.data !== 'object' || Array.isArray(body.data))) {
       throw createAppError('data phải là JSON object', 1003, 400);
     }
 
-    const created = await prisma.notification.create({
-      data: {
-        userId: BigInt(targetUid),
-        title,
-        body: message,
-        type: notifType,
-        data: body.data || undefined,
-      },
-    });
-    return _formatNotification(created);
+    const appCode =
+      typeof body.app_code === 'string' && body.app_code.trim() ? body.app_code.trim() : null;
+
+    const insertRes = await db.query(
+      `INSERT INTO public.thongbao (ma_tai_khoan, ma_loai_thong_bao, ma_ung_dung, tieu_de, noi_dung, du_lieu)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+       RETURNING *`,
+      [targetUid, notifType, appCode, title, message, body.data ? JSON.stringify(body.data) : null]
+    );
+    return _formatNotification(insertRes.rows[0]);
   }
 
   /**
-   * notif02: Đánh dấu đã đọc 1 thông báo
+   * notif02: Đánh dấu đã đọc 1 thông báo (14_12 fn_danh_dau_da_doc)
    */
   async markAsRead(user, notificationId) {
     const id = parsePositiveIntId(notificationId, 'notification_id');
-    const existing = await prisma.notification.findUnique({ where: { id } });
+    const existingRes = await db.query(
+      'SELECT * FROM public.thongbao WHERE ma_thong_bao = $1 AND thoi_diem_xoa IS NULL LIMIT 1',
+      [id]
+    );
+    const existing = existingRes.rows[0];
     if (!existing) {
       throw createAppError(`Không tìm thấy thông báo #${id}`, 9992, 404);
     }
-    if (Number(existing.userId) !== Number(user.ma_tai_khoan)) {
+    if (Number(existing.ma_tai_khoan) !== Number(user.ma_tai_khoan)) {
       throw createAppError('Không có quyền cập nhật thông báo của người dùng khác', 1009, 403);
     }
-    const updated = await prisma.notification.update({
-      where: { id },
-      data: { isRead: true },
-    });
-    return _formatNotification(updated);
+
+    await db.query('SELECT public.fn_danh_dau_da_doc($1, $2)', [id, Number(user.ma_tai_khoan)]);
+    const refreshed = await db.query('SELECT * FROM public.thongbao WHERE ma_thong_bao = $1 LIMIT 1', [id]);
+    return _formatNotification(refreshed.rows[0]);
   }
 
   /**
-   * Đánh dấu tất cả thông báo của user hiện tại đã đọc
+   * Đánh dấu tất cả thông báo của user hiện tại đã đọc (14_12 fn_danh_dau_doc_tat_ca)
    */
   async markAllAsRead(user) {
-    const result = await prisma.notification.updateMany({
-      where: { userId: BigInt(user.ma_tai_khoan), isRead: false },
-      data: { isRead: true },
-    });
-    return { updated_count: result.count };
+    const res = await db.query(
+      'SELECT public.fn_danh_dau_doc_tat_ca($1, $2) AS updated_count',
+      [Number(user.ma_tai_khoan), null]
+    );
+    return { updated_count: Number(res.rows[0]?.updated_count || 0) };
   }
 
   /**
-   * notif03: Xóa thông báo
+   * notif04: Xóa mềm thông báo (14_12 fn_xoa_thong_bao)
    */
   async deleteNotification(user, notificationId) {
     const id = parsePositiveIntId(notificationId, 'notification_id');
-    const existing = await prisma.notification.findUnique({ where: { id } });
+    const existingRes = await db.query(
+      'SELECT ma_thong_bao, ma_tai_khoan FROM public.thongbao WHERE ma_thong_bao = $1 AND thoi_diem_xoa IS NULL LIMIT 1',
+      [id]
+    );
+    const existing = existingRes.rows[0];
     if (!existing) {
       throw createAppError(`Không tìm thấy thông báo #${id}`, 9992, 404);
     }
-    if (Number(existing.userId) !== Number(user.ma_tai_khoan)) {
+    if (Number(existing.ma_tai_khoan) !== Number(user.ma_tai_khoan)) {
       throw createAppError('Không có quyền xóa thông báo của người dùng khác', 1009, 403);
     }
-    await prisma.notification.delete({ where: { id } });
+    await db.query('SELECT public.fn_xoa_thong_bao($1, $2)', [id, Number(user.ma_tai_khoan)]);
     return {};
   }
 
-  async sendSystemNotification(userId, { title, message, type = 'SYSTEM', data = null, preserveCase = false }) {
+  async sendSystemNotification(userId, { title, message, type = 'HE_THONG', data = null }) {
     if (!userId || !title || !message) return null;
-    const formattedType = preserveCase
-      ? String(type || 'SYSTEM').slice(0, 30)
-      : String(type || 'SYSTEM').toUpperCase().slice(0, 30);
-    return prisma.notification
-      .create({
-        data: {
-          userId: BigInt(userId),
-          title: String(title).slice(0, 200),
-          body: String(message).slice(0, 1000),
-          type: formattedType,
-          data: data || undefined,
-        },
-      })
+    const dbType = _mapNotifTypeToDb(type);
+    return db
+      .query(
+        `INSERT INTO public.thongbao (ma_tai_khoan, ma_loai_thong_bao, ma_ung_dung, tieu_de, noi_dung, du_lieu)
+         VALUES ($1, $2, NULL, $3, $4, $5::jsonb)
+         RETURNING *`,
+        [
+          Number(userId),
+          dbType,
+          String(title).slice(0, 200),
+          String(message).slice(0, 1000),
+          data ? JSON.stringify(data) : null,
+        ]
+      )
+      .then((r) => (r.rows[0] ? _formatNotification(r.rows[0]) : null))
       .catch(() => null);
   }
 }
 
 module.exports = new NotificationsService();
+

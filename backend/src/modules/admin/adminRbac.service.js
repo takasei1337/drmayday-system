@@ -205,9 +205,11 @@ class AdminRbacService {
              vt.ten_vai_tro, vt.ten_hien_thi,
              ng.ho_ten, ng.ngay_sinh, ng.gioi_tinh, ng.so_dien_thoai,
              ng.dia_chi_tinh_tp, ng.dia_chi_xa_phuong, ng.dia_chi_so_nha_thon_pho,
+             ng.duong_dan_anh_dai_dien,
              bn.ma_benh_nhan, bn.nghe_nghiep, bn.dan_toc, bn.bhyt_so_the, bn.bhyt_gia_tri_den,
              bn.nguoi_nha_ho_ten_dia_chi, bn.nguoi_nha_so_dien_thoai,
-             nv.ma_nhan_vien, nv.ma_chi_nhanh AS nv_ma_chi_nhanh
+             nv.ma_nhan_vien, nv.ma_chi_nhanh AS nv_ma_chi_nhanh,
+             nv.ma_khoa_phong AS nv_ma_khoa_phong, nv.ma_phong_kham AS nv_ma_phong_kham
       FROM public.taikhoan tk
       JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
       JOIN public.vaitro vt ON tk.ma_vai_tro = vt.ma_vai_tro
@@ -240,11 +242,13 @@ class AdminRbacService {
     const isStaff = Boolean(row.ma_nhan_vien) || !isPatient;
 
     const [extraProfile, staffMeta, firstVisitRes] = await Promise.all([
-      prisma.patientExtraProfile.findUnique({ where: { maNguoi: maNguoiBig } }),
-      isStaff ? prisma.staffAssignmentMeta.findUnique({ where: { maNhanVien: maNguoiBig } }) : Promise.resolve(null),
+      prisma.patientExtraProfile.findUnique({ where: { maNguoi: maNguoiBig } }).catch(() => null),
+      isStaff
+        ? prisma.staffAssignmentMeta.findUnique({ where: { maNhanVien: maNguoiBig } }).catch(() => null)
+        : Promise.resolve(null),
       row.ma_benh_nhan
         ? db.query(
-            'SELECT MIN(thoi_diem_kham_lan_dau) AS first_visit FROM public.hosobenhan WHERE ma_benh_nhan = $1',
+            'SELECT MIN(thoi_diem_kham_lan_dau) AS first_visit FROM public.v_hosobenhan_hieu_luc WHERE ma_benh_nhan = $1',
             [row.ma_benh_nhan]
           )
         : Promise.resolve({ rows: [] }),
@@ -278,24 +282,29 @@ class AdminRbacService {
         (row.bhyt_gia_tri_den ? new Date(row.bhyt_gia_tri_den).toISOString().slice(0, 10) : null),
       next_of_kin_name: row.nguoi_nha_ho_ten_dia_chi ?? null,
       next_of_kin_phone: row.nguoi_nha_so_dien_thoai ?? null,
+      avatar_url: row.duong_dan_anh_dai_dien ?? null,
       first_visit: toIsoOrNull(firstVisit),
     };
 
     if (isStaff) {
       detail.branch_id =
-        staffMeta?.branchId !== null && staffMeta?.branchId !== undefined
-          ? Number(staffMeta.branchId)
-          : row.nv_ma_chi_nhanh !== null && row.nv_ma_chi_nhanh !== undefined
-            ? Number(row.nv_ma_chi_nhanh)
+        row.nv_ma_chi_nhanh !== null && row.nv_ma_chi_nhanh !== undefined
+          ? Number(row.nv_ma_chi_nhanh)
+          : staffMeta?.branchId !== null && staffMeta?.branchId !== undefined
+            ? Number(staffMeta.branchId)
             : null;
       detail.department_id =
-        staffMeta?.departmentId !== null && staffMeta?.departmentId !== undefined
-          ? Number(staffMeta.departmentId)
-          : null;
+        row.nv_ma_khoa_phong !== null && row.nv_ma_khoa_phong !== undefined
+          ? Number(row.nv_ma_khoa_phong)
+          : staffMeta?.departmentId !== null && staffMeta?.departmentId !== undefined
+            ? Number(staffMeta.departmentId)
+            : null;
       detail.room_id =
-        staffMeta?.roomId !== null && staffMeta?.roomId !== undefined
-          ? Number(staffMeta.roomId)
-          : null;
+        row.nv_ma_phong_kham !== null && row.nv_ma_phong_kham !== undefined
+          ? Number(row.nv_ma_phong_kham)
+          : staffMeta?.roomId !== null && staffMeta?.roomId !== undefined
+            ? Number(staffMeta.roomId)
+            : null;
     }
 
     return detail;
@@ -731,47 +740,62 @@ class AdminRbacService {
       throw createSheetError('Người dùng là bệnh nhân, không thể phân công nhân viên', 1004, 400);
     }
 
-    const [branchRes, dept, roomRes] = await Promise.all([
+    const [branchRes, deptRes, roomRes] = await Promise.all([
       db.query('SELECT ma_chi_nhanh FROM public.chinhanh WHERE ma_chi_nhanh = $1 LIMIT 1', [branchId]),
-      prisma.department.findUnique({ where: { id: departmentId } }),
+      db.query('SELECT ma_khoa_phong, ma_chi_nhanh FROM public.khoaphong WHERE ma_khoa_phong = $1 LIMIT 1', [departmentId]),
       roomId !== null
-        ? db.query('SELECT ma_phong_kham FROM public.phongkham WHERE ma_phong_kham = $1 LIMIT 1', [roomId])
+        ? db.query('SELECT ma_phong_kham, ma_chi_nhanh, ma_khoa_phong FROM public.phongkham WHERE ma_phong_kham = $1 LIMIT 1', [roomId])
         : Promise.resolve({ rows: [] }),
     ]);
 
     if (!branchRes.rows[0]) {
       throw createSheetError('Chi nhánh không tồn tại', 9992, 404);
     }
+    const dept = deptRes.rows[0];
     if (!dept) {
       throw createSheetError('Khoa/phòng ban không tồn tại', 9992, 404);
     }
-    if (roomId !== null && !roomRes.rows[0]) {
-      throw createSheetError('Phòng khám không tồn tại', 9992, 404);
+    if (Number(dept.ma_chi_nhanh) !== branchId) {
+      throw createSheetError('Khoa/phòng ban không thuộc chi nhánh đã chọn', 1004, 400);
+    }
+    if (roomId !== null) {
+      const room = roomRes.rows[0];
+      if (!room) {
+        throw createSheetError('Phòng khám không tồn tại', 9992, 404);
+      }
+      if (Number(room.ma_chi_nhanh) !== branchId || Number(room.ma_khoa_phong) !== departmentId) {
+        throw createSheetError('Phòng khám không thuộc khoa/phòng ban và chi nhánh đã chọn', 1004, 400);
+      }
     }
 
     await db.query(
       `
-      INSERT INTO public.nhanvien (ma_nhan_vien, ma_chi_nhanh)
-      VALUES ($1, $2)
-      ON CONFLICT (ma_nhan_vien) DO UPDATE SET ma_chi_nhanh = EXCLUDED.ma_chi_nhanh
+      INSERT INTO public.nhanvien (ma_nhan_vien, ma_chi_nhanh, ma_khoa_phong, ma_phong_kham)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (ma_nhan_vien) DO UPDATE
+        SET ma_chi_nhanh = EXCLUDED.ma_chi_nhanh,
+            ma_khoa_phong = EXCLUDED.ma_khoa_phong,
+            ma_phong_kham = EXCLUDED.ma_phong_kham
       `,
-      [existing.ma_nguoi, branchId]
+      [existing.ma_nguoi, branchId, departmentId, roomId]
     );
 
-    await prisma.staffAssignmentMeta.upsert({
-      where: { maNhanVien: BigInt(existing.ma_nguoi) },
-      update: {
-        branchId: BigInt(branchId),
-        departmentId,
-        roomId: roomId !== null ? BigInt(roomId) : null,
-      },
-      create: {
-        maNhanVien: BigInt(existing.ma_nguoi),
-        branchId: BigInt(branchId),
-        departmentId,
-        roomId: roomId !== null ? BigInt(roomId) : null,
-      },
-    });
+    await prisma.staffAssignmentMeta
+      .upsert({
+        where: { maNhanVien: BigInt(existing.ma_nguoi) },
+        update: {
+          branchId: BigInt(branchId),
+          departmentId,
+          roomId: roomId !== null ? BigInt(roomId) : null,
+        },
+        create: {
+          maNhanVien: BigInt(existing.ma_nguoi),
+          branchId: BigInt(branchId),
+          departmentId,
+          roomId: roomId !== null ? BigInt(roomId) : null,
+        },
+      })
+      .catch(() => null);
 
     return {
       user_id: Number(existing.ma_tai_khoan),

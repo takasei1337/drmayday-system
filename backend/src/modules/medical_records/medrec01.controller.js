@@ -8,7 +8,8 @@ class Medrec01Controller {
    */
   async getClassifyQuestions(req, res, next) {
     try {
-      const data = await medrec01Service.getClassifyQuestions();
+      const includeOptionalFreeText = req.query?.include_optional === 'true';
+      const data = await medrec01Service.getClassifyQuestions({ includeOptionalFreeText });
       return sheetSuccess(res, data, 'Lấy danh sách câu hỏi phân loại thành công', 200);
     } catch (err) {
       next(err);

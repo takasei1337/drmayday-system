@@ -1,34 +1,58 @@
-import { useState, useEffect } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Pencil, Send, TriangleAlert } from "lucide-react";
+import "./patient.css";
+import { useState, useEffect, useCallback } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
-import apiClient from "../../services/apiClient";
+import {
+  authService,
+  getStoredUser,
+  medicalRecordService,
+  patientTrackingService,
+} from "../../services";
+import { withSource } from "../../utils/navigation";
+import { normalizeGender } from "../../utils/filterUtils";
+import { Button, CardSkeleton, Select } from "../../components/ui";
 
-export default function ScreeningForm() {
+function formatDateVi(value) {
+  if (!value) return "";
+  const text = String(value);
+  const parsed = new Date(text.length === 10 ? `${text}T00:00:00` : text);
+  return Number.isNaN(parsed.getTime()) ? "" : parsed.toLocaleDateString("vi-VN");
+}
+
+function formatGenderVi(raw) {
+  const normalized = normalizeGender(raw);
+  if (normalized === "male") return "Nam";
+  if (normalized === "female") return "Nữ";
+  return "";
+}
+
+export default function ScreeningForm({ readOnly = false, embedded = false, recordId: recordIdProp = null }) {
   const navigate = useNavigate();
-
+  const [params] = useSearchParams();
+  const createNew = !embedded && params.get("mode") === "new";
   // Trạng thái bệnh nhân: 'loading' | 'routine' (đã có hồ sơ) | 'baseline' (chưa sàng lọc lần đầu)
   const [patientState, setPatientState] = useState("loading");
-  const [hasBaselineRecord, setHasBaselineRecord] = useState(false);
-  const [latestRecordCode, setLatestRecordCode] = useState("");
-  const [justCreatedCode, setJustCreatedCode] = useState("");
+  const extractRecordId = (rec) => {
+    if (!rec) return null;
+    return rec.medical_record_id || rec.ma_ho_so || rec.id || null;
+  };
 
   const extractRecordCode = (rec) => {
     if (!rec) return "";
     if (rec.record_code) return String(rec.record_code);
-    const id = rec.medical_record_id || rec.ma_ho_so || rec.id;
+    const id = extractRecordId(rec);
     return id ? `HS-${id}` : "";
   };
 
-  // Dữ liệu định danh
-  const [patientName, setPatientName] = useState("");
-  const [phone, setPhone] = useState("");
-  const [hisCode, setHisCode] = useState("");
+  // Dữ liệu định danh (tuyệt đối không hiển thị hoặc thu thập mã HIS với bệnh nhân)
+  const [patientProfile, setPatientProfile] = useState({});
 
   // ====== 1. DÀNH CHO BỆNH NHÂN ĐÃ SÀNG LỌC (Khảo sát UCT định kỳ) ======
-  const [uct1, setUct1] = useState(2); // 0 - 4
-  const [uct2, setUct2] = useState(2); // 0 - 4
-  const [uct3, setUct3] = useState(3); // 0 - 4
-  const [uct4, setUct4] = useState(3); // 0 - 4
+  const [uct1, setUct1] = useState(null); // 0 - 4
+  const [uct2, setUct2] = useState(null); // 0 - 4
+  const [uct3, setUct3] = useState(null); // 0 - 4
+  const [uct4, setUct4] = useState(null); // 0 - 4
   const [submittingUct, setSubmittingUct] = useState(false);
   const [uctHistory, setUctHistory] = useState([]);
 
@@ -40,19 +64,31 @@ export default function ScreeningForm() {
         date: item.created_at ? new Date(item.created_at).toLocaleDateString("vi-VN") : "—",
         score,
         evaluation: score >= 12 ? "Kiểm soát tốt" : "Chưa kiểm soát tốt",
-        doctorNotes: item.doctor_notes || "Đang chờ Bác sĩ duyệt trong ca khám tới",
+        doctorNotes: item.doctor_notes || "Chưa có ghi chú",
       };
     });
 
-  const currentUctScore = uct1 + uct2 + uct3 + uct4;
+  const firstMissing = [uct1, uct2, uct3, uct4].indexOf(null);
+  const currentUctScore = firstMissing === -1 ? uct1 + uct2 + uct3 + uct4 : null;
 
-  // ====== 2. DÀNH CHO BỆNH NHÂN MỚI (Wizard Sàng Lọc Ban Đầu) ======
+  // ====== 2. DÀNH CHO BỆNH NHÂN MỚI (Wizard Sàng Lọc Ban Đầu - Dynamic API) ======
   const [currentStep, setCurrentStep] = useState(1);
   const [submittingBaseline, setSubmittingBaseline] = useState(false);
-  const [clinicalType, setClinicalType] = useState("chronic");
-  const [whealDuration, setWhealDuration] = useState("1_to_24h");
-  const [hasAngioedema, setHasAngioedema] = useState("sometimes");
-  const [lesionTrend, setLesionTrend] = useState("worse");
+  const [classifying, setClassifying] = useState(false);
+
+  // Câu hỏi phân loại động từ GET /api/v1/medical_records/classify-questions
+  const [classifyQuestions, setClassifyQuestions] = useState([]);
+  const [classifyLoading, setClassifyLoading] = useState(false);
+  const [classifyError, setClassifyError] = useState("");
+  const [classifyAnswers, setClassifyAnswers] = useState({}); // { [question_id]: option_value }
+  const [classifiedResult, setClassifiedResult] = useState(null); // { template_id, template_name }
+
+  // Biểu mẫu chi tiết theo template sau phân loại (GET /api/v1/templates/:id)
+  const [templateDetail, setTemplateDetail] = useState(null);
+  const [templateLoading, setTemplateLoading] = useState(false);
+  const [templateError, setTemplateError] = useState("");
+  const [templateAnswers, setTemplateAnswers] = useState({}); // { [question_id]: string | string[] }
+
   const [triggerNotes, setTriggerNotes] = useState("");
   const [redFlags, setRedFlags] = useState({
     breathing: false,
@@ -61,75 +97,126 @@ export default function ScreeningForm() {
     stomach: false,
   });
 
-  const isEmergency = Object.values(redFlags).some((v) => v === true);
+  const [serverAlert,setServerAlert] = useState(false);
+  const isEmergency = serverAlert || Object.values(redFlags).some((v) => v === true);
+
+  const loadClassifyQuestions = useCallback(async (signal) => {
+    setClassifyLoading(true);
+    setClassifyError("");
+    try {
+      const questions = await medicalRecordService.getClassifyQuestions({
+        silent: true,
+        signal,
+      });
+      if (signal?.aborted) return;
+      setClassifyQuestions(questions);
+      setClassifyAnswers((prev) => {
+        const next = { ...prev };
+        for (const q of questions) {
+          if (next[q.question_id]) {
+            const stillValid = q.options.some((opt) => opt.option_value === next[q.question_id]);
+            if (!stillValid) delete next[q.question_id];
+          }
+        }
+        return next;
+      });
+    } catch (err) {
+      if (err?.code === "ERR_CANCELED" || signal?.aborted) return;
+      setClassifyQuestions([]);
+      setClassifyError(err.message || "Không tải được câu hỏi phân loại.");
+    } finally {
+      if (!signal?.aborted) setClassifyLoading(false);
+    }
+  }, []);
+
+  const loadTemplateDetail = useCallback(async (templateId) => {
+    if (!templateId) return;
+    setTemplateLoading(true);
+    setTemplateError("");
+    try {
+      const detail = await medicalRecordService.getTemplateDetail(templateId, { silent: true });
+      setTemplateDetail(detail);
+    } catch (err) {
+      setTemplateDetail(null);
+      setTemplateError(err.message || "Không thể tải chi tiết biểu mẫu khám lâm sàng.");
+    } finally {
+      setTemplateLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     async function checkState() {
       try {
-        const [profRes, histRes, uctRes] = await Promise.all([
-          apiClient.get("/profile", { silent: true }).catch(() => ({ data: {} })),
-          apiClient.get("/medical_records", { silent: true }).catch(() => ({ data: [] })),
-          apiClient.get("/clinical-surveys/uct", { silent: true }).catch(() => ({ data: [] })),
+        const targetRecordId = recordIdProp || null;
+        const [profRes, uctList] = await Promise.all([
+          authService.getProfile({ silent: true, signal: controller.signal }).catch(() => ({ data: {} })),
+
+          createNew || !recordIdProp
+            ? []
+            : patientTrackingService.getUctSurveys(
+                targetRecordId ? { medical_record_id: targetRecordId } : {},
+                { silent: true, signal: controller.signal }
+              ),
         ]);
 
-        if (cancelled) return;
-        setUctHistory(mapUctRows(uctRes.data));
+        if (controller.signal.aborted) return;
+        const scopedUct = targetRecordId
+          ? (Array.isArray(uctList) ? uctList : []).filter(
+              (x) => Number(x.medical_record_id) === Number(targetRecordId)
+            )
+          : uctList;
+        setUctHistory(mapUctRows(scopedUct));
 
-        let stored = {};
-        try {
-          stored = JSON.parse(localStorage.getItem("user") || "{}") || {};
-        } catch {
-          stored = {};
-        }
+        const stored = getStoredUser();
         const prof = profRes.data || {};
-        if (prof.full_name || stored.full_name) setPatientName(prof.full_name || stored.full_name);
-        if (prof.phone || stored.phone) setPhone(prof.phone || stored.phone);
-        if (prof.ma_his || stored.ma_his) setHisCode(prof.ma_his || stored.ma_his);
+        setPatientProfile({ ...stored, ...prof });
 
-        const records = Array.isArray(histRes.data)
-          ? histRes.data
-          : Array.isArray(histRes.data?.items)
-          ? histRes.data.items
-          : [];
-        const uid = prof.user_id || stored.user_id;
-        const screenedKey = uid ? `has_screened_${uid}` : null;
-        const isScreened =
-          records.length > 0 ||
-          Boolean(prof.ma_his) ||
-          Boolean(screenedKey && localStorage.getItem(screenedKey) === "true");
-
-        if (records.length > 0) {
-          setLatestRecordCode(extractRecordCode(records[0]));
-        }
-        setHasBaselineRecord(isScreened);
-        setPatientState(isScreened ? "routine" : "baseline");
+        setPatientState(createNew ? "baseline" : "routine");
       } catch {
-        if (!cancelled) setPatientState("baseline");
+        if (!controller.signal.aborted) setPatientState("error");
       }
     }
 
     checkState();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    return () => controller.abort();
+  }, [createNew, recordIdProp]);
+
+  useEffect(() => {
+    if (patientState !== "baseline") return undefined;
+    const controller = new AbortController();
+    loadClassifyQuestions(controller.signal);
+    return () => controller.abort();
+  }, [patientState, loadClassifyQuestions]);
 
   // Gửi bài khảo sát UCT định kỳ
   const handleSubmitUct = async (e) => {
     e.preventDefault();
+    if (!recordIdProp || readOnly || submittingUct || firstMissing !== -1) return;
     setSubmittingUct(true);
     try {
-      await apiClient.post("/clinical-surveys/uct", {
+      const targetId = recordIdProp;
+      await patientTrackingService.submitUctSurvey({
+        ...(targetId ? { medical_record_id: Number(targetId) } : {}),
         score_uct: currentUctScore,
         answers: { uct1, uct2, uct3, uct4 },
       });
-      const uctRes = await apiClient
-        .get("/clinical-surveys/uct", { silent: true })
-        .catch(() => ({ data: [] }));
-      setUctHistory(mapUctRows(uctRes.data));
-      toast.success("Đã gửi kết quả đánh giá UCT cho Bác sĩ phụ trách");
+      setUct1(null);
+      setUct2(null);
+      setUct3(null);
+      setUct4(null);
+      const uctList = await patientTrackingService
+        .getUctSurveys(targetId ? { medical_record_id: targetId } : {}, { silent: true })
+        .catch(() => null);
+      if (uctList) {
+        const scoped = targetId
+          ? uctList.filter((x) => Number(x.medical_record_id) === Number(targetId))
+          : uctList;
+        setUctHistory(mapUctRows(scoped));
+      }
+      else toast.error("Chưa tải lại được lịch sử khảo sát.");
+      toast.success("Đã lưu khảo sát UCT");
     } catch (err) {
       toast.error(err.message || "Không thể lưu kết quả khảo sát UCT");
     } finally {
@@ -137,74 +224,178 @@ export default function ScreeningForm() {
     }
   };
 
+  const handleSelectClassifyAnswer = (questionId, optionValue) => {
+    setClassifyAnswers((prev) => ({ ...prev, [questionId]: optionValue }));
+    setClassifiedResult(null);
+  };
+
+  const handleClassifyAndNext = async () => {
+    if (isEmergency) return;
+    if (classifyQuestions.length === 0) {
+      toast.error("Chưa có câu hỏi phân loại từ hệ thống. Vui lòng tải lại.");
+      return;
+    }
+
+    const unanswered = classifyQuestions.filter((q) => !classifyAnswers[q.question_id]);
+    if (unanswered.length > 0) {
+      toast.error("Vui lòng trả lời đầy đủ tất cả câu hỏi phân loại lâm sàng.");
+      return;
+    }
+
+    const answersPayload = classifyQuestions.map((q) => ({
+      question_id: q.question_id,
+      option_value: classifyAnswers[q.question_id],
+    }));
+
+    setClassifying(true);
+    try {
+      const result = await medicalRecordService.classifyMedicalRecord(answersPayload);
+      if (!result || !result.template_id) {
+        toast.error("Hệ thống chưa xác định được mẫu bệnh án phù hợp.");
+        return;
+      }
+      setClassifiedResult(result);
+      setTemplateAnswers({});
+      setCurrentStep(3);
+      await loadTemplateDetail(result.template_id);
+    } catch {
+      // Error toast handled by interceptor
+    } finally {
+      setClassifying(false);
+    }
+  };
+
+  const handleToggleMultiAnswer = (questionId, optionLabel) => {
+    setTemplateAnswers((prev) => {
+      const current = Array.isArray(prev[questionId]) ? prev[questionId] : [];
+      const next = current.includes(optionLabel)
+        ? current.filter((v) => v !== optionLabel)
+        : [...current, optionLabel];
+      return { ...prev, [questionId]: next };
+    });
+  };
+
   // Gửi wizard phân loại ban đầu
   const handleSubmitBaseline = async (e) => {
     e.preventDefault();
+
+    if (isEmergency || templateLoading || templateError || !templateDetail) return;
+    if (!classifiedResult?.template_id) {
+      toast.error("Vui lòng thực hiện bước phân loại bệnh án trước.");
+      setCurrentStep(2);
+      return;
+    }
+
+    const patientSections = Array.isArray(templateDetail?.sections)
+      ? templateDetail.sections
+      : [];
+    const patientQuestions = patientSections.flatMap((sec) =>
+      (sec.questions || []).filter((q) =>
+        ["patient", "both", "patdoc"].includes(String(sec.filled_by || "patient").toLowerCase())
+      )
+    );
+
+    for (const q of patientQuestions) {
+      if (String(q.is_required) === "1") {
+        const val = templateAnswers[q.question_id];
+        const hasVal = Array.isArray(val) ? val.length > 0 : String(val ?? "").trim() !== "";
+        if (!hasVal) {
+          toast.error(`Vui lòng trả lời câu hỏi bắt buộc: ${q.question_text}`);
+          return;
+        }
+      }
+    }
+
     setSubmittingBaseline(true);
 
     try {
-      await apiClient.post("/red-flag-screening", {
+      const screening = await patientTrackingService.submitRedFlagScreening({
         co_kho_tho_kho_khe_nghen_hong: redFlags.breathing,
         co_sung_moi_luoi_co_hong: redFlags.throat,
         co_chong_mat_tuc_nguc_sap_ngat: redFlags.dizziness,
         co_dau_bung_non_lien_tuc: redFlags.stomach,
       });
 
-      const isChronic = clinicalType === "chronic";
-      const classifyRes = await apiClient
-        .post(
-          "/medical_records/classify",
-          { is_chronic: isChronic, duration_weeks: isChronic ? 8 : 2 },
-          { silent: true }
-        )
-        .catch(() => ({ data: null }));
+      if (screening?.has_red_flag === true || screening?.has_red_flag === "true") {
+        setCurrentStep(2);
+        setServerAlert(true);
+        return;
+      }
 
-      const templateId =
-        classifyRes.data?.template_id ||
-        (isChronic ? "TMPL_URTICARIA_CHRONIC_INIT" : "TMPL_URTICARIA_ACUTE");
+      // Build structured answers matching Backend _validateAndResolveAnswers schema
+      const formattedAnswers = [];
+      for (const q of patientQuestions) {
+        const rawVal = templateAnswers[q.question_id];
+        if (rawVal === undefined || rawVal === null || rawVal === "") continue;
+        const qType = String(q.type_question || "").toLowerCase();
 
-      const createRes = await apiClient.post("/medical_records", {
-        template_id: templateId,
-        loai_benh_an: isChronic ? "MAN" : "CAP",
-        thoi_gian_khoi_phat_tuan: isChronic ? 8 : 2,
-        chan_doan_ban_dau_phong_kham: isChronic
-          ? "Sàng lọc ban đầu: Mày đay mạn tính (>= 6 tuần)"
-          : "Sàng lọc ban đầu: Mày đay cấp tính (< 6 tuần)",
-        trieu_chung_chinh: `Biểu hiện: ${hasAngioedema}; Thời gian sẩn: ${whealDuration}; Xu hướng: ${lesionTrend}`,
-      });
-
-      let createdCode = extractRecordCode(createRes?.data);
-      if (!createdCode) {
-        const latestRes = await apiClient
-          .get("/medical_records", { silent: true })
-          .catch(() => ({ data: [] }));
-        const latestList = Array.isArray(latestRes.data)
-          ? latestRes.data
-          : Array.isArray(latestRes.data?.items)
-          ? latestRes.data.items
-          : [];
-        if (latestList.length > 0) {
-          createdCode = extractRecordCode(latestList[0]);
+        if (Array.isArray(rawVal)) {
+          if (rawVal.length === 0) continue;
+          formattedAnswers.push({
+            question_id: String(q.question_id),
+            answer_text: rawVal.join(", "),
+            answer_value: { values: rawVal },
+          });
+        } else if (["radio", "select"].includes(qType) && Array.isArray(q.options) && q.options.length > 0) {
+          const matchedOpt = q.options.find(
+            (opt) =>
+              opt.option_text === rawVal ||
+              opt.option_value === rawVal ||
+              String(opt.id) === String(rawVal)
+          );
+          if (matchedOpt) {
+            formattedAnswers.push({
+              question_id: String(q.question_id),
+              question_option_id: Number(matchedOpt.id),
+              answer_text: matchedOpt.option_text || matchedOpt.option_value || String(rawVal),
+            });
+          } else {
+            formattedAnswers.push({
+              question_id: String(q.question_id),
+              answer_text: String(rawVal),
+            });
+          }
+        } else {
+          formattedAnswers.push({
+            question_id: String(q.question_id),
+            answer_text: String(rawVal),
+          });
         }
       }
 
-      try {
-        const uid = JSON.parse(localStorage.getItem("user") || "{}")?.user_id;
-        if (uid) localStorage.setItem(`has_screened_${uid}`, "true");
-      } catch {
-        // Ignore storage error
+      const templateId = classifiedResult.template_id;
+      const suggestedRaw = String(classifiedResult.suggested_type || "").toUpperCase();
+      const loaiBenhAn =
+        suggestedRaw === "MAN" || suggestedRaw === "CAP"
+          ? suggestedRaw
+          : templateId.toUpperCase().includes("ACUTE")
+            ? "CAP"
+            : "MAN";
+      const symptomSummary = [
+        triggerNotes.trim() ? `Yếu tố nghi ngờ: ${triggerNotes.trim()}` : null,
+        ...Object.values(classifyAnswers)
+          .map((v) => (Array.isArray(v) ? v.join(", ") : v))
+          .filter(Boolean),
+      ]
+        .filter(Boolean)
+        .join(" • ");
+
+      const createPayload = {
+        template_id: templateId,
+        loai_benh_an: loaiBenhAn,
+        classification_id: classifiedResult.classification_id || undefined,
+        chan_doan_ban_dau_phong_kham: classifiedResult.template_name || "Sàng lọc lâm sàng ban đầu",
+        trieu_chung_chinh: symptomSummary || undefined,
+      };
+      if (formattedAnswers.length > 0) {
+        createPayload.answers = formattedAnswers;
       }
-      if (createdCode) {
-        setLatestRecordCode(createdCode);
-        setJustCreatedCode(createdCode);
-      }
-      toast.success(
-        createdCode
-          ? `Đã tạo hồ sơ ${createdCode} và chuyển vào hàng đợi Bác sĩ`
-          : "Đã hoàn thành sàng lọc ban đầu và chuyển hồ sơ vào hàng đợi Bác sĩ"
-      );
-      setHasBaselineRecord(true);
-      setPatientState("routine");
+
+      const created = await medicalRecordService.createRecord(createPayload);
+      const createdId = extractRecordId(created);
+      if (!createdId) throw new Error("Không xác nhận được mã hồ sơ. Hãy kiểm tra Hồ sơ khám trước khi gửi lại.");
+      toast.success(created.status === "pending" ? "Hồ sơ đã vào hàng chờ tiếp nhận." : "Đã tạo hồ sơ " + extractRecordCode(created));
+      navigate("/patient/records/" + createdId, { replace:true });
     } catch (err) {
       toast.error(err.message || "Không thể gửi phiếu khảo sát. Vui lòng thử lại.");
     } finally {
@@ -212,10 +403,12 @@ export default function ScreeningForm() {
     }
   };
 
+  if (!embedded && !createNew) return <Navigate replace to="/patient/records" />;
+  if (patientState === "error") return <button className="base-btn base-btn-secondary base-btn-md min-h-[44px] max-w-full !whitespace-normal" onClick={() => window.location.reload()}>Không tải được dữ liệu. Thử lại</button>;
   if (patientState === "loading") {
     return (
-      <div className="base-card p-12 text-center text-xs text-gray-500">
-        Đang kiểm tra dữ liệu hồ sơ lâm sàng...
+      <div className="max-w-4xl mx-auto">
+        <CardSkeleton count={3} />
       </div>
     );
   }
@@ -225,74 +418,26 @@ export default function ScreeningForm() {
   // ==========================================================
   if (patientState === "routine") {
     return (
-      <div className="space-y-5">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-[var(--base-border-opaque)]">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h1 className="text-lg sm:text-xl font-bold text-[var(--base-brand-navy)] tracking-tight">
-              Khảo sát lâm sàng định kỳ
-            </h1>
-            <span className="base-tag base-tag-positive text-xs font-bold">
-              {latestRecordCode
-                ? `Đã có hồ sơ bệnh án (${latestRecordCode})`
-                : "Đã có hồ sơ bệnh án"}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Link
-              to="/emergency-triage"
-              className="base-btn base-btn-danger base-btn-sm"
-            >
-              <span className="isax-b icon-danger text-sm"></span>
-              <span>Cấp cứu phản vệ</span>
-            </Link>
-
-            <button
-              type="button"
-              onClick={() => setPatientState("baseline")}
-              className="base-btn base-btn-secondary base-btn-sm"
-            >
-              Làm lại sàng lọc ban đầu
-            </button>
-          </div>
-        </div>
-
-        {justCreatedCode && (
-          <div className="p-3.5 rounded-2xl bg-emerald-50/90 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <span className="isax-b icon-tick-circle text-base text-emerald-600 shrink-0"></span>
-              <span>
-                Đã tạo thành công hồ sơ bệnh án <strong className="font-mono">{justCreatedCode}</strong> và chuyển vào hàng đợi Bác sĩ. Bạn có thể thực hiện thêm khảo sát UCT định kỳ bên dưới.
-              </span>
-            </div>
-            <Link
-              to="/patient"
-              className="base-btn base-btn-secondary base-btn-sm shrink-0 font-medium"
-            >
-              Về trang chủ
-            </Link>
-          </div>
-        )}
-
+      <div className="pt-care pt-uct space-y-5">
         {/* Khối chính: Bảng trắc nghiệm UCT chuẩn quốc tế (0-16đ) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {readOnly ? <p className="lg:col-span-7 ds-card p-5">Chỉ có thể gửi khảo sát khi hồ sơ đang được điều trị.</p> :
           <form
             onSubmit={handleSubmitUct}
-            className="lg:col-span-7 base-card p-5 space-y-4"
+            className="lg:col-span-7 ds-card p-5 space-y-4"
           >
             <div className="flex items-center justify-between pb-3 border-b border-[var(--base-border-opaque)]">
               <h2 className="text-sm font-semibold text-gray-900">
                 Thang điểm kiểm soát mày đay (UCT)
               </h2>
               <div className="text-right">
-                <span className="text-xs text-gray-400 block font-mono">Điểm tạm tính</span>
+                <span className="text-xs text-slate-500 block base-mono">Điểm tạm tính</span>
                 <span
-                  className={`text-base font-bold font-mono ${
-                    currentUctScore >= 12 ? "text-emerald-600" : "text-amber-600"
+                  className={`text-base font-bold base-mono ${
+                    currentUctScore == null ? "text-gray-600" : currentUctScore >= 12 ? "text-emerald-600" : "text-amber-600"
                   }`}
                 >
-                  {currentUctScore} / 16
+                  {currentUctScore ?? "—"} / 16
                 </span>
               </div>
             </div>
@@ -313,6 +458,9 @@ export default function ScreeningForm() {
                   <button
                     key={opt.val}
                     type="button"
+                    disabled={submittingUct}
+                    id={opt.val === 0 ? "uct-1" : undefined}
+                    aria-pressed={uct1 === opt.val}
                     onClick={() => setUct1(opt.val)}
                     className={`p-2.5 rounded-md border text-left text-xs transition-colors cursor-pointer ${
                       uct1 === opt.val
@@ -342,6 +490,9 @@ export default function ScreeningForm() {
                   <button
                     key={opt.val}
                     type="button"
+                    disabled={submittingUct}
+                    id={opt.val === 0 ? "uct-2" : undefined}
+                    aria-pressed={uct2 === opt.val}
                     onClick={() => setUct2(opt.val)}
                     className={`p-2.5 rounded-md border text-left text-xs transition-colors cursor-pointer ${
                       uct2 === opt.val
@@ -371,6 +522,9 @@ export default function ScreeningForm() {
                   <button
                     key={opt.val}
                     type="button"
+                    disabled={submittingUct}
+                    id={opt.val === 0 ? "uct-3" : undefined}
+                    aria-pressed={uct3 === opt.val}
                     onClick={() => setUct3(opt.val)}
                     className={`p-2.5 rounded-md border text-left text-xs transition-colors cursor-pointer ${
                       uct3 === opt.val
@@ -400,6 +554,9 @@ export default function ScreeningForm() {
                   <button
                     key={opt.val}
                     type="button"
+                    disabled={submittingUct}
+                    id={opt.val === 0 ? "uct-4" : undefined}
+                    aria-pressed={uct4 === opt.val}
                     onClick={() => setUct4(opt.val)}
                     className={`p-2.5 rounded-md border text-left text-xs transition-colors cursor-pointer ${
                       uct4 === opt.val
@@ -413,22 +570,26 @@ export default function ScreeningForm() {
               </div>
             </div>
 
+            {firstMissing !== -1 && <button className="text-sm underline text-[var(--base-brand-navy)]" type="button"
+              onClick={() => document.getElementById("uct-" + (firstMissing + 1))?.focus()}>
+              Trả lời câu {firstMissing + 1} để hoàn tất đánh giá
+            </button>}
             <button
               type="submit"
-              disabled={submittingUct}
+              disabled={submittingUct || firstMissing !== -1}
               className="base-btn base-btn-primary base-btn-md w-full font-semibold cursor-pointer mt-3"
             >
-              <span className="isax icon-send-2 text-sm"></span>
-              <span>{submittingUct ? "Đang gửi kết quả..." : "Gửi đánh giá UCT cho bác sĩ"}</span>
+              <Send aria-hidden="true" size={18} />
+              <span>{submittingUct ? "Đang gửi kết quả..." : "Lưu đánh giá UCT"}</span>
             </button>
-          </form>
+          </form>}
 
           {/* Cột phải: Lịch sử khảo sát & Ý nghĩa thang điểm */}
           <div className="lg:col-span-5 space-y-4">
             {/* Thẻ chuẩn lâm sàng */}
-            <div className="base-card p-5 space-y-3 rounded-lg">
+            <div className="ds-card p-5 space-y-3">
               <h3 className="text-sm font-semibold text-gray-900 pb-2 border-b border-[var(--base-border-opaque)]">
-                Quy chuẩn đánh giá UCT
+                Ý nghĩa điểm UCT
               </h3>
               <div className="space-y-2 text-xs">
                 <div className="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200/80">
@@ -447,7 +608,7 @@ export default function ScreeningForm() {
             </div>
 
             {/* Bảng lịch sử các đợt khảo sát cũ */}
-            <div className="base-card p-5 rounded-2xl">
+            <div className="ds-card p-5">
               <h3 className="text-sm font-semibold text-gray-900 pb-2 border-b border-[var(--base-border-opaque)] mb-3">
                 Lịch sử khảo sát
               </h3>
@@ -460,9 +621,9 @@ export default function ScreeningForm() {
                   uctHistory.map((item, idx) => (
                     <div key={item.id || idx} className="p-3 rounded-2xl bg-gray-50 border border-[var(--base-border-opaque)] text-xs">
                       <div className="flex items-center justify-between font-semibold mb-1">
-                        <span className="text-gray-900 font-mono">{item.date}</span>
+                        <span className="text-gray-900 base-mono">{item.date}</span>
                         <span
-                          className={`font-mono px-2.5 py-0.5 rounded-full text-xs font-bold ${
+                          className={`base-mono px-2.5 py-0.5 rounded-full text-xs font-bold ${
                             item.score >= 12
                               ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
                               : "bg-amber-100 text-amber-800 border border-amber-200"
@@ -487,39 +648,29 @@ export default function ScreeningForm() {
   // GIAO DIỆN 2: BỆNH NHÂN MỚI (Wizard Sàng Lọc Ban Đầu)
   // ==========================================================
   return (
-    <div className="max-w-4xl mx-auto space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-[var(--base-border-opaque)]">
-        <h1 className="text-lg sm:text-xl font-bold text-[var(--base-brand-navy)] tracking-tight">
-          Sàng lọc lâm sàng ban đầu
-        </h1>
-
-        <Link
-          to="/emergency-triage"
-          className="base-btn base-btn-danger base-btn-sm self-start sm:self-auto cursor-pointer"
-        >
-          <span className="isax-b icon-danger text-sm"></span>
-          <span>Sàng lọc khẩn cấp 115</span>
-        </Link>
+    <div className="pt-care pt-intake w-full max-w-4xl mx-auto space-y-5">
+      <div className="pt-title">
+        <h1>Tạo hồ sơ khám</h1>
       </div>
-
       {/* Tabs tiến trình 3 bước */}
-      <div className="flex border-b border-[var(--base-border-opaque)] gap-2">
+      <div className="pt-steps">
         {[
-          { step: 1, title: "1. Định danh bệnh nhân" },
-          { step: 2, title: "2. Phân loại Cấp / Mạn" },
-          { step: 3, title: "3. Dị nguyên & Hoàn tất" },
+          { step: 1, title: "1. Thông tin cá nhân" },
+          { step: 2, title: "2. Phân loại" },
+          { step: 3, title: "3. Hoàn tất" },
         ].map((item) => (
           <button
-            key={item.step}
+            key={item.step} disabled={item.step >= currentStep} aria-current={currentStep === item.step ? "step" : undefined}
             type="button"
             onClick={() => {
               if (item.step < currentStep) setCurrentStep(item.step);
             }}
-            className={`pb-2.5 px-3 text-xs font-semibold border-b-2 transition cursor-pointer ${
+            className={`px-4 py-2 rounded-full text-xs font-semibold ds-transition cursor-pointer ${
               currentStep === item.step
-                ? "border-[var(--base-brand-navy)] text-[var(--base-brand-navy)]"
-                : "border-transparent text-gray-400 hover:text-gray-600"
+                ? "bg-white text-[var(--dm-ink)] shadow-sm"
+                : item.step < currentStep
+                  ? "text-[var(--dm-ink)] hover:bg-white/60"
+                  : "text-[#334155] hover:bg-white/40"
             }`}
           >
             {item.title}
@@ -529,9 +680,9 @@ export default function ScreeningForm() {
 
       {/* Cảnh báo đỏ nếu có dấu hiệu nguy hiểm */}
       {isEmergency && (
-        <div className="bg-rose-50 border border-rose-200 rounded-lg p-4 flex items-center justify-between gap-4">
+        <div role="alert" className="bg-rose-50 border border-rose-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3 text-rose-800">
-            <span className="isax-b icon-danger text-xl text-rose-600"></span>
+            <TriangleAlert aria-hidden="true" size={18} />
             <div>
               <strong className="text-xs font-bold block">
                 Phát hiện dấu hiệu báo động đỏ
@@ -551,71 +702,129 @@ export default function ScreeningForm() {
       )}
 
       {/* Form Wizard */}
-      <div className="base-card p-5 rounded-lg">
-        {/* Bước 1: Định danh */}
-        {currentStep === 1 && (
-          <div className="space-y-4">
-            <h2 className="text-sm font-semibold text-gray-900">Thông tin định danh</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs font-medium text-gray-700 block mb-1">Họ và tên *</label>
-                <input
-                  type="text"
-                  value={patientName}
-                  onChange={(e) => setPatientName(e.target.value)}
-                  placeholder="Ví dụ: Nguyễn Thị Mai"
-                  className="base-input text-xs rounded-2xl"
-                />
+      <div className="ds-card p-5">
+        {/* Bước 1: Xác nhận thông tin cá nhân (chỉ đọc từ hồ sơ bệnh nhân) */}
+        {currentStep === 1 && (() => {
+          const displayName = patientProfile.full_name?.trim() || "";
+          const displayPhone = patientProfile.phone?.trim() || "";
+          const displayGender = formatGenderVi(patientProfile.gender);
+          const displayDob =
+            formatDateVi(patientProfile.date_of_birth) ||
+            (patientProfile.year_of_birth ? String(patientProfile.year_of_birth) : "");
+          const displayBhyt = patientProfile.health_insurance_number?.trim() || "";
+          const displayBhytExp = formatDateVi(patientProfile.health_insurance_validate);
+          const kinName = patientProfile.next_of_kin_name?.trim() || "";
+          const kinPhone = patientProfile.next_of_kin_phone?.trim() || "";
+          const displayAddress = [
+            patientProfile.hamlet_address,
+            patientProfile.commune_address,
+            patientProfile.city_address,
+          ]
+            .map((part) => String(part || "").trim())
+            .filter(Boolean)
+            .join(", ");
+
+          return (
+            <div className="space-y-4">
+              <div className="pt-confirm-head">
+                <div>
+                  <h2>Xác nhận thông tin cá nhân</h2>
+                  <p className="pt-confirm-desc">
+                    Thông tin dưới đây được lấy tự động từ hồ sơ cá nhân của bạn để gắn vào hồ sơ khám.
+                  </p>
+                </div>
+                <Link
+                  to={withSource("/patient/profile", "/patient/screening?mode=new")}
+                  className="base-btn base-btn-secondary base-btn-sm shrink-0"
+                >
+                  <Pencil size={15} aria-hidden="true" />
+                  <span>Cập nhật thông tin cá nhân</span>
+                </Link>
               </div>
-              <div>
-                <label className="text-xs font-medium text-gray-700 block mb-1">
-                  Số điện thoại *
-                </label>
-                <input
-                  type="text"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="Ví dụ: 0912 345 678"
-                  className="base-input text-xs font-mono rounded-2xl"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-gray-700 block mb-1">
-                  Mã bệnh nhân HIS (Nếu đã từng khám)
-                </label>
-                <input
-                  type="text"
-                  value={hisCode}
-                  onChange={(e) => setHisCode(e.target.value)}
-                  placeholder="Ví dụ: BN-2026-0891"
-                  className="base-input text-xs font-mono rounded-2xl"
-                />
+
+              <dl className="pt-profile-confirm">
+                <div>
+                  <dt>Họ và tên</dt>
+                  <dd className={displayName ? "" : "is-empty"}>
+                    {displayName || "Chưa cập nhật"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Số điện thoại</dt>
+                  <dd className={`base-mono${displayPhone ? "" : " is-empty"}`}>
+                    {displayPhone || "Chưa cập nhật"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Giới tính</dt>
+                  <dd className={displayGender ? "" : "is-empty"}>
+                    {displayGender || "Chưa cập nhật"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Ngày sinh</dt>
+                  <dd className={`base-mono${displayDob ? "" : " is-empty"}`}>
+                    {displayDob || "Chưa cập nhật"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Số thẻ BHYT</dt>
+                  <dd className={`base-mono${displayBhyt ? "" : " is-empty"}`}>
+                    {displayBhyt || "Chưa cập nhật"}
+                    {displayBhyt && displayBhytExp && (
+                      <span className="pt-confirm-sub">HSD: {displayBhytExp}</span>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Liên hệ khẩn cấp</dt>
+                  <dd className={kinName || kinPhone ? "" : "is-empty"}>
+                    {kinName || kinPhone ? (
+                      <>
+                        {kinName && <span>{kinName}</span>}
+                        {kinPhone && (
+                          <span className={`base-mono${kinName ? " pt-confirm-sub" : ""}`}>
+                            {kinPhone}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      "Chưa cập nhật"
+                    )}
+                  </dd>
+                </div>
+                <div className="is-wide">
+                  <dt>Địa chỉ</dt>
+                  <dd className={displayAddress ? "" : "is-empty"}>
+                    {displayAddress || "Chưa cập nhật"}
+                  </dd>
+                </div>
+              </dl>
+
+              <div className="pt-3 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!displayName) {
+                      toast.error("Vui lòng cập nhật họ và tên trong Thông tin cá nhân trước.");
+                      return;
+                    }
+                    setCurrentStep(2);
+                  }}
+                  className="base-btn base-btn-primary base-btn-md font-semibold cursor-pointer"
+                >
+                  Xác nhận và tiếp tục
+                </button>
               </div>
             </div>
+          );
+        })()}
 
-            <div className="pt-3 flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  if (!patientName.trim()) {
-                    toast.error("Vui lòng nhập họ và tên");
-                    return;
-                  }
-                  setCurrentStep(2);
-                }}
-                className="base-btn base-btn-primary base-btn-md font-semibold cursor-pointer"
-              >
-                Tiếp tục
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Bước 2: Phân loại Cấp / Mạn & Kiểm tra Dấu hiệu Đỏ */}
+        {/* Bước 2: Phân loại Cấp / Mạn động từ Backend & Kiểm tra Dấu hiệu Đỏ */}
         {currentStep === 2 && (
           <div className="space-y-4">
             <h2 className="text-sm font-semibold text-gray-900">
-              Phân loại lâm sàng (ngưỡng 6 tuần)
+              Phân loại lâm sàng ban đầu
             </h2>
 
             {/* Sàng lọc báo động đỏ */}
@@ -645,51 +854,118 @@ export default function ScreeningForm() {
               </div>
             </div>
 
-            {/* Thời gian mắc bệnh */}
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-gray-900 block">
-                Tổng thời gian diễn biến của các cơn sẩn ngứa?
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                <div
-                  onClick={() => setClinicalType("acute")}
-                  className={`base-selection-card rounded-2xl ${clinicalType === "acute" ? "is-selected" : ""}`}
-                >
-                  <input
-                    type="radio"
-                    name="clinicalType"
-                    checked={clinicalType === "acute"}
-                    onChange={() => setClinicalType("acute")}
-                    className="mt-0.5 h-3.5 w-3.5 text-[var(--base-brand-navy)] shrink-0"
-                  />
-                  <div>
-                    <strong className="block text-xs text-gray-900 mb-0.5">Dưới 6 tuần (Mày đay cấp)</strong>
-                    <span className="text-xs text-gray-500">
-                      Cơn mới bùng phát gần đây, thường liên quan dị ứng hoặc nhiễm khuẩn.
-                    </span>
-                  </div>
+            {/* Câu hỏi phân loại động từ GET /api/v1/medical_records/classify-questions */}
+            {classifyLoading ? (
+              <CardSkeleton count={2} />
+            ) : classifyError ? (
+              <div className="p-5 rounded-2xl border border-rose-200 bg-rose-50/60 text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <strong className="block font-semibold">Không thể tải câu hỏi phân loại</strong>
+                  <p className="text-rose-700 mt-0.5">{classifyError}</p>
                 </div>
-
-                <div
-                  onClick={() => setClinicalType("chronic")}
-                  className={`base-selection-card rounded-2xl ${clinicalType === "chronic" ? "is-selected" : ""}`}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => loadClassifyQuestions()}
                 >
-                  <input
-                    type="radio"
-                    name="clinicalType"
-                    checked={clinicalType === "chronic"}
-                    onChange={() => setClinicalType("chronic")}
-                    className="mt-0.5 h-3.5 w-3.5 text-[var(--base-brand-navy)] shrink-0"
-                  />
-                  <div>
-                    <strong className="block text-xs text-gray-900 mb-0.5">Từ 6 tuần trở lên (Mày đay mạn)</strong>
-                    <span className="text-xs text-gray-500">
-                      Sẩn ngứa tái phát liên tục hoặc ngắt quãng trên 6 tuần, cần theo dõi dài hạn.
-                    </span>
-                  </div>
-                </div>
+                  Thử lại
+                </Button>
               </div>
-            </div>
+            ) : classifyQuestions.length === 0 ? (
+              <div className="p-5 rounded-2xl border border-[var(--base-border-opaque)] bg-gray-50 text-center text-xs text-gray-600 space-y-2">
+                <p>Chưa có câu hỏi phân loại. Bạn có thể tải lại để kiểm tra.</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => loadClassifyQuestions()}
+                >
+                  Tải lại câu hỏi
+                </Button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {classifyQuestions.map((question, qIndex) => {
+                  const selectedVal = classifyAnswers[question.question_id] || "";
+                  return (
+                    <div key={question.question_id} className="space-y-2">
+                      <label className="text-xs font-semibold text-gray-900 block">
+                        {qIndex + 1}. {question.question_text} *
+                      </label>
+                      {question.type_question === "select" ? (
+                        <Select aria-label={question.question_text}
+                          value={selectedVal}
+                          onChange={(e) =>
+                            handleSelectClassifyAnswer(question.question_id, e.target.value)
+                          }
+                        >
+                          <option value="">Chọn phương án</option>
+                          {question.options.map((opt) => (
+                            <option key={opt.id || opt.option_value} value={opt.option_value}>
+                              {opt.option_text}
+                            </option>
+                          ))}
+                        </Select>
+                      ) : ["text", "textarea", "number", "date"].includes(question.type_question) &&
+                        (!question.options || question.options.length === 0) ? (
+                        question.type_question === "textarea" ? (
+                          <textarea
+                            rows={2}
+                            value={selectedVal}
+                            onChange={(e) =>
+                              handleSelectClassifyAnswer(question.question_id, e.target.value)
+                            }
+                            placeholder="Nhập thông tin trả lời..."
+                            className="base-textarea text-sm w-full"
+                          />
+                        ) : (
+                          <input
+                            type={question.type_question === "number" ? "number" : question.type_question === "date" ? "date" : "text"}
+                            value={selectedVal}
+                            onChange={(e) =>
+                              handleSelectClassifyAnswer(question.question_id, e.target.value)
+                            }
+                            placeholder="Nhập thông tin trả lời..."
+                            className="base-input text-sm"
+                          />
+                        )
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          {question.options.map((opt) => {
+                            const isSelected = selectedVal === opt.option_value;
+                            return (
+                              <label
+                                key={opt.id || opt.option_value}
+                                className={`base-selection-card cursor-pointer ${
+                                  isSelected ? "is-selected" : ""
+                                }`}
+                              >
+                                <input
+                                  type="radio"
+                                  name={`classify_${question.question_id}`}
+                                  value={opt.option_value}
+                                  checked={isSelected}
+                                  onChange={() =>
+                                    handleSelectClassifyAnswer(question.question_id, opt.option_value)
+                                  }
+                                  className="mt-0.5 h-3.5 w-3.5 text-[var(--dm-ink)] shrink-0"
+                                />
+                                <div>
+                                  <strong className="block text-xs text-[var(--dm-ink)]">
+                                    {opt.option_text}
+                                  </strong>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="pt-3 flex justify-between">
               <button
@@ -697,44 +973,192 @@ export default function ScreeningForm() {
                 onClick={() => setCurrentStep(1)}
                 className="base-btn base-btn-secondary base-btn-md font-semibold cursor-pointer"
               >
-                Quay lại
+                Bước trước
               </button>
               <button
                 type="button"
-                onClick={() => setCurrentStep(3)}
+                disabled={isEmergency || classifying || classifyLoading || classifyQuestions.length === 0}
+                onClick={handleClassifyAndNext}
                 className="base-btn base-btn-primary base-btn-md font-semibold cursor-pointer"
               >
-                Tiếp tục
+                {classifying ? "Đang phân loại..." : "Tiếp tục"}
               </button>
             </div>
           </div>
         )}
 
-        {/* Bước 3: Dị nguyên & Hoàn tất */}
+        {/* Bước 3: Biểu mẫu chi tiết theo phân loại & Hoàn tất */}
         {currentStep === 3 && (
           <div className="space-y-4">
             <h2 className="text-sm font-semibold text-gray-900">
-              Yếu tố nghi ngờ &amp; hoàn tất
+              Hoàn thiện thông tin lâm sàng &amp; Khởi tạo hồ sơ
             </h2>
+
+            {classifiedResult && (
+              <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200 text-xs text-blue-900">
+                <span>Mẫu hồ sơ </span>
+                <strong className="font-semibold">{classifiedResult.template_name}</strong>
+              </div>
+            )}
+
+            {/* Dynamic Template Sections */}
+            {templateLoading ? (
+              <CardSkeleton count={2} />
+            ) : templateError ? (
+              <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/60 text-xs text-amber-900 flex items-center justify-between gap-3">
+                <span>{templateError}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => loadTemplateDetail(classifiedResult?.template_id)}
+                >
+                  Thử lại
+                </Button>
+              </div>
+            ) : (
+              Array.isArray(templateDetail?.sections) &&
+              templateDetail.sections
+                .filter((sec) =>
+                  ["patient", "both", "patdoc"].includes(String(sec.filled_by || "patient").toLowerCase())
+                )
+                .map((sec) => (
+                  <div
+                    key={sec.section_id || sec.title}
+                    className="p-4 rounded-2xl border border-[var(--base-border-opaque)] space-y-3 bg-[var(--base-bg-surface-alt)]"
+                  >
+                    <h3 className="text-xs font-bold text-[var(--base-brand-navy)] uppercase tracking-wide">
+                      {sec.title}
+                    </h3>
+                    {(sec.questions || []).map((q) => {
+                      const qType = String(q.type_question || "").toLowerCase();
+                      const val = templateAnswers[q.question_id];
+                      return (
+                        <div key={q.question_id} className="space-y-1.5">
+                          <label className="text-xs font-medium text-gray-800 block">
+                            {q.question_text}
+                            {String(q.is_required) === "1" ? " *" : ""}
+                          </label>
+                          {qType === "textarea" ? (
+                            <textarea
+                              rows={2}
+                              value={val || ""}
+                              onChange={(e) =>
+                                setTemplateAnswers((prev) => ({
+                                  ...prev,
+                                  [q.question_id]: e.target.value,
+                                }))
+                              }
+                              placeholder={q.placeholder || ""}
+                              className="base-textarea text-sm w-full bg-white"
+                            />
+                          ) : qType === "number" ? (
+                            <input
+                              type="number"
+                              value={val ?? ""}
+                              onChange={(e) =>
+                                setTemplateAnswers((prev) => ({
+                                  ...prev,
+                                  [q.question_id]: e.target.value,
+                                }))
+                              }
+                              placeholder={q.placeholder || "Nhập số"}
+                              className="base-input text-sm bg-white"
+                            />
+                          ) : qType === "select" ? (
+                            <Select aria-label={q.question_text}
+                              value={val || ""}
+                              onChange={(e) =>
+                                setTemplateAnswers((prev) => ({
+                                  ...prev,
+                                  [q.question_id]: e.target.value,
+                                }))
+                              }
+                            >
+                              <option value="">Chọn phương án</option>
+                              {(q.options || []).map((opt) => (
+                                <option key={opt.id} value={opt.option_text || opt.option_value}>
+                                  {opt.option_text || opt.option_value}
+                                </option>
+                              ))}
+                            </Select>
+                          ) : qType === "radio" ? (
+                            <div className="flex flex-wrap gap-2">
+                              {(q.options || []).map((opt) => {
+                                const optText = opt.option_text || opt.option_value;
+                                return (
+                                  <label
+                                    key={opt.id}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--base-border-opaque)] bg-white text-xs cursor-pointer"
+                                  >
+                                    <input
+                                      type="radio"
+                                      name={`tpl_q_${q.question_id}`}
+                                      checked={val === optText}
+                                      onChange={() =>
+                                        setTemplateAnswers((prev) => ({
+                                          ...prev,
+                                          [q.question_id]: optText,
+                                        }))
+                                      }
+                                    />
+                                    <span>{optText}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          ) : ["multi_select", "multiselect", "checkbox"].includes(qType) ? (
+                            <div className="flex flex-wrap gap-2">
+                              {(q.options || []).map((opt) => {
+                                const optText = opt.option_text || opt.option_value;
+                                const checked = Array.isArray(val) && val.includes(optText);
+                                return (
+                                  <label
+                                    key={opt.id}
+                                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--base-border-opaque)] bg-white text-xs cursor-pointer"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={() => handleToggleMultiAnswer(q.question_id, optText)}
+                                    />
+                                    <span>{optText}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <input
+                              type={qType === "date" ? "date" : "text"}
+                              value={val || ""}
+                              onChange={(e) =>
+                                setTemplateAnswers((prev) => ({
+                                  ...prev,
+                                  [q.question_id]: e.target.value,
+                                }))
+                              }
+                              placeholder={q.placeholder || ""}
+                              className="base-input text-sm bg-white"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))
+            )}
 
             <div>
               <label className="text-xs font-medium text-gray-700 block mb-1">
-                Các yếu tố nghi ngờ khởi phát cơn (Thức ăn, thời tiết, thuốc, phấn hoa...)
+                Ghi chú thêm yếu tố nghi ngờ khởi phát cơn (nếu có)
               </label>
               <textarea
-                rows={3}
+                rows={2}
                 value={triggerNotes}
                 onChange={(e) => setTriggerNotes(e.target.value)}
                 placeholder="Ví dụ: Nổi nhiều sau khi ăn hải sản, khi trời trở lạnh hoặc khi tắm nước nóng..."
-                className="base-textarea text-xs rounded-2xl w-full"
+                className="base-textarea text-sm w-full"
               ></textarea>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-200 text-xs text-blue-900">
-              <strong className="block mb-1">Kết luận phân luồng sơ bộ:</strong>
-              {clinicalType === "chronic"
-                ? "Hồ sơ của bạn được phân vào nhánh [Mày đay mạn tính]. Hệ thống sẽ kích hoạt phác đồ theo dõi dài hạn và chuyển ca vào hàng đợi của Bác sĩ chuyên khoa Da liễu."
-                : "Hồ sơ của bạn được phân vào nhánh [Mày đay cấp tính]. Hệ thống tư vấn theo dõi đáp ứng thuốc trong 72 giờ tới."}
             </div>
 
             <div className="pt-3 flex justify-between">
@@ -743,11 +1167,11 @@ export default function ScreeningForm() {
                 onClick={() => setCurrentStep(2)}
                 className="base-btn base-btn-secondary base-btn-md font-semibold cursor-pointer"
               >
-                Quay lại
+                Bước trước
               </button>
               <button
                 type="button"
-                disabled={submittingBaseline}
+                disabled={isEmergency || submittingBaseline || templateLoading || Boolean(templateError) || !templateDetail}
                 onClick={handleSubmitBaseline}
                 className="base-btn base-btn-primary base-btn-md font-semibold cursor-pointer"
               >

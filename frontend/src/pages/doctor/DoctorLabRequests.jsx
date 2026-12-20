@@ -1,51 +1,130 @@
+import { DiagnosisCard } from "./ClinicalSummary";
+import "./clinical.css";
+import { CircleCheck, Clock, LockKeyhole, Pencil, Plus, TriangleAlert } from "lucide-react";
+import RecordTabs from "../../components/common/RecordTabs";
+import LoadState from "../../components/common/LoadState";
+import { returnPath, withSource } from "../../utils/navigation";
+import { useList } from "../../hooks/useList";
+import { getStoredUser } from "../../services/apiClient";
 import { useState, useEffect, useCallback } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
-import apiClient from "../../services/apiClient";
-import { TabBar, Button, StatusBadge } from "../../components/ui";
+import { doctorService, isForbiddenError, isNotFoundError } from "../../services";
+import Pagination from "../../components/ui/Pagination";
+import {
+  FilterPanel,
+  Select,
+  TableHeader,
+  Button,
+  StatusBadge,
+  getMedicalRecordStatusMeta,
+  getClinicalTypeMeta,
+  Modal,
+  ExpandableSearchForm,
+  TruncatedText,
+  TableSkeleton,
+  DetailSkeleton,
+  EmptyState,
+  TableActionMenu,
+} from "../../components/ui";
+import { filterAndRankEndToEnd } from "../../utils/searchUtils";
+import {
+  CLINICAL_TYPE_FILTER_OPTIONS,
+  normalizeClinicalType,
+  normalizeGender,
+} from "../../utils/filterUtils";
 
 const LAB_CATALOG = [
   {
-    code: "LAB_IGE",
+    code: "CONG_THUC_MAU",
+    name: "Tổng phân tích tế bào máu ngoại vi (CTM)",
+    category: "Huyết học",
+    indication: "Đánh giá bạch cầu (WBC), bạch cầu ái toan (Eosinophil), Hb & tiểu cầu",
+    turnaround: "30 phút",
+  },
+  {
+    code: "CRP",
+    name: "Định lượng Protein phản ứng C (hs-CRP)",
+    category: "Sinh hóa",
+    indication: "Đánh giá phản ứng viêm hệ thống, phân biệt viêm mạch mày đay",
+    turnaround: "1 giờ",
+  },
+  {
+    code: "IGE_TOAN_PHAN",
     name: "Định lượng IgE toàn phần huyết thanh",
     category: "Miễn dịch dị ứng",
-    indication: "Xác định cơ địa dị ứng và phân tầng chỉ định Omalizumab",
+    indication: "Xác định cơ địa dị ứng và phân tầng chỉ định sinh học",
     turnaround: "2 giờ",
   },
   {
-    code: "LAB_CBC",
-    name: "Tổng phân tích tế bào máu ngoại vi (WBC, Eosinophil)",
+    code: "TRYPTASE",
+    name: "Định lượng Tryptase huyết thanh",
+    category: "Miễn dịch dị ứng",
+    indication: "Đánh giá hoạt hóa dưỡng bào khi nghi ngờ phản vệ hoặc hội chứng kích hoạt",
+    turnaround: "2 giờ",
+  },
+  {
+    code: "MAU_LANG",
+    name: "Tốc độ máu lắng (VS / ESR)",
     category: "Huyết học",
-    indication: "Đánh giá bạch cầu ái toan (Eosinophil) & dấu hiệu nhiễm trùng",
-    turnaround: "30 phút",
+    indication: "Tầm soát tình trạng viêm mạn tính phối hợp",
+    turnaround: "1 giờ",
   },
   {
-    code: "LAB_DERMO",
-    name: "Test da vẽ nổi cơ học (FricTest)",
-    category: "Kích thích vật lý",
-    indication: "Chẩn đoán mày đay vật lý thể da vẽ nổi có triệu chứng",
-    turnaround: "15 phút",
-  },
-  {
-    code: "LAB_ASST",
-    name: "Test huyết thanh tự thân trong da (ASST)",
+    code: "ANA_HEP2",
+    name: "Kháng thể kháng nhân (ANA HEp-2)",
     category: "Tự miễn",
-    indication: "Tầm soát mày đay mạn tự miễn qua tự kháng thể",
-    turnaround: "30 phút",
-  },
-  {
-    code: "LAB_AUTO_AB",
-    name: "Kháng thể tự miễn tuyến giáp (Anti-TPO, TSH)",
-    category: "Tự miễn",
-    indication: "Tầm soát bệnh lý tuyến giáp tự miễn phối hợp mày đay mạn",
+    indication: "Loại trừ bệnh lý mô liên kết và lupus ban đỏ hệ thống",
     turnaround: "4 giờ",
   },
   {
-    code: "LAB_CRP_ESR",
-    name: "Protein phản ứng C (hs-CRP) & Tốc độ máu lắng",
-    category: "Sinh hóa",
-    indication: "Loại trừ viêm mạch mày đay (Urticarial Vasculitis)",
-    turnaround: "1 giờ",
+    code: "ANTI_TPO",
+    name: "Kháng thể kháng Peroxidase tuyến giáp (Anti-TPO)",
+    category: "Tự miễn",
+    indication: "Tầm soát bệnh lý tuyến giáp tự miễn đi kèm mày đay mạn",
+    turnaround: "4 giờ",
+  },
+  {
+    code: "ASST",
+    name: "Test huyết thanh tự thân trong da (ASST)",
+    category: "Tự miễn",
+    indication: "Sàng lọc mày đay mạn tự miễn qua tự kháng thể",
+    turnaround: "30 phút",
+  },
+  {
+    code: "BAT",
+    name: "Xét nghiệm hoạt hóa bạch cầu ái kiềm (BAT)",
+    category: "Miễn dịch chuyên sâu",
+    indication: "Đánh giá đáp ứng phóng thích histamin trong mày đay mạn kháng trị",
+    turnaround: "1 ngày",
+  },
+  {
+    code: "IGE_KHANG_IL24",
+    name: "Tự kháng thể IgE kháng IL-24",
+    category: "Miễn dịch chuyên sâu",
+    indication: "Xác định kiểu hình tự dị ứng Type I trong mày đay mạn tự phát",
+    turnaround: "1 ngày",
+  },
+  {
+    code: "IGE_KHANG_TPO",
+    name: "Tự kháng thể IgE kháng TPO",
+    category: "Miễn dịch chuyên sâu",
+    indication: "Đánh giá cơ chế tự dị ứng liên quan tự kháng nguyên tuyến giáp",
+    turnaround: "1 ngày",
+  },
+  {
+    code: "CHUC_NANG_TUYEN_GIAP",
+    name: "Bộ hormon chức năng tuyến giáp (TSH, FT4)",
+    category: "Nội tiết",
+    indication: "Kiểm tra suy giáp/cường giáp dưới lâm sàng ở ca mày đay mạn",
+    turnaround: "2 giờ",
+  },
+  {
+    code: "SIEU_AM_TUYEN_GIAP",
+    name: "Siêu âm Doppler tuyến giáp",
+    category: "Chẩn đoán hình ảnh",
+    indication: "Đánh giá nhu mô tuyến giáp khi Anti-TPO hoặc TSH bất thường",
+    turnaround: "30 phút",
   },
 ];
 
@@ -137,11 +216,11 @@ function expandLabRows(dbRows) {
         labId,
         raw: row,
         test_name: row.xet_nghiem_khac || `Phiếu cận lâm sàng #${labId}`,
-        result_value: pushedQuant ? "Đã trả kết quả" : "Chờ nhập trị số",
+        result_value: "Chờ nhập trị số",
         unit: "",
         reference_range: "Tiêu chuẩn BYT",
-        evaluation: pushedQuant ? "Bình thường" : "Đang phân tích",
-        status: pushedQuant ? "completed" : "processing",
+        evaluation: "Đang phân tích",
+        status: "processing",
         completed_at: baseTime,
         doctor_notes: row.can_lam_sang_khac_ghi_chu || "Chỉ định cận lâm sàng",
       });
@@ -151,19 +230,38 @@ function expandLabRows(dbRows) {
 }
 
 export default function DoctorLabRequests() {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const { params:searchParams, page:currentPage, limit:pageSize, setPage:setCurrentPage, setLimit:setPageSize, change } = useList();
+  const from = returnPath(searchParams.get("from"), "doctor");
+  const statusFilter = searchParams.get("status") || "all";
+  const genderFilter = searchParams.get("gender") || "all";
+  const typeFilter = searchParams.get("type") || "all";
+  const diagnosisFilter = searchParams.get("diagnosis") || "all";
+  const [filterDraft, setFilterDraft] = useState(null);
+  const activeFilterCount =
+    Number(statusFilter !== "all") +
+    Number(genderFilter !== "all") +
+    Number(typeFilter !== "all") +
+    Number(diagnosisFilter !== "all");
+  const searchQuery = searchParams.get("q") || "";
+  const setSearchQuery = q => change({q},true);
+  const [listError,setListError] = useState(null);
   const urlRecordId = searchParams.get("recordId");
 
   const [records, setRecords] = useState([]);
+  const [directRecord, setDirectRecord] = useState(null);
+  const [directLoading, setDirectLoading] = useState(Boolean(urlRecordId));
+  const [directError, setDirectError] = useState(null);
   const [selectedRecordId, setSelectedRecordId] = useState(urlRecordId || null);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
 
   const [activeTab, setActiveTab] = useState("results"); // 'results' | 'create'
+  const [labError,setLabError] = useState("");
+  const [order,setOrder] = useState(null);
+  const [ordering,setOrdering] = useState(false);
   const [dbLabRows, setDbLabRows] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const [selectedTests, setSelectedTests] = useState(["LAB_IGE", "LAB_CBC"]);
+  const [selectedTests, setSelectedTests] = useState([]);
   const [priority, setPriority] = useState("routine");
   const [labNotes, setLabNotes] = useState("");
 
@@ -175,33 +273,98 @@ export default function DoctorLabRequests() {
     crp: "",
     eo: "",
     anti_tpo: "",
+    tsh: "",
     can_lam_sang_khac_ghi_chu: "",
   });
 
+  const loadDirectRecord = useCallback(async (targetId, queueList = [], signal = null) => {
+    if (!targetId) {
+      setDirectRecord(null);
+      setDirectError(null);
+      setDirectLoading(false);
+      return;
+    }
+    setDirectLoading(true);
+    setDirectError(null);
+    const matched = queueList.find((r) => String(r.medical_record_id) === String(targetId)) || null;
+    try {
+      const hydrated = await doctorService.getHydratedRecordById(targetId, matched, {
+        silent: true,
+        signal,
+      });
+      if (signal?.aborted) return;
+      setDirectRecord(hydrated);
+    } catch (err) {
+      if (err?.code === "ERR_CANCELED" || signal?.aborted) return;
+      setDirectRecord(null);
+      if (isNotFoundError(err)) {
+        setDirectError({
+          kind: "not_found",
+          message: err.message || `Không tìm thấy hồ sơ bệnh án #${targetId}.`,
+        });
+      } else if (isForbiddenError(err)) {
+        setDirectError({
+          kind: "forbidden",
+          message: err.message || "Bạn không có quyền truy cập hồ sơ bệnh án này.",
+        });
+      } else {
+        setDirectError({
+          kind: "error",
+          message: err.message || "Không thể tải chi tiết hồ sơ bệnh án.",
+        });
+      }
+    } finally {
+      if (!signal?.aborted) setDirectLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    apiClient
-      .get("/doctor/queue", { params: { status: "all", include_completed: "true" } })
-      .then((res) => {
-        const list = Array.isArray(res.data) ? res.data : [];
+    const controller = new AbortController();
+    let mounted = true;
+
+    async function init() {
+      setLoading(true);
+      try {
+        const list = await doctorService.getQueue(
+          { status: "all", include_completed: "true" },
+          { signal: controller.signal }
+        );
+        if (!mounted || controller.signal.aborted) return;
         setRecords(list);
-        const targetId = searchParams.get("recordId");
-        if (targetId) {
-          const matched = list.find((r) => String(r.medical_record_id) === String(targetId));
-          if (matched) {
-            setSelectedRecordId(String(matched.medical_record_id));
-          }
+        if (urlRecordId) {
+          setSelectedRecordId(String(urlRecordId));
+          await loadDirectRecord(urlRecordId, list, controller.signal);
+        } else {
+          setSelectedRecordId(null);
+          setDirectRecord(null);
+          setDirectError(null);
+          setDirectLoading(false);
         }
-      })
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [searchParams]);
+      } catch (error) {
+        if (mounted && !controller.signal.aborted && !urlRecordId) setListError(error);
+        if (mounted && !controller.signal.aborted && urlRecordId) {
+          await loadDirectRecord(urlRecordId, [], controller.signal);
+        }
+      } finally {
+        if (mounted && !controller.signal.aborted) setLoading(false);
+      }
+    }
+
+    init();
+    return () => {
+      mounted = false;
+      controller.abort();
+    };
+  }, [urlRecordId, loadDirectRecord]);
 
   const loadLabResults = useCallback(async (recId) => {
     if (!recId) return;
     try {
-      const res = await apiClient.get(`/doctor/medical-records/${recId}/lab-results`);
-      setDbLabRows(Array.isArray(res.data) ? res.data : []);
+      const list = await doctorService.getLabResults(recId, { silent: true });
+      setLabError("");
+      setDbLabRows(list);
     } catch {
+      setLabError("Không tải được kết quả xét nghiệm.");
       setDbLabRows([]);
     }
   }, []);
@@ -213,19 +376,18 @@ export default function DoctorLabRequests() {
     }
   }, [selectedRecordId, loadLabResults]);
 
-  const handleSelectRecord = (id) => {
-    setSelectedRecordId(String(id));
-    setSearchParams({ recordId: String(id) });
-  };
+  const handleSelectRecord = id => navigate(withSource(window.location.pathname + "?recordId=" + id));
+  const handleBackToList = () => navigate(from);
 
-  const handleBackToList = () => {
-    setSelectedRecordId(null);
-    setSearchParams({});
-  };
-
-  const currentRecord = selectedRecordId
+  const queueMatch = selectedRecordId
     ? records.find((r) => String(r.medical_record_id) === String(selectedRecordId)) || null
     : null;
+  const currentRecord =
+    directRecord && (!selectedRecordId || String(directRecord.medical_record_id) === String(selectedRecordId))
+      ? { ...(queueMatch || {}), ...directRecord }
+      : null;
+  const canEdit = directRecord?.status === "in_progress" && Boolean(directRecord.assigned_doctor_id)
+    && Number(directRecord.assigned_doctor_id) === Number(getStoredUser().user_id);
 
   const handleToggleTest = (code) => {
     if (selectedTests.includes(code)) {
@@ -243,28 +405,21 @@ export default function DoctorLabRequests() {
       return;
     }
 
+    if (!canEdit || ordering) return;
+    setOrdering(true);
     try {
-      if (currentRecord.status === "pending") {
-        await apiClient.post(`/doctor/medical-records/${currentRecord.medical_record_id}/accept`, {});
-      }
-      const names = selectedTests.map(
-        (code) => LAB_CATALOG.find((t) => t.code === code)?.name || code
-      );
-      await apiClient.post(
-        `/doctor/medical-records/${currentRecord.medical_record_id}/lab-results`,
-        {
-          tests: names,
-          note: `${priority === "urgent" ? "[KHẨN CẤP] " : ""}${labNotes || "Chỉ định cận lâm sàng thường quy"}`,
-        }
-      );
-      toast.success(`Đã phát phiếu chỉ định ${names.length} xét nghiệm thành công!`);
+      await doctorService.checkOwnership(currentRecord.medical_record_id);
+      const created = await doctorService.createLabOrder(currentRecord.medical_record_id, {
+        tests: selectedTests, priority, note: labNotes.trim(),
+      });
+      if (!created?.id) throw new Error("Thiếu mã chỉ định. Kiểm tra trước khi gửi lại.");
+      setOrder(created);
       setSelectedTests([]);
+      setPriority("routine");
       setLabNotes("");
       setActiveTab("results");
       await loadLabResults(currentRecord.medical_record_id);
-    } catch {
-      // Handled by interceptor
-    }
+    } catch (error) { toast.error(error.message); } finally { setOrdering(false); }
   };
 
   const openQuantModal = (rawRow) => {
@@ -275,25 +430,26 @@ export default function DoctorLabRequests() {
       crp: rawRow.crp ?? "",
       eo: rawRow.eo ?? "",
       anti_tpo: rawRow.anti_tpo ?? "",
+      tsh: rawRow.tsh ?? "",
       can_lam_sang_khac_ghi_chu: rawRow.can_lam_sang_khac_ghi_chu ?? "",
     });
   };
 
   const handleSaveQuant = async (e) => {
     e.preventDefault();
-    if (!editingLab) return;
+    if (!editingLab || !canEdit) return;
     try {
+      await doctorService.checkOwnership(currentRecord.medical_record_id);
       const payload = {
         can_lam_sang_khac_ghi_chu: quantForm.can_lam_sang_khac_ghi_chu,
       };
       if (quantForm.ige_toan_phan !== "") payload.ige_toan_phan = Number(quantForm.ige_toan_phan);
       if (quantForm.wbc !== "") payload.wbc = Number(quantForm.wbc);
       if (quantForm.crp !== "") payload.crp = Number(quantForm.crp);
-      if (currentRecord?.clinical_type === "chronic") {
-        if (quantForm.eo !== "") payload.eo = Number(quantForm.eo);
-        if (quantForm.anti_tpo !== "") payload.anti_tpo = Number(quantForm.anti_tpo);
-      }
-      await apiClient.patch(`/doctor/lab-results/${editingLab.ma_ket_qua_can_lam_sang}`, payload);
+      if (quantForm.eo !== "") payload.eo = Number(quantForm.eo);
+      if (quantForm.anti_tpo !== "") payload.anti_tpo = Number(quantForm.anti_tpo);
+      if (quantForm.tsh !== "") payload.tsh = Number(quantForm.tsh);
+      await doctorService.updateLabResult(editingLab.ma_ket_qua_can_lam_sang, payload);
       toast.success("Đã cập nhật chỉ số xét nghiệm cận lâm sàng!");
       setEditingLab(null);
       await loadLabResults(selectedRecordId);
@@ -304,22 +460,65 @@ export default function DoctorLabRequests() {
 
   const displayResults = expandLabRows(dbLabRows);
 
-  const filteredRecords = records.filter((r) => {
-    const matchStatus =
-      statusFilter === "all" ||
-      (statusFilter === "in_progress" && r.status === "in_progress") ||
-      (statusFilter === "pending" && r.status === "pending") ||
-      (statusFilter === "completed" && r.status === "completed");
+  const statusScoped = records.filter(
+    (r) =>
+      (statusFilter === "all" || r.status === statusFilter) &&
+      (genderFilter === "all" ||
+        normalizeGender(r.raw_gender || r.gender) === genderFilter) &&
+      (typeFilter === "all" ||
+        normalizeClinicalType(r.clinical_type || r.loai_benh_an) ===
+          typeFilter) &&
+      (diagnosisFilter === "all" ||
+        (diagnosisFilter === "has"
+          ? Boolean(String(r.diagnosis || "").trim())
+          : !String(r.diagnosis || "").trim())),
+  );
+  const filteredRecords = filterAndRankEndToEnd(statusScoped, searchQuery, (r) => [
+    r.record_code,
+    r.medical_record_id,
+    r.patient_name,
+    r.phone,
+    r.diagnosis,
+  ]);
+  const paginatedRecords = filteredRecords.slice(
+    (currentPage - 1) * pageSize,
+    currentPage * pageSize
+  );
 
-    const query = searchQuery.trim().toLowerCase();
-    const matchQuery =
-      !query ||
-      (r.patient_name && r.patient_name.toLowerCase().includes(query)) ||
-      (r.record_code && r.record_code.toLowerCase().includes(query)) ||
-      (r.phone && r.phone.includes(query));
 
-    return matchStatus && matchQuery;
-  });
+
+  if (!urlRecordId && listError) return <LoadState error={listError} retry={() => window.location.reload()} />;
+  if (urlRecordId && directLoading && !currentRecord) {
+    return <DetailSkeleton />;
+  }
+
+  if (urlRecordId && directError && !currentRecord) {
+    return (
+      <div className="ds-card p-8 text-center space-y-4 max-w-xl mx-auto">
+        <TriangleAlert size={24} aria-hidden="true" />
+        <div className="space-y-1">
+          <h2 className="text-base font-bold text-gray-900">
+            {directError.kind === "not_found"
+              ? "Không tìm thấy hồ sơ bệnh án"
+              : directError.kind === "forbidden"
+              ? "Không có quyền truy cập hồ sơ"
+              : "Lỗi tải hồ sơ bệnh án"}
+          </h2>
+          <p className="text-xs text-gray-600">{directError.message}</p>
+        </div>
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="secondary" size="sm" onClick={handleBackToList}>
+            Quay lại danh sách
+          </Button>
+          {directError.kind === "error" && (
+            <Button variant="primary" size="sm" onClick={() => loadDirectRecord(urlRecordId, records)}>
+              Thử lại
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -329,131 +528,345 @@ export default function DoctorLabRequests() {
           <div className="base-hero">
             <div className="base-hero-content">
               <div>
-                <h1 className="base-hero-title">Danh Sách Xét Nghiệm Cận Lâm Sàng</h1>
-              </div>
-              <div className="base-hero-actions">
-                <Link to="/doctor" className="base-btn-hero-primary">
-                  <span className="isax icon-clock text-sm"></span>
-                  <span>Hàng Đợi Tiếp Nhận</span>
-                </Link>
+                <h1 className="base-hero-title">Xét nghiệm</h1>
               </div>
             </div>
           </div>
 
           {/* Bộ lọc & Tìm kiếm */}
-          <div className="bg-white p-4 rounded-lg border border-[var(--base-border-opaque)] flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-            <TabBar
-              tabs={[
-                { id: "all", label: "Tất cả", icon: "document-text" },
-                { id: "pending", label: "Chờ khám", icon: "clock" },
-                { id: "in_progress", label: "Đang khám", icon: "health" },
-                { id: "completed", label: "Đã khám", icon: "tick-circle" },
-              ]}
-              activeTab={statusFilter}
-              onChange={setStatusFilter}
-              variant="underline"
+          <div className="ds-card">
+          <TableHeader title="Danh sách hồ sơ">
+            <ExpandableSearchForm
+              value={searchQuery}
+              onChange={setSearchQuery}
+              onSubmit={setSearchQuery}
+              historyScope="doctor_labs"
+              placeholder="Mã hồ sơ, tên, SĐT"
+              ariaLabel="Tìm hồ sơ cận lâm sàng"
             />
-
-            <div className="relative w-full lg:w-64">
-              <span className="isax icon-search-normal-1 text-xs absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"></span>
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm mã hồ sơ, tên bệnh nhân, SĐT..."
-                style={{ paddingLeft: 36 }}
-                className="base-input !pl-9 text-xs w-full"
+            <FilterPanel
+              open={Boolean(filterDraft)}
+              activeCount={activeFilterCount}
+              onOpen={() =>
+                setFilterDraft({
+                  status: statusFilter,
+                  gender: genderFilter,
+                  type: typeFilter,
+                  diagnosis: diagnosisFilter,
+                })
+              }
+              onCancel={() => setFilterDraft(null)}
+              onReset={() =>
+                setFilterDraft({
+                  status: "all",
+                  gender: "all",
+                  type: "all",
+                  diagnosis: "all",
+                })
+              }
+              onApply={() => {
+                change({
+                  status: filterDraft.status === "all" ? "" : filterDraft.status,
+                  gender: filterDraft.gender === "all" ? "" : filterDraft.gender,
+                  type: filterDraft.type === "all" ? "" : filterDraft.type,
+                  diagnosis:
+                    filterDraft.diagnosis === "all"
+                      ? ""
+                      : filterDraft.diagnosis,
+                });
+                setFilterDraft(null);
+              }}
+            >
+              <Select
+                label="Trạng thái hồ sơ"
+                value={filterDraft?.status ?? statusFilter}
+                onChange={(e) =>
+                  setFilterDraft({ ...filterDraft, status: e.target.value })
+                }
+                options={[
+                  { value: "all", label: "Tất cả" },
+                  { value: "pending", label: "Chờ tiếp nhận" },
+                  { value: "in_progress", label: "Đang phụ trách" },
+                  { value: "completed", label: "Hoàn thành" },
+                  { value: "draft", label: "Bản nháp" },
+                  { value: "cancelled", label: "Đã hủy" },
+                ]}
               />
-            </div>
-          </div>
+              <Select
+                label="Giới tính"
+                value={filterDraft?.gender ?? genderFilter}
+                onChange={(e) =>
+                  setFilterDraft({ ...filterDraft, gender: e.target.value })
+                }
+                options={[
+                  { value: "all", label: "Tất cả" },
+                  { value: "female", label: "Nữ" },
+                  { value: "male", label: "Nam" },
+                ]}
+              />
+              <Select
+                label="Thể mày đay"
+                value={filterDraft?.type ?? typeFilter}
+                onChange={(e) =>
+                  setFilterDraft({ ...filterDraft, type: e.target.value })
+                }
+                options={CLINICAL_TYPE_FILTER_OPTIONS}
+              />
+              <Select
+                label="Chẩn đoán sơ bộ"
+                value={filterDraft?.diagnosis ?? diagnosisFilter}
+                onChange={(e) =>
+                  setFilterDraft({ ...filterDraft, diagnosis: e.target.value })
+                }
+                options={[
+                  { value: "all", label: "Tất cả" },
+                  { value: "has", label: "Đã có chẩn đoán" },
+                  { value: "empty", label: "Chưa có chẩn đoán" },
+                ]}
+              />
+            </FilterPanel>
+            {activeFilterCount > 0 && (
+              <Button
+                variant="ghost"
+                onClick={() =>
+                  change({ status: "", gender: "", type: "", diagnosis: "" })
+                }
+              >
+                Xóa bộ lọc
+              </Button>
+            )}
+          </TableHeader>
 
           {/* Bảng danh sách */}
           {loading ? (
-            <div className="base-card p-8 text-center text-xs text-gray-500 rounded-lg">
-              Đang tải danh sách bệnh án...
-            </div>
+            <TableSkeleton rows={5} cols={7} />
           ) : filteredRecords.length === 0 ? (
-            <div className="base-card p-12 text-center rounded-lg">
-              <span className="isax icon-document-text text-3xl text-gray-400 block mb-2"></span>
-              <p className="text-xs font-bold text-gray-700">Không tìm thấy hồ sơ bệnh án phù hợp</p>
+            <div className="ds-card p-6">
+              <EmptyState
+                icon="document-text"
+                title="Không tìm thấy hồ sơ bệnh án phù hợp"
+                description="Thử thay đổi bộ lọc trạng thái hoặc xóa từ khóa tìm kiếm."
+              />
             </div>
           ) : (
-            <div className="base-card rounded-lg overflow-hidden">
+            <div>
               <div className="overflow-x-auto base-table-container">
-                <table className="base-table w-full">
+                <table className="base-table w-full min-w-[1040px]">
                   <thead>
                     <tr>
-                      <th className="hidden md:table-cell whitespace-nowrap">Mã hồ sơ</th>
+                      <th className="whitespace-nowrap">Mã hồ sơ</th>
                       <th className="whitespace-nowrap">Bệnh nhân</th>
-                      <th className="hidden lg:table-cell whitespace-nowrap">Số điện thoại</th>
-                      <th className="hidden xl:table-cell whitespace-nowrap">Giới tính</th>
-                      <th className="hidden xl:table-cell whitespace-nowrap">Chẩn đoán sơ bộ</th>
-                      <th className="hidden md:table-cell whitespace-nowrap">Thể mày đay</th>
+                      <th className="whitespace-nowrap">Số điện thoại</th>
+                      <th className="whitespace-nowrap">Giới tính</th>
+                      <th className="whitespace-nowrap">Chẩn đoán sơ bộ</th>
+                      <th className="whitespace-nowrap">Thể mày đay</th>
                       <th className="whitespace-nowrap">Trạng thái</th>
-                      <th className="text-right whitespace-nowrap sticky-action-col">Thao tác</th>
+                      <th className="text-right w-[68px] whitespace-nowrap sticky-action-col"><span className="sr-only">Thao tác</span></th>
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredRecords.map((r) => (
-                      <tr key={r.medical_record_id}>
-                        <td className="hidden md:table-cell font-mono font-bold text-xs text-[var(--base-brand-navy)] whitespace-nowrap">
-                          {r.record_code}
+                    {paginatedRecords.map((r) => {
+                      const cMeta = getClinicalTypeMeta(r.clinical_type || r.loai_benh_an);
+                      const sMeta = getMedicalRecordStatusMeta(r.status, { doctor: true });
+                      return (
+                        <tr
+                          key={r.medical_record_id}
+                          onClick={() => handleSelectRecord(r.medical_record_id)}
+                          className="hover:bg-[#F5F8FD] cursor-pointer ds-transition"
+                        >
+                          <td data-field="Mã hồ sơ" className="base-mono font-semibold text-sm text-[var(--dm-accent)] whitespace-nowrap">
+                            <button className="font-semibold underline underline-offset-4 cursor-pointer min-h-11 inline-flex items-center" type="button"
+                              aria-label={`Mở ${r.record_code}`}
+                              onClick={event => { event.stopPropagation(); handleSelectRecord(r.medical_record_id); }}>
+                              {r.record_code}
+                            </button>
+                          </td>
+                          <td data-field="Bệnh nhân" className="font-semibold text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                            <TruncatedText text={r.patient_name} maxWidthClass="max-w-[180px]" />
+                          </td>
+                          <td data-field="Số điện thoại" className="text-sm text-[var(--v2-ink)] base-mono whitespace-nowrap">
+                            {r.phone || "—"}
+                          </td>
+                          <td data-field="Giới tính" className="text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                            {["female", "nu", "nữ"].includes(String(r.raw_gender || r.gender || "").toLowerCase()) ? "Nữ" : ["male", "nam"].includes(String(r.raw_gender || r.gender || "").toLowerCase()) ? "Nam" : "—"}
+                          </td>
+                          <td data-field="Chẩn đoán sơ bộ" className="text-sm text-[var(--v2-ink)] whitespace-nowrap">
+                            <TruncatedText
+                              text={r.diagnosis || "Chưa có chẩn đoán sơ bộ"}
+                              maxWidthClass="max-w-[220px]"
+                            />
+                          </td>
+                          <td data-field="Thể mày đay" className="whitespace-nowrap">
+                            <StatusBadge variant={cMeta.variant} label={cMeta.label} />
+                          </td>
+                          <td data-field="Trạng thái" className="whitespace-nowrap">
+                            <StatusBadge variant={sMeta.variant} label={sMeta.label} dot />
+                          </td>
+                          <td data-field="Thao tác" className="text-right whitespace-nowrap sticky-action-col">
+                            <TableActionMenu
+                              title={`Thao tác hồ sơ ${r.record_code}`}
+                              items={[
+                                {
+                                  label: "Xét nghiệm",
+                                  icon: "clipboard-text",
+                                  onClick: () => handleSelectRecord(r.medical_record_id),
+                                },
+                                {
+                                  label: "Khám và đơn thuốc",
+                                  icon: "health",
+                                  onClick: () =>
+                                    navigate(withSource(`/doctor/prescriptions?recordId=${r.medical_record_id}`)),
+                                },
+                                {
+                                  label: "Đối chiếu ảnh tổn thương",
+                                  icon: "camera",
+                                  onClick: () =>
+                                    navigate(withSource(`/doctor/lesions?recordId=${r.medical_record_id}`)),
+                                },
+                              ]}
+                            />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                totalItems={filteredRecords.length}
+                pageSize={pageSize}
+                currentPage={currentPage}
+                onPageChange={setCurrentPage}
+                onPageSizeChange={setPageSize}
+              />
+            </div>
+          )}
+          </div>
+        </div>
+      ) : (
+        /* 2. KHI ĐÃ CHỌN BỆNH NHÂN: HIỂN THỊ CHI TIẾT XÉT NGHIỆM */
+        <div className="mr-detail v2-record-detail clinical-view">
+          <RecordTabs record={currentRecord} dirty={Boolean(selectedTests.length || labNotes.trim() || priority !== "routine")} />
+          <DiagnosisCard diagnosis={currentRecord.diagnosis} />
+
+          {order && (
+            <p role="status" className="ds-card p-4">
+              Đã gửi chỉ định xét nghiệm.
+              {order.items?.length > 0 && ` ${order.items.map(item => item.test_name).join(", ")}.`}
+            </p>
+          )}
+          {/* Tab 1: Kết Quả Xét Nghiệm */}
+          {labError && <button role="alert" onClick={() => loadLabResults(selectedRecordId)}>{labError} Thử lại</button>}
+          {activeTab === "results" && !labError && (
+            <div className="space-y-4">
+              <div className="mr-row">
+                <h2 className="text-sm font-bold text-gray-900">Kết quả xét nghiệm</h2>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("create")}
+                    className="base-btn base-btn-primary base-btn-sm text-xs cursor-pointer"
+                  >
+                    <Plus size={17} aria-hidden="true" />
+                    <span>Tạo chỉ định</span>
+                  </button>
+                )}
+              </div>
+
+          {loading ? (
+            <TableSkeleton rows={4} cols={7} />
+          ) : displayResults.length === 0 ? (
+            <div className="ds-card p-6">
+              <EmptyState
+                icon="clipboard-text"
+                title="Chưa có kết quả xét nghiệm"
+                description="Các chỉ định đang chờ kết quả chưa xuất hiện trong danh sách này."
+              />
+            </div>
+          ) : (
+            <div className="ds-card overflow-hidden">
+              <div className="overflow-x-auto base-table-container">
+                <table className="base-table clinical-results w-full min-w-[960px]">
+                  <thead>
+                    <tr>
+                      <th className="whitespace-nowrap">Mã phiếu</th>
+                      <th className="whitespace-nowrap">Tên xét nghiệm</th>
+                      <th className="whitespace-nowrap">Kết quả</th>
+                      <th className="whitespace-nowrap">Trị số tham chiếu</th>
+                      <th className="whitespace-nowrap">Đánh giá</th>
+                      <th className="whitespace-nowrap">Trạng thái</th>
+                      <th className="whitespace-nowrap">Thời gian</th>
+                      <th className="text-right w-[68px] whitespace-nowrap sticky-action-col"><span className="sr-only">Thao tác</span></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {displayResults.map((item) => (
+                      <tr key={item.key}>
+                        <td data-field="Mã phiếu" className="whitespace-nowrap">
+                          <span className="base-mono text-sm text-[var(--dm-accent)] font-semibold">LAB-#{item.labId}</span>
                         </td>
-                        <td className="font-bold text-xs text-gray-900 whitespace-nowrap">
-                          <div>{r.patient_name}</div>
-                          <div className="md:hidden font-mono text-[11px] font-medium text-slate-500">{r.record_code}</div>
-                        </td>
-                        <td className="hidden lg:table-cell text-xs text-gray-600 font-mono whitespace-nowrap">
-                          {r.phone || "—"}
-                        </td>
-                        <td className="hidden xl:table-cell text-xs text-gray-700 whitespace-nowrap">
-                          {["female", "nu", "nữ"].includes(String(r.raw_gender || r.gender || "").toLowerCase()) ? "Nữ" : "Nam"}
-                        </td>
-                        <td className="hidden xl:table-cell text-xs text-gray-700 max-w-xs truncate">
-                          {r.diagnosis || "Chưa có chẩn đoán sơ bộ"}
-                        </td>
-                        <td className="hidden md:table-cell whitespace-nowrap">
-                          <span
-                            className={`base-tag text-xs font-bold ${
-                              r.clinical_type === "chronic" || r.loai_benh_an === "MAN"
-                                ? "base-tag-info"
-                                : "base-tag-warning"
-                            }`}
-                          >
-                            {r.clinical_type === "chronic" || r.loai_benh_an === "MAN"
-                              ? "Mạn tính"
-                              : "Cấp tính"}
-                          </span>
-                        </td>
-                        <td className="whitespace-nowrap">
-                          <StatusBadge
-                            variant={
-                              r.status === "completed"
-                                ? "completed"
-                                : r.status === "in_progress"
-                                ? "in_progress"
-                                : "pending"
-                            }
-                            label={
-                              r.status === "completed"
-                                ? "Đã khám"
-                                : r.status === "in_progress"
-                                ? "Đang khám"
-                                : "Chờ khám"
-                            }
-                            dot
+                        <td data-field="Tên xét nghiệm" className="whitespace-nowrap font-semibold text-[var(--v2-ink)] text-sm">
+                          <TruncatedText
+                            text={item.test_name}
+                            maxWidthClass="max-w-[240px]"
+                            className="clinical-test"
                           />
                         </td>
-                        <td className="text-right sticky-action-col">
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            tableAction
-                            leadingIcon="flask"
-                            onClick={() => handleSelectRecord(r.medical_record_id)}
+                        <td data-field="Kết quả" className="whitespace-nowrap">
+                          <span className="base-mono font-bold text-sm text-[var(--v2-ink)]">
+                            {item.result_value}
+                          </span>
+                          {item.unit && <span className="text-xs text-[var(--v2-muted)] ml-1">{item.unit}</span>}
+                        </td>
+                        <td data-field="Trị số tham chiếu" className="text-sm text-[var(--v2-muted)] base-mono whitespace-nowrap">
+                          <TruncatedText
+                            text={item.reference_range}
+                            maxWidthClass="max-w-[160px]"
+                          />
+                        </td>
+                        <td data-field="Đánh giá" className="whitespace-nowrap">
+                          <span
+                            className={`base-tag font-bold text-xs ${
+                              item.evaluation === "Tăng cao" || item.evaluation === "Bất thường"
+                                ? "base-tag-negative"
+                                : item.evaluation === "Tăng nhẹ"
+                                ? "base-tag-warning"
+                                : item.evaluation === "Bình thường"
+                                ? "base-tag-positive"
+                                : "base-tag-info"
+                            }`}
                           >
-                            Chỉ Định &amp; Xem KQ
-                          </Button>
+                            {item.evaluation}
+                          </span>
+                        </td>
+                        <td data-field="Trạng thái" className="whitespace-nowrap">
+                          {item.status === "completed" ? (
+                            <StatusBadge variant="completed" label="Đã có kết quả" dot />
+                          ) : (
+                            <StatusBadge variant="pending" label="Chờ nhập trị số" dot />
+                          )}
+                        </td>
+                        <td data-field="Thời gian" className="text-sm text-[var(--v2-muted)] base-mono whitespace-nowrap">{item.completed_at}</td>
+                        <td data-field="Thao tác" className="text-right whitespace-nowrap sticky-action-col">
+                          {canEdit ? (
+                            <button
+                              type="button"
+                              onClick={() => openQuantModal(item.raw)}
+                              title="Nhập kết quả xét nghiệm"
+                              aria-label={`Nhập kết quả xét nghiệm ${item.test_name}`}
+                              className="base-btn base-btn-secondary base-btn-sm base-btn-icon-only cursor-pointer"
+                            >
+                              <Pencil size={17} aria-hidden="true" />
+                            </button>
+                          ) : (
+                            <span
+                              title="Hồ sơ đã khóa chỉnh sửa"
+                              aria-label="Hồ sơ đã khóa chỉnh sửa"
+                              className="inline-flex items-center justify-center w-8 h-8 text-slate-600"
+                            >
+                              <LockKeyhole size={17} aria-hidden="true" />
+                            </span>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -463,196 +876,32 @@ export default function DoctorLabRequests() {
             </div>
           )}
         </div>
-      ) : (
-        /* 2. KHI ĐÃ CHỌN BỆNH NHÂN: HIỂN THỊ CHI TIẾT XÉT NGHIỆM */
-        <div className="space-y-6">
-          <div className="base-hero">
-            <div className="base-hero-content">
-              <div>
-                <h1 className="base-hero-title">Xét Nghiệm: {currentRecord.patient_name}</h1>
-              </div>
-              <div className="base-hero-actions">
-                <Link
-                  to={`/doctor/prescriptions?recordId=${currentRecord.medical_record_id}`}
-                  className="base-btn-hero-primary"
-                >
-                  <span className="isax icon-health text-sm"></span>
-                  <span>Khám &amp; Kê đơn</span>
-                </Link>
-                <button
-                  type="button"
-                  onClick={handleBackToList}
-                  className="base-btn-hero-primary cursor-pointer flex items-center gap-1.5"
-                >
-                  <span className="isax icon-arrow-left-2 text-sm"></span>
-                  <span>Danh Sách Xét Nghiệm</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Thẻ bệnh nhân */}
-          <div className="base-card p-4 rounded-lg">
-            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 bg-[var(--base-brand-navy)] text-white font-bold flex items-center justify-center rounded-full text-sm">
-                  {(currentRecord.patient_name || "B")[0]}
-                </div>
-                <div>
-                  <div className="flex items-center gap-2">
-                    <strong className="text-sm text-gray-900">{currentRecord.patient_name}</strong>
-                    <span className="base-tag base-tag-info font-mono text-xs font-bold">
-                      {currentRecord.record_code}
-                    </span>
-                  </div>
-                  <p className="text-xs text-gray-500 font-mono">
-                    SĐT: {currentRecord.phone || "—"} • BHYT: {currentRecord.bhyt || "DN4010123456789"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-4 text-xs text-gray-600">
-                <span>
-                  Chẩn đoán: <strong className="text-gray-900">{currentRecord.diagnosis || "Đang đánh giá"}</strong>
-                </span>
-                <span>•</span>
-                <span>
-                  Phân loại:{" "}
-                  <strong className="text-[var(--base-brand-blue)]">
-                    {currentRecord.clinical_type === "chronic" ? "Mạn tính" : "Cấp tính"}
-                  </strong>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* 3. Line Tab Navigation */}
-          <TabBar
-            tabs={[
-              { id: "results", label: "Kết Quả Xét Nghiệm", icon: "document-text", badge: displayResults.length },
-              { id: "create", label: "Tạo Chỉ Định Mới", icon: "add-circle", disabled: currentRecord?.status === "completed" },
-            ]}
-            activeTab={activeTab}
-            onChange={setActiveTab}
-            variant="underline"
-          />
-
-          {/* Tab 1: Kết Quả Xét Nghiệm */}
-          {activeTab === "results" && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-gray-900">Bảng Kết Quả Cận Lâm Sàng &amp; Miễn Dịch</h2>
-                {currentRecord?.status !== "completed" && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("create")}
-                    className="base-btn base-btn-primary base-btn-sm text-xs cursor-pointer"
-                  >
-                    <span className="isax icon-add text-sm"></span>
-                    <span>Chỉ định thêm</span>
-                  </button>
-                )}
-              </div>
-
-          {loading ? (
-            <div className="base-card p-10 text-center text-xs text-gray-400 rounded-lg">Đang tải dữ liệu cận lâm sàng...</div>
-          ) : displayResults.length === 0 ? (
-            <div className="base-card p-12 text-center rounded-lg">
-              <span className="isax icon-flask text-4xl text-gray-300 block mb-2"></span>
-              <p className="text-sm font-bold text-gray-600">Chưa có chỉ định xét nghiệm nào cho ca bệnh này</p>
-              <p className="text-xs text-gray-400 mt-1">
-                Bấm nút &quot;Tạo Chỉ Định Mới&quot; để chỉ định xét nghiệm IgE, CTM, test da vẽ nổi.
-              </p>
-            </div>
-          ) : (
-            <div className="base-table-container rounded-lg">
-              <table className="base-table min-w-[880px]">
-                <thead>
-                  <tr>
-                    <th className="whitespace-nowrap">Mã Phiếu</th>
-                    <th className="whitespace-nowrap">Tên Xét Nghiệm</th>
-                    <th className="whitespace-nowrap">Kết Quả Đo Được</th>
-                    <th className="whitespace-nowrap">Trị Số Tham Chiếu</th>
-                    <th className="whitespace-nowrap">Đánh Giá</th>
-                    <th className="whitespace-nowrap">Trạng Thái</th>
-                    <th className="whitespace-nowrap">Thời Gian</th>
-                    <th className="text-right whitespace-nowrap">Thao Tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {displayResults.map((item) => (
-                    <tr key={item.key}>
-                      <td className="whitespace-nowrap">
-                        <span className="font-mono text-xs text-[var(--base-brand-navy)] font-bold">LAB-#{item.labId}</span>
-                      </td>
-                      <td className="whitespace-nowrap font-bold text-gray-900 text-xs">
-                        {item.test_name}
-                      </td>
-                      <td>
-                        <span className="font-mono font-extrabold text-xs text-[var(--base-brand-navy)]">
-                          {item.result_value}
-                        </span>
-                        {item.unit && <span className="text-xs text-gray-500 ml-1">{item.unit}</span>}
-                      </td>
-                      <td className="text-xs text-gray-600 font-mono">{item.reference_range}</td>
-                      <td>
-                        <span
-                          className={`base-tag font-bold text-xs ${
-                            item.evaluation === "Tăng cao" || item.evaluation === "Bất thường"
-                              ? "base-tag-negative"
-                              : item.evaluation === "Tăng nhẹ"
-                              ? "base-tag-warning"
-                              : item.evaluation === "Bình thường"
-                              ? "base-tag-positive"
-                              : "base-tag-info"
-                          }`}
-                        >
-                          {item.evaluation}
-                        </span>
-                      </td>
-                      <td>
-                        {item.status === "completed" ? (
-                          <StatusBadge variant="completed" label="Đã có kết quả" dot />
-                        ) : (
-                          <StatusBadge variant="pending" label="Chờ nhập trị số" dot />
-                        )}
-                      </td>
-                      <td className="text-xs text-gray-600">{item.completed_at}</td>
-                      <td className="text-right">
-                        {currentRecord?.status !== "completed" && (
-                          <button
-                            type="button"
-                            onClick={() => openQuantModal(item.raw)}
-                            className="base-btn base-btn-secondary base-btn-sm text-xs cursor-pointer"
-                          >
-                            Nhập trị số
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
       )}
 
       {/* Tab 2: Tạo Chỉ Định Mới */}
-      {activeTab === "create" && currentRecord && (
-        <form onSubmit={handleCreateLabRequest} className="base-card p-6 space-y-6 rounded-lg">
+      {activeTab === "create" && canEdit && currentRecord && (
+        <form onSubmit={handleCreateLabRequest} className="ds-card p-6 space-y-6">
           <div className="pb-4 border-b border-[var(--base-border-opaque)] flex items-center justify-between flex-wrap gap-3">
-            <div>
-              <h2 className="text-base font-bold text-gray-900">Phiếu Chỉ Định Cận Lâm Sàng &amp; Thử Nghiệm</h2>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Chọn danh mục xét nghiệm cần thực hiện cho {currentRecord.patient_name}
-              </p>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h2 className="text-base font-bold text-gray-900">Chỉ định xét nghiệm</h2>
+              <span className="base-tag base-tag-info base-mono text-xs font-bold">
+                {selectedTests.length} đã chọn
+              </span>
+              {selectedTests.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedTests([])}
+                  className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                >
+                  Bỏ chọn
+                </button>
+              )}
             </div>
-            <div className="flex items-center gap-2">
-              <label className="text-xs font-bold text-gray-700">Mức độ ưu tiên:</label>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-gray-700">Mức độ ưu tiên</span>
               <button
                 type="button"
-                onClick={() => setPriority("routine")}
+                aria-pressed={priority === "routine"} onClick={() => setPriority("routine")}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-bold border cursor-pointer transition ${
                   priority === "routine"
                     ? "bg-[var(--base-brand-navy)] text-white border-[var(--base-brand-navy)]"
@@ -663,7 +912,7 @@ export default function DoctorLabRequests() {
               </button>
               <button
                 type="button"
-                onClick={() => setPriority("urgent")}
+                aria-pressed={priority === "urgent"} onClick={() => setPriority("urgent")}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-bold border cursor-pointer transition ${
                   priority === "urgent"
                     ? "bg-rose-600 text-white border-rose-600"
@@ -679,72 +928,71 @@ export default function DoctorLabRequests() {
             {LAB_CATALOG.map((test) => {
               const isSelected = selectedTests.includes(test.code);
               return (
-                <div
+                <label
                   key={test.code}
-                  onClick={() => handleToggleTest(test.code)}
-                  className={`p-4 border rounded-lg cursor-pointer transition-all ${
+                  className={`block p-4 border rounded-lg cursor-pointer transition-all ${
                     isSelected
-                      ? "border-[var(--base-brand-blue)] bg-blue-50/60"
+                      ? "border-[var(--base-brand-blue)] bg-[var(--dm-soft)]"
                       : "border-[var(--base-border-opaque)] hover:bg-gray-50"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-start gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex flex-[1_1_220px] items-start gap-3">
                       <input
                         type="checkbox"
                         checked={isSelected}
-                        onChange={() => {}}
-                        className="mt-1 h-4 w-4 rounded text-[var(--base-brand-blue)]"
+                        onChange={() => handleToggleTest(test.code)}
+                        className="mt-1 h-4 w-4 shrink-0 rounded text-[var(--base-brand-blue)] cursor-pointer"
                       />
                       <div>
                         <div className="text-xs font-bold text-gray-900 leading-snug">{test.name}</div>
-                        <span className="base-tag text-xs font-mono mt-1 bg-gray-100 text-gray-600">
+                        <span className="base-tag text-xs base-mono mt-1 bg-gray-100 text-gray-600">
                           {test.category}
                         </span>
                         <p className="text-xs text-gray-500 mt-1.5 leading-relaxed">{test.indication}</p>
                       </div>
                     </div>
-                    <span className="text-xs font-mono text-gray-400 shrink-0 flex items-center gap-1">
-                      <span className="isax icon-clock text-xs"></span>
+                    <span className="text-xs base-mono text-slate-500 shrink-0 flex items-center gap-1">
+                      <Clock size={17} aria-hidden="true" />
                       {test.turnaround}
                     </span>
                   </div>
-                </div>
+                </label>
               );
             })}
           </div>
 
           <div>
-            <label className="text-xs font-bold text-gray-700 block mb-1">
+            <label htmlFor="lab-notes" className="text-xs font-bold text-gray-700 block mb-1">
               Ghi chú lâm sàng cho phòng xét nghiệm
             </label>
-            <textarea
+            <textarea id="lab-notes"
               rows={3}
               value={labNotes}
               onChange={(e) => setLabNotes(e.target.value)}
               placeholder="Ví dụ: Bệnh nhân có tiền sử phù mạch mi mắt, sẩn ngứa bùng phát tái diễn..."
-              className="base-textarea w-full text-xs p-3 rounded-lg border border-[var(--base-border-opaque)] bg-white"
+              className="base-textarea w-full text-sm p-3 border border-[var(--base-border-opaque)] bg-white"
             />
           </div>
 
-          <div className="flex items-center justify-between pt-4 border-t border-[var(--base-border-opaque)]">
+          <div className="flex flex-wrap gap-3 items-center justify-between pt-4 border-t border-[var(--base-border-opaque)]">
             <span className="text-xs text-gray-500">
               Đã chọn: <strong className="text-gray-900">{selectedTests.length}</strong> xét nghiệm
             </span>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
                 onClick={() => setActiveTab("results")}
                 className="base-btn base-btn-secondary base-btn-compact text-xs cursor-pointer"
               >
-                Hủy bỏ
+                Xem kết quả
               </button>
               <button
-                type="submit"
+                type="submit" disabled={ordering || !selectedTests.length}
                 className="base-btn base-btn-primary base-btn-compact text-xs cursor-pointer flex items-center gap-2 font-bold"
               >
-                <span className="isax icon-tick-circle text-base"></span>
-                <span>Phát Phiếu Chỉ Định</span>
+                <CircleCheck size={17} aria-hidden="true" />
+                <span>Gửi chỉ định</span>
               </button>
             </div>
           </div>
@@ -754,91 +1002,129 @@ export default function DoctorLabRequests() {
       )}
 
       {/* Modal cập nhật trị số định lượng */}
-      {editingLab && (
-        <div className="base-modal-backdrop">
-          <div className="base-modal-dialog max-w-md w-full rounded-lg">
-            <div className="base-modal-header">
-              <h3 className="base-modal-title">Cập Nhật Trị Số Xét Nghiệm (LAB-#{editingLab.ma_ket_qua_can_lam_sang})</h3>
-              <button onClick={() => setEditingLab(null)} className="base-modal-close">
-                <span className="isax icon-close-circle text-lg"></span>
-              </button>
+      <Modal
+        open={Boolean(editingLab)}
+        onClose={() => setEditingLab(null)}
+        title={`Cập nhật kết quả xét nghiệm (LAB-#${editingLab?.ma_ket_qua_can_lam_sang || ""})`}
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" size="sm" onClick={() => setEditingLab(null)}>
+              Hủy
+            </Button>
+            <Button variant="primary" size="sm" type="submit" form="doctor-quant-lab-form">
+              Lưu kết quả
+            </Button>
+          </>
+        }
+      >
+        <form id="doctor-quant-lab-form" onSubmit={handleSaveQuant} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="lab-ige" className="text-xs font-bold text-gray-700 block mb-1">
+                IgE toàn phần (IU/mL)
+              </label>
+              <input
+                id="lab-ige"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={quantForm.ige_toan_phan}
+                onChange={(e) => setQuantForm({ ...quantForm, ige_toan_phan: e.target.value })}
+                placeholder="VD: 348.5"
+                className="base-input text-sm base-mono"
+              />
             </div>
-            <form onSubmit={handleSaveQuant}>
-              <div className="base-modal-body space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1">IgE toàn phần (IU/mL)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={quantForm.ige_toan_phan}
-                      onChange={(e) => setQuantForm({ ...quantForm, ige_toan_phan: e.target.value })}
-                      placeholder="VD: 348.5"
-                      className="base-input text-xs font-mono rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1">WBC (G/L)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={quantForm.wbc}
-                      onChange={(e) => setQuantForm({ ...quantForm, wbc: e.target.value })}
-                      placeholder="VD: 8.4"
-                      className="base-input text-xs font-mono rounded-lg"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-bold text-gray-700 block mb-1">hs-CRP (mg/L)</label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={quantForm.crp}
-                      onChange={(e) => setQuantForm({ ...quantForm, crp: e.target.value })}
-                      placeholder="VD: 3.2"
-                      className="base-input text-xs font-mono rounded-lg"
-                    />
-                  </div>
-                  {currentRecord?.clinical_type === "chronic" && (
-                    <div>
-                      <label className="text-xs font-bold text-gray-700 block mb-1">Anti-TPO (IU/mL)</label>
-                      <input
-                        type="number"
-                        step="0.1"
-                        value={quantForm.anti_tpo}
-                        onChange={(e) => setQuantForm({ ...quantForm, anti_tpo: e.target.value })}
-                        placeholder="VD: 38.5"
-                        className="base-input text-xs font-mono rounded-lg"
-                      />
-                    </div>
-                  )}
-                </div>
-                <div>
-                  <label className="text-xs font-bold text-gray-700 block mb-1">Nhận định cận lâm sàng</label>
-                  <textarea
-                    rows={2}
-                    value={quantForm.can_lam_sang_khac_ghi_chu}
-                    onChange={(e) => setQuantForm({ ...quantForm, can_lam_sang_khac_ghi_chu: e.target.value })}
-                    className="base-textarea text-xs rounded-lg"
-                  />
-                </div>
-              </div>
-              <div className="base-modal-footer">
-                <button
-                  type="button"
-                  onClick={() => setEditingLab(null)}
-                  className="base-btn base-btn-secondary base-btn-compact"
-                >
-                  Hủy
-                </button>
-                <button type="submit" className="base-btn base-btn-primary base-btn-compact font-bold">
-                  Lưu Kết Quả
-                </button>
-              </div>
-            </form>
+            <div>
+              <label htmlFor="lab-wbc" className="text-xs font-bold text-gray-700 block mb-1">
+                WBC (G/L)
+              </label>
+              <input
+                id="lab-wbc"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={quantForm.wbc}
+                onChange={(e) => setQuantForm({ ...quantForm, wbc: e.target.value })}
+                placeholder="VD: 8.4"
+                className="base-input text-sm base-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor="lab-eo" className="text-xs font-bold text-gray-700 block mb-1">
+                Bạch cầu ái toan — EO (G/L)
+              </label>
+              <input
+                id="lab-eo"
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                value={quantForm.eo}
+                onChange={(e) => setQuantForm({ ...quantForm, eo: e.target.value })}
+                placeholder="VD: 0.35"
+                className="base-input text-sm base-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor="lab-crp" className="text-xs font-bold text-gray-700 block mb-1">
+                hs-CRP (mg/L)
+              </label>
+              <input
+                id="lab-crp"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={quantForm.crp}
+                onChange={(e) => setQuantForm({ ...quantForm, crp: e.target.value })}
+                placeholder="VD: 3.2"
+                className="base-input text-sm base-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor="lab-tpo" className="text-xs font-bold text-gray-700 block mb-1">
+                Anti-TPO (IU/mL)
+              </label>
+              <input
+                id="lab-tpo"
+                type="number"
+                inputMode="decimal"
+                step="0.1"
+                value={quantForm.anti_tpo}
+                onChange={(e) => setQuantForm({ ...quantForm, anti_tpo: e.target.value })}
+                placeholder="VD: 38.5"
+                className="base-input text-sm base-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor="lab-tsh" className="text-xs font-bold text-gray-700 block mb-1">
+                TSH tuyến giáp (mIU/L)
+              </label>
+              <input
+                id="lab-tsh"
+                type="number"
+                inputMode="decimal"
+                step="0.01"
+                value={quantForm.tsh}
+                onChange={(e) => setQuantForm({ ...quantForm, tsh: e.target.value })}
+                placeholder="VD: 2.15"
+                className="base-input text-sm base-mono"
+              />
+            </div>
           </div>
-        </div>
-      )}
+          <div>
+            <label htmlFor="lab-note" className="text-xs font-bold text-gray-700 block mb-1">
+              Nhận định cận lâm sàng
+            </label>
+            <textarea
+              id="lab-note"
+              rows={2}
+              value={quantForm.can_lam_sang_khac_ghi_chu}
+              onChange={(e) => setQuantForm({ ...quantForm, can_lam_sang_khac_ghi_chu: e.target.value })}
+              className="base-textarea text-sm"
+            />
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

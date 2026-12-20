@@ -1,494 +1,529 @@
-import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
-import apiClient from "../../services/apiClient";
+import {
+  ArrowRight,
+  CalendarDays,
+  Camera,
+  ChevronRight,
+  FolderHeart,
+  NotebookPen,
+  Plus,
+  Stethoscope,
+  Pill,
+  FlaskConical,
+  Activity,
+  TriangleAlert,
+} from "lucide-react";
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+} from "recharts";
+import { homeRecord, diaryAvailable } from "./patientNavigation";
+import { patientWeek } from "./patientWeek";
+import { useResource } from "../../hooks/useList";
+import LoadState from "../../components/common/LoadState";
+import { withSource } from "../../utils/navigation";
+import {
+  authService,
+  getStoredUser,
+  medicalRecordService,
+  patientTrackingService,
+} from "../../services";
 import { getUas7Band, getDailyUasBand } from "../../utils/uas7";
-import { StatusBadge } from "../../components/ui";
+import {
+  StatusBadge,
+  getLabStatusMeta,
+  getClinicalTypeMeta,
+  getMedicalRecordStatusMeta,
+} from "../../ds2/index";
+import "../../ds2/Home.css";
 
-export default function PatientDashboard() {
-  const storedUser = (() => {
-    try {
-      return JSON.parse(localStorage.getItem("user") || "{}");
-    } catch {
-      return {};
-    }
-  })();
+const shortDate = (date) => date.slice(8) + "/" + date.slice(5, 7);
 
-  const [fullName, setFullName] = useState(storedUser.full_name || "Nguyễn Thị Mai");
-  const [records, setRecords] = useState([]);
-  const [scores, setScores] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function loadDashboard() {
-      try {
-        const profRes = await apiClient
-          .get("/profile", { silent: true })
-          .catch(() => ({ data: {} }));
-        const prof = profRes.data || {};
-        const uid = prof.user_id || storedUser.user_id;
-        if (!cancelled && prof.full_name) {
-          setFullName(prof.full_name);
-        }
-
-        if (uid) {
-          const [histRes, uasRes] = await Promise.all([
-            apiClient
-              .get(`/medical_records/patients/${uid}/history`, { silent: true })
-              .catch(() => ({ data: [] })),
-            apiClient
-              .get(`/uas7-scores/patient/${uid}`, { silent: true })
-              .catch(() => ({ data: [] })),
-          ]);
-
-          if (cancelled) return;
-
-          const recList = Array.isArray(histRes.data)
-            ? histRes.data
-            : Array.isArray(histRes.data?.items)
-            ? histRes.data.items
-            : [];
-          setRecords(recList);
-
-          const rawScores = Array.isArray(uasRes.data)
-            ? uasRes.data
-            : Array.isArray(uasRes.data?.items)
-            ? uasRes.data.items
-            : [];
-          const normalized = rawScores
-            .map((s) => ({
-              score_date: String(s.score_date || "").slice(0, 10),
-              daily_score: Number(s.daily_score || 0),
-              hss7: Number(s.hss7 || 0),
-              iss7: Number(s.iss7 || 0),
-            }))
-            .sort((a, b) => a.score_date.localeCompare(b.score_date))
-            .slice(-7);
-
-          setScores(normalized);
-        }
-      } catch {
-        // Fallback gracefully
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    loadDashboard();
-    return () => {
-      cancelled = true;
-    };
-  }, [storedUser.user_id]);
-
-  const todayScore = scores.length > 0 ? scores[scores.length - 1] : null;
-  const recentRecord = records.length > 0 ? records[0] : null;
-
-  // UAS7 calculation
-  const weeklyTotal = scores.length > 0 ? scores.reduce((sum, s) => sum + s.daily_score, 0) : 0;
-
-  // Calculate 7-day range label
-  const todayFormatted = new Date().toLocaleDateString("vi-VN", {
-    weekday: "long",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-  });
-  const todayShortDate = new Date().toLocaleDateString("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
-
-  const getWeekRange = () => {
-    const end = new Date();
-    const start = new Date();
-    start.setDate(end.getDate() - 7);
-    return `${start.getDate()}/${start.getMonth() + 1} - ${end.getDate()}/${end.getMonth() + 1}/${end.getFullYear()}`;
-  };
-
-  const getSeverity = (score) => {
-    const b = getUas7Band(score);
-    return {
-      label: b.label,
-      tagClass: `base-tag ${b.tagClass}`,
-    };
-  };
-
-  const getBarHeight = (daily) => {
-    return Math.max(15, Math.round((daily / 6) * 100));
-  };
-
-  const getRecordStatusBadge = (status) => {
-    if (status === "completed") {
-      return { label: "Đã chốt bệnh án", tagClass: "base-tag base-tag-positive" };
-    }
-    if (status === "in_progress") {
-      return { label: "Đang khám lâm sàng", tagClass: "base-tag base-tag-info" };
-    }
-    return { label: "Đang chờ khám", tagClass: "base-tag base-tag-warning" };
-  };
-
-  const currentSeverity = getSeverity(weeklyTotal);
-
+function WeekChart({ week, code }) {
+  const { days, count, total } = week;
   return (
-    <div className="space-y-5">
-      {/* 1. Header Banner */}
-      <div className="relative rounded-lg overflow-hidden flex items-center p-6 sm:p-7 border border-[var(--color-border-default)] bg-[#091F5B]">
-        {/* Background Image & Subtle Overlay */}
-        <div className="absolute inset-0 z-0">
-          <img
-            src="/images/clinic/patient-hero-banner.png"
-            alt="DrMayDay Consultation"
-            className="w-full h-full object-cover object-right opacity-30 mix-blend-luminosity"
-            onError={(e) => {
-              e.target.src = "/images/clinic/clinic-consultation-01.jpg";
-            }}
-          />
-          <div
-            className="absolute inset-0"
-            style={{
-              backgroundImage:
-                "linear-gradient(90deg, #091F5B 35%, rgba(9, 31, 91, 0.85) 70%, rgba(9, 31, 91, 0.4) 100%)",
-            }}
-          />
-        </div>
-
-        {/* Content On Top */}
-        <div className="relative z-10 flex flex-col gap-2 max-w-xl text-white">
-          <div className="space-y-0.5">
-            <p className="text-xs font-medium text-white/70 tracking-wide">
-              Cổng bệnh nhân ngoại trú • DR. MAYDAY
-            </p>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
-              {fullName}
-            </h1>
-          </div>
-          <div className="flex items-center gap-2 text-white/80 text-xs font-normal">
-            <span className="isax icon-calendar text-sm text-white/70"></span>
-            <span>{todayFormatted}</span>
-          </div>
-        </div>
+    <section className="ph-panel ph-week">
+      <div className="ph-row">
+        <h2>
+          <Activity size={20} />
+          Nhật ký 7 ngày
+        </h2>
+        <span>
+          {shortDate(days[0].date)} – {shortDate(days[6].date)}
+        </span>
       </div>
-
-      {/* 2. Thẻ "Tổng quan sức khỏe" */}
-      <div className="bg-white border border-[var(--color-border-default)] rounded-lg p-5 space-y-4">
-        {/* Card Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-[var(--color-border-default)]">
-          <h2 className="text-base font-bold text-[var(--color-primary-600)] tracking-tight">
-            Tổng quan sức khỏe
-          </h2>
-          <Link
-            to="/patient/uas7"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--color-primary-600)] hover:text-[var(--color-primary-700)] transition-colors cursor-pointer"
+      <p className="ph-week-meta">
+        <span>Điểm UAS mỗi ngày (0–6)</span>
+        {code && <span className="ph-week-code">{code}</span>}
+      </p>
+      <ol className="sr-only">
+        {days.map(({ date, score }) => (
+          <li key={date}>
+            {shortDate(date)} ·{" "}
+            {score === null
+              ? "Chưa ghi"
+              : score + " điểm, " + getDailyUasBand(score).label}
+          </li>
+        ))}
+      </ol>
+      <div className="ph-chart" aria-hidden="true">
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart
+            data={days}
+            margin={{ top: 15, left: 0, right: 25, bottom: 0 }}
           >
-            <span>Chi tiết nhật ký</span>
-            <span className="isax icon-arrow-right-1 text-xs"></span>
-          </Link>
-        </div>
-
-        {/* 3 KPI Stat Cards Grid */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-          {/* Card 1: CHỈ SỐ UAS (Hôm nay) */}
-          <div className="bg-white border border-[var(--color-border-default)] rounded-lg p-4 flex flex-col justify-between transition-colors">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-[var(--color-text-muted)]">
-                <div className="flex items-center gap-1.5">
-                  <span className="isax icon-chart-2 text-sm text-[var(--color-primary-600)]"></span>
-                  <span className="font-semibold text-gray-700 text-xs">
-                    Chỉ số UAS hôm nay
-                  </span>
-                </div>
-                <span className="text-xs text-[var(--color-text-muted)] font-mono">
-                  {todayShortDate}
-                </span>
-              </div>
-              {loading ? (
-                <div className="h-8 w-28 rounded bg-slate-200/80 animate-pulse mt-1" />
-              ) : (
-                <div className="text-2xl font-bold font-mono text-[var(--color-primary-600)] pt-0.5">
-                  {todayScore ? `${todayScore.daily_score}` : "—"} <span className="text-xs font-normal text-gray-400">/ 6 điểm</span>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 pt-3">
-              {loading ? (
-                <>
-                  <span className="h-5 w-16 rounded-full bg-slate-100 animate-pulse" />
-                  <span className="h-5 w-16 rounded-full bg-slate-100 animate-pulse" />
-                </>
-              ) : (
-                <>
-                  <span className="base-tag base-tag-info font-mono">
-                    HSS: <strong>{todayScore ? todayScore.hss7 : "—"}</strong>/3
-                  </span>
-                  <span className="base-tag base-tag-info font-mono">
-                    ISS: <strong>{todayScore ? todayScore.iss7 : "—"}</strong>/3
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Card 2: CHỈ SỐ UAS TUẦN */}
-          <div className="bg-white border border-[var(--color-border-default)] rounded-lg p-4 flex flex-col justify-between transition-colors">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs text-[var(--color-text-muted)]">
-                <div className="flex items-center gap-1.5">
-                  <span className="isax icon-chart-success text-sm text-[var(--color-primary-600)]"></span>
-                  <span className="font-semibold text-gray-700 text-xs">
-                    UAS7 tích lũy tuần
-                  </span>
-                </div>
-                <span className="text-xs text-[var(--color-text-muted)] font-mono">
-                  {getWeekRange()}
-                </span>
-              </div>
-              {loading ? (
-                <div className="h-8 w-28 rounded bg-slate-200/80 animate-pulse mt-1" />
-              ) : (
-                <div className="text-2xl font-bold font-mono text-[var(--color-primary-600)] pt-0.5">
-                  {scores.length > 0 ? weeklyTotal : "—"} <span className="text-xs font-normal text-gray-400">/ 42 điểm</span>
-                </div>
-              )}
-            </div>
-
-            <div className="pt-3">
-              {loading ? (
-                <span className="inline-block h-5 w-28 rounded-full bg-slate-100 animate-pulse" />
-              ) : (
-                <span className={scores.length > 0 ? currentSeverity.tagClass : "base-tag base-tag-neutral"}>
-                  {scores.length > 0 ? currentSeverity.label : "Chưa có dữ liệu 7 ngày"}
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Card 3: BỆNH ÁN GẦN NHẤT */}
-          <div className="bg-white border border-[var(--color-border-default)] rounded-lg p-4 flex flex-col justify-between transition-colors">
-            <div className="space-y-1.5">
-              <div className="text-xs font-semibold text-gray-700">
-                Bệnh án gần nhất
-              </div>
-              {loading ? (
-                <>
-                  <div className="h-7 w-24 rounded bg-slate-200/80 animate-pulse mt-1" />
-                  <div className="h-4 w-44 rounded bg-slate-100 animate-pulse" />
-                </>
-              ) : (
-                <>
-                  <div className="text-xl font-bold font-mono text-[var(--color-primary-600)]">
-                    {recentRecord?.record_code ||
-                      (recentRecord?.medical_record_id ? `HS-${recentRecord.medical_record_id}` : "Chưa có mã BA")}
-                  </div>
-                  <p
-                    className="text-xs text-[var(--color-text-muted)] line-clamp-2"
-                    title={
-                      recentRecord?.diagnosis ||
-                      recentRecord?.instructions ||
-                      (recentRecord ? "Hồ sơ theo dõi mày đay" : "Chưa có hồ sơ bệnh án")
-                    }
-                  >
-                    {recentRecord?.diagnosis ||
-                      recentRecord?.instructions ||
-                      (recentRecord ? "Hồ sơ theo dõi mày đay" : "Chưa có hồ sơ bệnh án")}
-                  </p>
-                </>
-              )}
-            </div>
-
-            <div className="pt-3">
-              {loading ? (
-                <span className="inline-block h-5 w-24 rounded-full bg-slate-100 animate-pulse" />
-              ) : recentRecord ? (
-                <StatusBadge
-                  variant={
-                    recentRecord.status === "completed"
-                      ? "completed"
-                      : recentRecord.status === "in_progress"
-                      ? "in_progress"
-                      : "pending"
-                  }
-                  label={getRecordStatusBadge(recentRecord.status || "pending").label}
-                  dot
-                />
-              ) : (
-                <StatusBadge variant="neutral" label="Chưa có hồ sơ" dot />
-              )}
-            </div>
-          </div>
-        </div>
+            <defs>
+              <linearGradient id="ph-water" x1="0" x2="0" y1="0" y2="1">
+                <stop stopColor="#17c2aa" stopOpacity=".36" />
+                <stop offset="1" stopColor="#17c2aa" stopOpacity=".02" />
+              </linearGradient>
+            </defs>
+            <CartesianGrid
+              vertical={false}
+              stroke="#dae7eb"
+              strokeDasharray="4 4"
+            />
+            <XAxis
+              dataKey="date"
+              interval={0}
+              tickFormatter={(v, i) => (i === 6 ? "Nay" : shortDate(v))}
+              tickLine={false}
+              axisLine={false}
+              tickMargin={10}
+            />
+            <YAxis
+              width={25}
+              domain={[0, 6]}
+              ticks={[0, 2, 4, 6]}
+              axisLine={false}
+              tickLine={false}
+            />
+            <Tooltip
+              labelFormatter={shortDate}
+              filterNull={false}
+              contentStyle={{
+                borderRadius: 10,
+                border: "none",
+                boxShadow: "0 6px 24px #21445022",
+              }}
+              formatter={(v) => [
+                v == null ? "Chưa ghi" : v + " · " + getDailyUasBand(v).label,
+                "UAS",
+              ]}
+            />
+            <Area
+              dataKey="score"
+              type="monotone"
+              stroke="#05877f"
+              strokeWidth={3}
+              dot={(props) =>
+                props.payload?.score == null ? (
+                  <g key={props.index} />
+                ) : (
+                  <circle
+                    key={props.index}
+                    cx={props.cx}
+                    cy={props.cy}
+                    r={4.5}
+                    fill="white"
+                    stroke="#05877f"
+                    strokeWidth={2.5}
+                  />
+                )
+              }
+              fill="url(#ph-water)"
+              isAnimationActive={false}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
       </div>
-
-      {/* 3. CẢNH BÁO BÁO ĐỘNG ĐỎ TRONG 30S (Unified Clinical Alert) */}
-      <div className="p-4 rounded-lg bg-white border border-[var(--color-border-default)] border-l-4 border-l-rose-600 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-start sm:items-center gap-3">
-          <div className="h-9 w-9 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
-            <span className="isax-b icon-danger text-xl"></span>
-          </div>
-          <div>
-            <div className="text-xs sm:text-sm font-bold text-gray-900">
-              Sàng lọc dấu hiệu phản vệ cấp cứu trong 30 giây
-            </div>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Nếu khó thở, sưng họng hoặc choáng ngất, kích hoạt Báo động đỏ ngay để gọi 115.
-            </p>
-          </div>
+      <div className="ph-progress">
+        <div className="ph-days" aria-hidden="true">
+          {days.map((day) => (
+            <i key={day.date} className={day.score !== null ? "done" : ""} />
+          ))}
         </div>
+        {total === null ? (
+          <span>
+            <strong>Đã ghi {count}/7 ngày.</strong> Đủ 7 ngày sẽ có điểm UAS7.
+          </span>
+        ) : (
+          <>
+            <span>
+              <strong>UAS7: {total}/42 điểm</strong>
+            </span>
+            <span className="ph-uas-band">{getUas7Band(total).label}</span>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function JournalArt() {
+  return (
+    <svg className="ph-art" viewBox="0 0 290 200" aria-hidden="true">
+      <defs>
+        <linearGradient id="ph-cover" x1="0" y1="0" x2=".7" y2="1">
+          <stop stopColor="#44d8c4" />
+          <stop offset="1" stopColor="#007c84" />
+        </linearGradient>
+        <linearGradient id="ph-pen">
+          <stop stopColor="#009892" />
+          <stop offset=".45" stopColor="#6cf1d7" />
+          <stop offset="1" stopColor="#00918a" />
+        </linearGradient>
+      </defs>
+      <circle cx="153" cy="110" r="97" fill="#fff" opacity=".42" />
+      <circle
+        cx="153"
+        cy="110"
+        r="113"
+        stroke="white"
+        fill="none"
+        opacity=".7"
+      />
+      <path
+        fill="#64c7bb"
+        d="M106 182Q39 167 23 118Q76 114 106 182M85 155Q44 118 63 70Q96 94 85 155"
+      />
+      <g transform="rotate(-12 142 104)">
+        <rect x="88" y="32" width="112" height="148" rx="13" fill="#006773" />
+        <rect x="91" y="32" width="105" height="144" rx="10" fill="white" />
+        <rect
+          x="85"
+          y="24"
+          width="112"
+          height="147"
+          rx="11"
+          fill="url(#ph-cover)"
+        />
+        <rect
+          x="96"
+          y="23"
+          width="8"
+          height="148"
+          fill="#006375"
+          opacity=".24"
+        />
+        <path
+          d="M148 111Q103 78 128 65Q139 60 148 72Q159 60 169 65Q193 78 148 111"
+          fill="white"
+        />
+        <path
+          d="M121 88h16l6-10 8 19 6-9h15"
+          fill="none"
+          stroke="#008885"
+          strokeWidth="3.5"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M124 130h47M132 141h31"
+          stroke="#fff"
+          strokeWidth="4"
+          strokeLinecap="round"
+          opacity=".8"
+        />
+      </g>
+      <g transform="rotate(31 213 110)">
+        <rect
+          x="204"
+          y="39"
+          width="18"
+          height="120"
+          rx="6"
+          fill="url(#ph-pen)"
+        />
+        <rect x="204" y="60" width="18" height="5" fill="white" />
+        <path fill="#fff1d3" d="M204 157h18l-9 22Z" />
+        <path fill="#005367" d="M210 172h6l-3 7Z" />
+      </g>
+      <path
+        d="M51 28v20M41 38h20M253 132v14M246 139h14"
+        stroke="white"
+        strokeWidth="7"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+function NextAction({ record, code, todayScore, recordLink, choose }) {
+  const diary = diaryAvailable(record);
+  const [title, action] = choose
+    ? ["Chọn hồ sơ để ghi nhật ký", "Chọn hồ sơ"]
+    : !record
+      ? ["Bạn chưa có hồ sơ khám", "Tạo hồ sơ mới"]
+      : diary
+        ? [
+            todayScore === undefined
+              ? "Nhật ký triệu chứng"
+              : todayScore === null
+                ? "Ghi triệu chứng"
+                : "Đã ghi " + todayScore + "/6 điểm UAS",
+            todayScore != null ? "Xem kết quả" : "Mở nhật ký",
+          ]
+        : {
+            pending: ["Đang chờ bác sĩ tiếp nhận", "Xem hồ sơ"],
+            draft: ["Hồ sơ chưa gửi", "Kiểm tra và gửi"],
+            completed: ["Đợt điều trị đã kết thúc", "Xem lịch sử"],
+            cancelled: ["Hồ sơ đã hủy", "Xem lịch sử"],
+          }[record.status] || ["Hồ sơ khám của bạn", "Xem hồ sơ"];
+  const Icon = diary ? NotebookPen : FolderHeart;
+  return (
+    <section className="ph-feature">
+      <div>
+        <span>
+          {code && (
+            <>
+              {code} <b>/</b>{" "}
+            </>
+          )}
+          Hôm nay
+        </span>
+        <h2>{title}</h2>
         <Link
-          to="/emergency-triage"
-          className="base-btn base-btn-danger base-btn-sm shrink-0 self-start sm:self-auto text-xs font-bold px-3.5 py-2"
+          to={
+            choose
+              ? "/patient/records"
+              : record
+                ? recordLink(diary ? "uas7" : "")
+                : "/patient/screening?mode=new"
+          }
         >
-          <span className="isax-b icon-danger text-sm"></span>
-          <span>Báo động đỏ (115)</span>
+          <Icon size={18} aria-hidden="true" />
+          {action}
+          <ArrowRight size={16} />
         </Link>
       </div>
+      <JournalArt />
+    </section>
+  );
+}
 
-      {/* 4. BIỂU ĐỒ DIỄN TIẾN ĐIỂM UAS7 7 NGÀY */}
-      <div className="bg-white border border-[var(--color-border-default)] rounded-lg p-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-[var(--color-border-default)]">
-          <h2 className="text-base font-bold text-[var(--color-primary-600)]">
-            Diễn tiến điểm UAS 7 ngày gần nhất
-          </h2>
-          <div className="flex items-center gap-3 text-xs flex-wrap text-[var(--color-text-muted)]">
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#0F766E]"></span> 0 (Sạch bệnh)
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#15803D]"></span> 1 (Kiểm soát tốt)
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#0369A1]"></span> 2 (Nhẹ)
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#B45309]"></span> 3–4 (Trung bình)
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="h-2 w-2 rounded-full bg-[#DC2626]"></span> 5–6 (Nặng)
-            </span>
-          </div>
+function RecordCard({ record, code, recordLink }) {
+  const status = getMedicalRecordStatusMeta(record.status);
+  const type = record.clinical_type || record.loai_benh_an;
+  return (
+    <section className="ph-panel ph-record">
+      <div className="ph-row">
+        <h2>Hồ sơ khám</h2>
+        <StatusBadge variant={status.variant} label={status.label} dot />
+      </div>
+      <div className="ph-code">
+        <FolderHeart size={22} aria-hidden="true" />
+        {code}
+        {type && <span>{getClinicalTypeMeta(type).shortLabel}</span>}
+      </div>
+      <p>{record.diagnosis || record.instructions}</p>
+      {record.assigned_doctor_name && (
+        <div className="ph-doctor">
+          <Stethoscope size={17} aria-hidden="true" />
+          {record.assigned_doctor_name}
         </div>
+      )}
+      {diaryAvailable(record) && (
+        <Link to={recordLink()}>
+          Xem hồ sơ <ArrowRight size={16} aria-hidden="true" />
+        </Link>
+      )}
+    </section>
+  );
+}
 
-        <div className="pt-4">
-          {loading ? (
-            <div className="flex items-end gap-2 h-36 pt-4 px-4 bg-[var(--color-neutral-50)] rounded-lg border border-[var(--color-border-default)]">
-              {[35, 55, 45, 70, 50, 60, 40].map((h, i) => (
-                <div key={i} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
-                  <div
-                    className="w-full max-w-[40px] rounded-t-sm bg-slate-200/80 animate-pulse"
-                    style={{ height: `${h}%` }}
-                  />
-                  <div className="h-3 w-10 rounded bg-slate-200/70 animate-pulse" />
-                </div>
-              ))}
-            </div>
-          ) : scores.length === 0 ? (
-            <div className="p-6 text-center text-xs text-[var(--color-text-muted)] bg-[var(--color-neutral-50)] rounded-lg border border-[var(--color-border-default)]">
-              Chưa có dữ liệu điểm tuần này. Hãy bấm{" "}
-              <Link to="/patient/uas7" className="text-[var(--color-primary-600)] font-bold underline">
-                Chấm điểm UAS7
-              </Link>{" "}
-              để cập nhật tình trạng hôm nay!
-            </div>
-          ) : (
-            <div className="flex items-end gap-2 h-36 pt-4 px-4 bg-[var(--color-neutral-50)] rounded-lg border border-[var(--color-border-default)]">
-              {scores.map((s) => {
-                const dailyBand = getDailyUasBand(s.daily_score);
-                return (
-                <div
-                  key={s.score_date}
-                  className="flex-1 flex flex-col items-center gap-2 h-full justify-end cursor-pointer"
-                  title={`Ngày ${s.score_date}: ${s.daily_score} / 6 điểm (${dailyBand.label})`}
-                >
-                  <div className="font-mono text-xs font-bold text-[var(--color-primary-600)]">
-                    {s.daily_score}
-                  </div>
-                  <div
-                    className="w-full max-w-[40px] rounded-t-sm"
-                    style={{
-                      height: `${getBarHeight(s.daily_score)}%`,
-                      backgroundColor: dailyBand.barColor,
-                    }}
-                  ></div>
-                  <div className="font-mono text-xs text-[var(--color-text-muted)] text-center">
-                    {s.score_date.slice(5)}
-                  </div>
-                </div>
-                );
-              })}
+function RecordUpdates({ id }) {
+  const updates = useResource(
+    async (signal) => {
+      const config = { signal, silent: true };
+      const [labs, prescriptions] = await Promise.all([
+        medicalRecordService.getLabResultsByRecord(id, config),
+        medicalRecordService.getPrescriptionsByRecord(id, config),
+      ]);
+      return [
+        ...labs.map((lab) => ({
+          section: "labs",
+          icon: FlaskConical,
+          title: "Xét nghiệm",
+          detail: getLabStatusMeta(lab.trang_thai || lab.status).label,
+          date: lab.thoi_diem_thuc_hien || lab.created_at,
+        })),
+        ...prescriptions.map((rx) => ({
+          section: "prescriptions",
+          icon: Pill,
+          title: "Đơn thuốc",
+          detail: rx.items?.length ? rx.items.length + " loại thuốc" : "",
+          date: rx.created_at,
+        })),
+      ]
+        .sort((a, b) => Date.parse(b.date) - Date.parse(a.date))
+        .filter(
+          (item, i, all) =>
+            all.findIndex((row) => row.section === item.section) === i,
+        );
+    },
+    [id],
+  );
+  if (!updates.data?.length && !updates.error) return null;
+  return (
+    <LoadState {...updates}>
+      <section className="ph-panel ph-update">
+        <h2>Cập nhật gần đây</h2>
+        {updates.data?.map(({ section, icon: Icon, title, detail, date }) => (
+          <Link
+            key={section}
+            to={withSource("/patient/records/" + id + "?section=" + section)}
+          >
+            <Icon size={20} aria-hidden="true" />
+            <span>
+              <strong>{title}</strong>
+              <span className="ph-update-meta">
+                {detail && <span>{detail}</span>}
+                {date && <time>{new Date(date).toLocaleDateString("vi-VN")}</time>}
+              </span>
+            </span>
+            <ChevronRight size={18} aria-hidden="true" />
+          </Link>
+        ))}
+      </section>
+    </LoadState>
+  );
+}
+
+function QuickActions({ id, record, recordLink }) {
+  const actions = [
+    {
+      to: withSource("/patient/screening?mode=new", "/patient"),
+      icon: Plus,
+      tone: "is-primary",
+      title: "Tạo hồ sơ khám",
+      subtitle: "Khởi tạo đợt khám mới",
+    },
+    {
+      to:
+        id && diaryAvailable(record)
+          ? recordLink("uas7")
+          : id
+            ? recordLink()
+            : "/patient/records",
+      icon: NotebookPen,
+      tone: "is-teal",
+      title: "Ghi triệu chứng",
+      subtitle: "Nhật ký UAS hôm nay",
+    },
+    {
+      to: id ? recordLink("lesions") : "/patient/records",
+      icon: Camera,
+      tone: "is-indigo",
+      title: "Gửi ảnh tổn thương",
+      subtitle: "Lưu hình ảnh vùng da",
+    },
+    {
+      to: "/emergency-triage",
+      icon: TriangleAlert,
+      tone: "is-danger",
+      title: "Sàng lọc phản vệ",
+      subtitle: "Kiểm tra dấu hiệu cấp cứu",
+    },
+  ];
+  return (
+    <section className="ph-quick-bar" aria-label="Thao tác nhanh">
+      <div className="ph-quick-list">
+        {actions.map(({ to, icon: Icon, tone, title, subtitle }) => (
+          <Link
+            key={title}
+            to={to}
+            className={`ph-quick-item${tone === "is-danger" ? " is-danger" : ""}`}
+          >
+            <span className={`ph-quick-icon ${tone}`} aria-hidden="true">
+              <Icon size={20} />
+            </span>
+            <span className="ph-quick-text">
+              <strong>{title}</strong>
+              <small>{subtitle}</small>
+            </span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export default function PatientDashboard() {
+  const user = getStoredUser() || {};
+  const profile = useResource(
+    async (signal) => {
+      const config = { silent: true, signal };
+      const { data } = await authService.getProfile(config).catch(() => ({}));
+      const uid = data?.user_id || user.user_id;
+      const records = uid
+        ? await medicalRecordService.getPatientHistory(uid, config)
+        : [];
+      return {
+        uid,
+        name: data?.full_name || user.full_name,
+        ...homeRecord(records),
+      };
+    },
+    [user.user_id],
+  );
+  const { uid, name, record, choose } = profile.data || {};
+  const id = record?.medical_record_id;
+  const code = id ? record.record_code || "HS-" + id : null;
+  const recordLink = (tab) =>
+    withSource("/patient/records/" + id + (tab ? "?tab=" + tab : ""));
+  const scores = useResource(
+    async (signal) => {
+      if (!id || !diaryAvailable(record)) return null;
+      const rows = await patientTrackingService.getUas7PatientScores(uid, {
+        signal,
+        silent: true,
+        params: { medical_record_id: id },
+      });
+      return patientWeek(rows, id);
+    },
+    [uid, id, record?.status, record?.clinical_type],
+  );
+  const firstName = name?.trim().split(/\s+/).pop();
+  const date = new Date().toLocaleDateString("vi-VN", { dateStyle: "full" });
+
+  return (
+    <div className="ph-home">
+      <div className="ph-greeting">
+        <h1>{firstName ? "Xin chào, " + firstName + "!" : "Xin chào!"}</h1>
+        <span>
+          <CalendarDays size={17} aria-hidden="true" />
+          {date}
+        </span>
+      </div>
+      <LoadState {...profile}>
+        <QuickActions id={id} record={record} recordLink={recordLink} />
+        <div className={id ? "ph-grid" : "ph-single"}>
+          <div className="ph-primary">
+            <NextAction
+              choose={choose}
+              record={record}
+              code={code}
+              recordLink={recordLink}
+              todayScore={scores.data?.days[6].score}
+            />
+            {diaryAvailable(record) && (
+              <LoadState {...scores}>
+                {scores.data && <WeekChart week={scores.data} code={code} />}
+              </LoadState>
+            )}
+          </div>
+          {id && (
+            <div className="ph-rail">
+              <RecordCard record={record} code={code} recordLink={recordLink} />
+              <RecordUpdates id={id} />
             </div>
           )}
         </div>
-      </div>
-
-      {/* 5. PHÂN HỆ CHỨC NĂNG LÂM SÀNG */}
-      <div>
-        <h2 className="text-sm font-bold text-gray-900 mb-3">
-          Chức năng theo dõi
-        </h2>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Link
-            to="/patient/uas7"
-            className="bg-white border border-[var(--color-border-default)] rounded-lg p-4 flex items-center justify-between gap-3 group hover:border-[var(--base-brand-navy)] transition-colors"
-          >
-            <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-full bg-[var(--color-primary-50)] flex items-center justify-center text-[var(--color-primary-600)] shrink-0">
-                <span className="isax-b icon-chart text-lg"></span>
-              </div>
-              <div className="text-xs font-bold text-gray-900 group-hover:text-[var(--base-brand-navy)]">
-                Nhật ký theo dõi
-              </div>
-            </div>
-            <span className="isax icon-arrow-right-1 text-xs text-gray-400 group-hover:text-[var(--base-brand-navy)] transition-colors"></span>
-          </Link>
-
-          <Link
-            to="/patient/lesions"
-            className="bg-white border border-[var(--color-border-default)] rounded-lg p-4 flex items-center justify-between gap-3 group hover:border-[var(--base-brand-navy)] transition-colors"
-          >
-            <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-full bg-[var(--color-primary-50)] flex items-center justify-center text-[var(--color-primary-600)] shrink-0">
-                <span className="isax-b icon-camera text-lg"></span>
-              </div>
-              <div className="text-xs font-bold text-gray-900 group-hover:text-[var(--base-brand-navy)]">
-                Ảnh tổn thương
-              </div>
-            </div>
-            <span className="isax icon-arrow-right-1 text-xs text-gray-400 group-hover:text-[var(--base-brand-navy)] transition-colors"></span>
-          </Link>
-
-          <Link
-            to="/patient/screening"
-            className="bg-white border border-[var(--color-border-default)] rounded-lg p-4 flex items-center justify-between gap-3 group hover:border-[var(--base-brand-navy)] transition-colors"
-          >
-            <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-full bg-amber-50 flex items-center justify-center text-amber-700 shrink-0">
-                <span className="isax-b icon-clipboard-text text-lg"></span>
-              </div>
-              <div className="text-xs font-bold text-gray-900 group-hover:text-[var(--base-brand-navy)]">
-                Khảo sát lâm sàng
-              </div>
-            </div>
-            <span className="isax icon-arrow-right-1 text-xs text-gray-400 group-hover:text-[var(--base-brand-navy)] transition-colors"></span>
-          </Link>
-
-          <Link
-            to="/patient/profile"
-            className="bg-white border border-[var(--color-border-default)] rounded-lg p-4 flex items-center justify-between gap-3 group hover:border-[var(--base-brand-navy)] transition-colors"
-          >
-            <div className="flex items-center gap-3">
-              <div className="h-9 w-9 rounded-full bg-[var(--color-primary-50)] flex items-center justify-center text-[var(--color-primary-600)] shrink-0">
-                <span className="isax-b icon-user text-lg"></span>
-              </div>
-              <div className="text-xs font-bold text-gray-900 group-hover:text-[var(--base-brand-navy)]">
-                Hồ sơ cá nhân
-              </div>
-            </div>
-            <span className="isax icon-arrow-right-1 text-xs text-gray-400 group-hover:text-[var(--base-brand-navy)] transition-colors"></span>
-          </Link>
-        </div>
-      </div>
+      </LoadState>
     </div>
   );
 }

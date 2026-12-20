@@ -30,7 +30,12 @@ const authenticate = async (req, res, next) => {
       ? [token, `RESET_ALL_${decoded.ma_tai_khoan}`]
       : [token];
 
-    const [blacklistRows, accRes] = await Promise.all([
+    const sessionId =
+      decoded?.sid !== undefined && decoded?.sid !== null && Number.isInteger(Number(decoded.sid)) && Number(decoded.sid) > 0
+        ? Number(decoded.sid)
+        : null;
+
+    const [blacklistRows, accRes, sessionRes] = await Promise.all([
       prisma.tokenBlacklist
         .findMany({
           where: { token: { in: blacklistKeys } },
@@ -56,7 +61,21 @@ const authenticate = async (req, res, next) => {
           }
           return null;
         }),
+      sessionId
+        ? db
+            .query('SELECT public.fn_phien_con_hieu_luc($1) AS valid', [sessionId])
+            .catch((sessErr) => {
+              if (process.env.NODE_ENV === 'development') {
+                console.warn('[Auth Session Check Warning]', sessErr.message);
+              }
+              return null;
+            })
+        : Promise.resolve(null),
     ]);
+
+    if (sessionId && sessionRes && sessionRes.rows[0] && sessionRes.rows[0].valid === false) {
+      return sheetError(res, 'Token is invalid. (Phiên đăng nhập đã bị thu hồi hoặc hết hạn)', 401, 9998);
+    }
 
     const exactBlacklisted = blacklistRows.find((r) => r.token === token);
     if (exactBlacklisted) {
