@@ -164,7 +164,9 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
         if (controller.signal.aborted) return;
         const scopedUct = targetRecordId
           ? (Array.isArray(uctList) ? uctList : []).filter(
-              (x) => Number(x.medical_record_id) === Number(targetRecordId)
+              (x) =>
+                x.medical_record_id == null ||
+                Number(x.medical_record_id) === Number(targetRecordId)
             )
           : uctList;
         setUctHistory(mapUctRows(scopedUct));
@@ -197,7 +199,7 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
     setSubmittingUct(true);
     try {
       const targetId = recordIdProp;
-      await patientTrackingService.submitUctSurvey({
+      const savedUct = await patientTrackingService.submitUctSurvey({
         ...(targetId ? { medical_record_id: Number(targetId) } : {}),
         score_uct: currentUctScore,
         answers: { uct1, uct2, uct3, uct4 },
@@ -211,11 +213,23 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
         .catch(() => null);
       if (uctList) {
         const scoped = targetId
-          ? uctList.filter((x) => Number(x.medical_record_id) === Number(targetId))
+          ? uctList.filter(
+              (x) =>
+                x.medical_record_id == null ||
+                Number(x.medical_record_id) === Number(targetId),
+            )
           : uctList;
-        setUctHistory(mapUctRows(scoped));
+        const mapped = mapUctRows(scoped);
+        if (savedUct?.id && !mapped.some((m) => m.id === savedUct.id)) {
+          setUctHistory([...mapUctRows([savedUct]), ...mapped]);
+        } else {
+          setUctHistory(mapped);
+        }
+      } else if (savedUct) {
+        setUctHistory((prev) => [...mapUctRows([savedUct]), ...prev]);
+      } else {
+        toast.error("Chưa tải lại được lịch sử khảo sát.");
       }
-      else toast.error("Chưa tải lại được lịch sử khảo sát.");
       toast.success("Đã lưu khảo sát UCT");
     } catch (err) {
       toast.error(err.message || "Không thể lưu kết quả khảo sát UCT");

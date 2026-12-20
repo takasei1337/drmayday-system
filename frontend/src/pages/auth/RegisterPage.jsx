@@ -72,6 +72,15 @@ export default function RegisterPage() {
 
   const mismatch = (confirmTouched || submitted) && pwdEval.confirmChecked && !pwdEval.confirmMatches;
   const yearError = (yearTouched || submitted) && !yobValid;
+  const isFormReady = Boolean(
+    fullName.trim() &&
+      phoneCheck.isValid &&
+      yearOfBirth &&
+      yobValid &&
+      pwdEval.isValid &&
+      pwdEval.confirmMatches &&
+      agreeTerms
+  );
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (isLoading) return;
@@ -398,7 +407,11 @@ export default function RegisterPage() {
           <button
             type="submit"
             disabled={isLoading}
-            className="base-btn base-btn-primary w-full h-12 text-sm font-semibold justify-center cursor-pointer ds-transition"
+            className={`base-btn w-full h-12 text-sm font-semibold justify-center ds-transition ${
+              isFormReady
+                ? "bg-[#c81e3a] hover:bg-[#a61730] text-white border-transparent cursor-pointer"
+                : "bg-slate-300 text-slate-600 border-slate-300 cursor-not-allowed"
+            }`}
           >
             <span>{isLoading ? "Đang khởi tạo hồ sơ..." : "Đăng ký hồ sơ khám"}</span>
           </button>

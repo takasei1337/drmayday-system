@@ -30,6 +30,13 @@
   color: var(--v2-muted);
   font-size: 14px;
   font-weight: 520;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: transform var(--v2-speed), box-shadow var(--v2-speed), border-color var(--v2-speed);
+}
+.ar-filters .ar-stat:hover {
+  transform: translateY(-1px);
+  border-color: var(--v2-line);
 }
 .ar-filters strong {
   display: block;
@@ -60,14 +67,15 @@
   background: #def8ed;
   color: #097752;
 }
-.ar-filters .ar-stat:first-child {
+.ar-filters .ar-stat[aria-pressed="true"] {
   color: white;
   background: linear-gradient(120deg, #007f78, #005e68);
+  border-color: transparent;
 }
-.ar-filters .ar-stat:first-child strong {
+.ar-filters .ar-stat[aria-pressed="true"] strong {
   color: inherit;
 }
-.ar-filters .ar-stat:first-child span {
+.ar-filters .ar-stat[aria-pressed="true"] span {
   color: inherit;
   background: #ffffff24;
 }

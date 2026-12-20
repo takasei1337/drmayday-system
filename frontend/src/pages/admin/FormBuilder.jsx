@@ -498,71 +498,108 @@ function TemplateEditor() {
                               Phần này chưa có câu hỏi nào. Nhấn &ldquo;Thêm câu hỏi&rdquo; để tạo câu hỏi đầu tiên.
                             </div>
                           ) : (
-                            currentSection.questions.map((q, qIdx) => {
-                              const parentQ = q.parent_question_id
-                                ? selectedTemplate.sections
-                                    .flatMap(s => s.questions)
-                                    .find(pq => String(pq.id) === String(q.parent_question_id))
-                                : null;
-                              return (
-                                <article key={q.id} className="v2-studio-question">
-                                  <div className="v2-studio-q-head">
-                                    <div className="v2-studio-q-title">
-                                      <span className="v2-studio-q-index">
-                                        {selectedIndex + 1}.{qIdx + 1}
-                                      </span>
-                                      {q.content}
-                                    </div>
-                                    <TableActionMenu
-                                      title={`Thao tác câu hỏi ${selectedIndex + 1}.${qIdx + 1}`}
-                                      items={[
-                                        { label: "Sửa câu hỏi", icon: "edit", onClick: () => handleOpenEditQuestion(currentSection.id, q) },
-                                        { label: "Xóa câu hỏi", icon: "trash", variant: "danger", onClick: () => handleDeleteQuestion(currentSection.id, q) },
-                                      ]}
-                                    />
-                                  </div>
+                            (() => {
+                              const allQs = selectedTemplate.sections.flatMap(s => s.questions);
+                              const sectionIds = new Set(currentSection.questions.map(q => String(q.id)));
+                              const byParent = new Map();
+                              const roots = [];
+                              for (const q of currentSection.questions) {
+                                const pid = q.parent_question_id != null ? String(q.parent_question_id) : "";
+                                if (pid && sectionIds.has(pid) && pid !== String(q.id)) {
+                                  if (!byParent.has(pid)) byParent.set(pid, []);
+                                  byParent.get(pid).push(q);
+                                } else {
+                                  roots.push(q);
+                                }
+                              }
+                              const ordered = [];
+                              const visited = new Set();
+                              const walk = (q, depth) => {
+                                if (visited.has(String(q.id))) return;
+                                visited.add(String(q.id));
+                                ordered.push({ q, depth });
+                                for (const child of byParent.get(String(q.id)) || []) {
+                                  walk(child, Math.min(depth + 1, 4));
+                                }
+                              };
+                              roots.forEach(r => walk(r, 0));
+                              currentSection.questions.forEach(q => walk(q, 0));
 
-                                  {q.parent_question_id && (
-                                    <div className="v2-studio-branch">
-                                      <GitBranch size={15} aria-hidden="true" />
-                                      <span>
-                                        Chỉ hiện khi &ldquo;{parentQ ? parentQ.content : "câu hỏi trước"}&rdquo; = &ldquo;
-                                        <strong>{q.show_if_answer}</strong>&rdquo;
-                                      </span>
-                                    </div>
-                                  )}
-
-                                  <div className="v2-studio-preview-grid">
-                                    {q.options && q.options.length > 0 ? (
-                                      q.options.map((opt, oIdx) => (
-                                        <label key={oIdx} className="v2-studio-preview-opt">
-                                          <input
-                                            type={q.type === "checkbox" ? "checkbox" : "radio"}
-                                            name={`preview-${q.id}`}
-                                            readOnly
-                                          />
-                                          <span>{opt}</span>
-                                        </label>
-                                      ))
-                                    ) : q.type === "file_upload" ? (
-                                      <div className="v2-studio-preview-file">
-                                        <Camera size={17} aria-hidden="true" />
-                                        <span>Ảnh tổn thương</span>
+                              return ordered.map(({ q, depth }, qIdx) => {
+                                const parentQ = q.parent_question_id
+                                  ? allQs.find(pq => String(pq.id) === String(q.parent_question_id))
+                                  : null;
+                                return (
+                                  <article
+                                    key={q.id}
+                                    className="v2-studio-question"
+                                    style={
+                                      depth > 0
+                                        ? {
+                                            marginLeft: `${depth * 28}px`,
+                                            borderLeft: "3px solid var(--v2-teal-500, #00997a)",
+                                          }
+                                        : undefined
+                                    }
+                                  >
+                                    <div className="v2-studio-q-head">
+                                      <div className="v2-studio-q-title">
+                                        <span className="v2-studio-q-index">
+                                          {selectedIndex + 1}.{qIdx + 1}
+                                        </span>
+                                        {q.content}
                                       </div>
-                                    ) : (
-                                      <div style={{ gridColumn: "1 / -1" }}>
-                                        <Input
-                                          type={q.type === "number" ? "number" : "text"}
+                                      <TableActionMenu
+                                        title={`Thao tác câu hỏi ${selectedIndex + 1}.${qIdx + 1}`}
+                                        items={[
+                                          { label: "Sửa câu hỏi", icon: "edit", onClick: () => handleOpenEditQuestion(currentSection.id, q) },
+                                          { label: "Xóa câu hỏi", icon: "trash", variant: "danger", onClick: () => handleDeleteQuestion(currentSection.id, q) },
+                                        ]}
+                                      />
+                                    </div>
+
+                                    {q.parent_question_id && (
+                                      <div className="v2-studio-branch">
+                                        <GitBranch size={15} aria-hidden="true" />
+                                        <span>
+                                          Chỉ hiện khi &ldquo;{parentQ ? parentQ.content : "câu hỏi trước"}&rdquo; = &ldquo;
+                                          <strong>{q.show_if_answer || "(chưa đặt đáp án)"}</strong>&rdquo;
+                                        </span>
+                                      </div>
+                                    )}
+
+                                    <div className="v2-studio-preview-grid">
+                                      {q.options && q.options.length > 0 ? (
+                                        q.options.map((opt, oIdx) => (
+                                          <label key={oIdx} className="v2-studio-preview-opt">
+                                            <input
+                                              type={q.type === "checkbox" ? "checkbox" : "radio"}
+                                              name={`preview-${q.id}`}
+                                              readOnly
+                                            />
+                                            <span>{opt}</span>
+                                          </label>
+                                        ))
+                                      ) : q.type === "file_upload" ? (
+                                        <div className="v2-studio-preview-file">
+                                          <Camera size={17} aria-hidden="true" />
+                                          <span>Ảnh tổn thương</span>
+                                        </div>
+                                      ) : (
+                                        <div style={{ gridColumn: "1 / -1" }}>
+                                          <Input
+                                            type={q.type === "number" ? "number" : "text"}
                                           placeholder="Nhập nội dung câu trả lời..."
                                           disabled
                                           aria-label={`Xem trước ô trả lời cho câu ${selectedIndex + 1}.${qIdx + 1}`}
                                         />
                                       </div>
                                     )}
-                                  </div>
-                                </article>
-                              );
-                            })
+                                    </div>
+                                  </article>
+                                );
+                              });
+                            })()
                           )}
                         </div>
                       </div>
@@ -819,23 +856,50 @@ function TemplateEditor() {
                   id="fb-q-parent"
                   label="Phụ thuộc câu hỏi cha"
                   value={questionForm.parent_question_id}
-                  onChange={e => setQuestionForm({ ...questionForm, parent_question_id: e.target.value })}
+                  onChange={e => setQuestionForm({ ...questionForm, parent_question_id: e.target.value, show_if_answer: "" })}
                   options={[
                     { value: "", label: "(Không phụ thuộc - luôn hiện)" },
                     ...selectedTemplate.sections
                       .flatMap(s => s.questions)
                       .filter(q => q.id !== selectedQuestion?.id)
-                      .map(q => ({ value: q.id, label: `${q.content.slice(0, 35)}...` })),
+                      .map(q => ({
+                        value: q.id,
+                        label: q.content.length > 35 ? `${q.content.slice(0, 35)}...` : q.content,
+                      })),
                   ]}
                 />
-                <Input
-                  id="fb-q-cond"
-                  label="Hiện khi đáp án cha là"
-                  value={questionForm.show_if_answer}
-                  onChange={e => setQuestionForm({ ...questionForm, show_if_answer: e.target.value })}
-                  placeholder="VD: Có"
-                  disabled={!questionForm.parent_question_id}
-                />
+                {(() => {
+                  const selectedParent = selectedTemplate.sections
+                    .flatMap(s => s.questions)
+                    .find(q => String(q.id) === String(questionForm.parent_question_id));
+                  const parentOpts = selectedParent?.options || [];
+                  if (questionForm.parent_question_id && parentOpts.length > 0) {
+                    return (
+                      <Select
+                        id="fb-q-cond"
+                        label="Hiện khi đáp án cha là"
+                        required
+                        value={questionForm.show_if_answer}
+                        onChange={e => setQuestionForm({ ...questionForm, show_if_answer: e.target.value })}
+                        options={[
+                          { value: "", label: "Chọn đáp án kích hoạt" },
+                          ...parentOpts.map(opt => ({ value: opt, label: opt })),
+                        ]}
+                      />
+                    );
+                  }
+                  return (
+                    <Input
+                      id="fb-q-cond"
+                      label="Hiện khi đáp án cha là"
+                      value={questionForm.show_if_answer}
+                      onChange={e => setQuestionForm({ ...questionForm, show_if_answer: e.target.value })}
+                      placeholder="VD: Có"
+                      required={Boolean(questionForm.parent_question_id)}
+                      disabled={!questionForm.parent_question_id}
+                    />
+                  );
+                })()}
               </div>
             </div>
           </form>

@@ -619,14 +619,14 @@ export default function DoctorQueue() {
                         <TableCell className="v2-q-col-room" data-label="Phòng khám">
                           <TruncatedText
                             text={r.room_name}
-                            maxWidthClass="max-w-[220px]"
+                            maxWidthClass="max-w-[160px]"
                           />
                         </TableCell>
                         {showDoctor && (
                           <TableCell className="v2-q-col-doctor" data-label="Bác sĩ phụ trách">
                             <TruncatedText
                               text={r.assigned_doctor_name}
-                              maxWidthClass="max-w-[200px]"
+                              maxWidthClass="max-w-[150px]"
                             />
                           </TableCell>
                         )}

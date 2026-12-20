@@ -5,25 +5,22 @@ import "./loading.css";
 
 export function Loading({ page = false }) {
   return (
-    <div className={page ? "v2-load-page" : "v2-load-bar"} role="status">
-      {page && <LoaderCircle aria-hidden className="v2-spinner" size={26} />}
+    <div className={page ? "v2-load-page" : "v2-load-inline"} role="status">
+      <LoaderCircle aria-hidden className="v2-spinner" size={page ? 26 : 18} />
       <span className={page ? "" : "sr-only"}>Đang tải dữ liệu…</span>
     </div>
   );
 }
 export function RequestProgress() {
   const busy = useSyncExternalStore(subscribe, isBusy);
-  const [finishing, setFinishing] = useState(false);
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
     if (busy) {
-      setFinishing(true);
+      setVisible(true);
       return;
     }
-    const timer = setTimeout(() => setFinishing(false), 280);
+    const timer = setTimeout(() => setVisible(false), 180);
     return () => clearTimeout(timer);
   }, [busy]);
-  if (busy) return <Loading />;
-  return finishing ? (
-    <div className="v2-load-bar is-complete" aria-hidden />
-  ) : null;
+  return visible ? <Loading /> : null;
 }

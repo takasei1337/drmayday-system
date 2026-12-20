@@ -33,8 +33,15 @@ function formValues(profile) {
     health_insurance_number: profile.health_insurance_number || profile.bhyt_so_the || "",
     health_insurance_validate: String(profile.health_insurance_validate || profile.bhyt_gia_tri_den || "").slice(0, 10),
     city_address: profile.city_address || profile.dia_chi_tinh_tp || "",
-    commune_address: profile.commune_address || profile.dia_chi_xa_phuong || "",
-    hamlet_address: profile.hamlet_address || profile.dia_chi_so_nha_thon_pho || "",
+    detail_address:
+      profile.detail_address ??
+      ([
+        profile.hamlet_address || profile.dia_chi_so_nha_thon_pho,
+        profile.commune_address || profile.dia_chi_xa_phuong,
+      ]
+        .map((v) => String(v || "").trim())
+        .filter(Boolean)
+        .join(", ")),
     next_of_kin_name: profile.next_of_kin_name || "",
     next_of_kin_phone: profile.next_of_kin_phone || "",
   };
@@ -46,8 +53,8 @@ function payload(values) {
     gender: values.gender,
     ethnic: values.ethnic.trim() || "Kinh",
     city_address: values.city_address.trim() || null,
-    commune_address: values.commune_address.trim() || null,
-    hamlet_address: values.hamlet_address.trim() || null,
+    commune_address: null,
+    hamlet_address: values.detail_address.trim() || null,
     next_of_kin_name: values.next_of_kin_name.trim() || null,
     next_of_kin_phone: values.next_of_kin_phone.replace(/\s+/g, "") || undefined,
     date_of_birth: values.date_of_birth || undefined,
@@ -129,8 +136,7 @@ function ProfileForm({ initial }) {
         </Group>
         <Group icon={MapPin} title="Địa chỉ cư trú" stacked>
           <Input label="Tỉnh, thành phố" {...bind("city_address")} autoComplete="address-level1" />
-          <Input label="Quận, huyện, xã, phường" {...bind("commune_address")} autoComplete="address-level2" />
-          <Input label="Số nhà, thôn, phố" {...bind("hamlet_address")} autoComplete="street-address" wrapperClassName="v2-profile-wide" />
+          <Input label="Địa chỉ cụ thể" {...bind("detail_address")} autoComplete="street-address" wrapperClassName="v2-profile-wide" />
         </Group>
         <Group icon={ShieldCheck} title="Bảo hiểm y tế"
           badge={<StatusBadge variant={insured ? "active" : "neutral"} label={insured ? "Đã khai báo" : "Chưa khai báo"} dot />}>

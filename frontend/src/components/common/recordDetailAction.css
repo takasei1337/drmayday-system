@@ -1,4 +1,23 @@
 .record-detail-action { display:inline-flex; vertical-align:middle; }
+.record-detail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--v2-soft, #eef8f6);
+  color: var(--v2-accent, #007d65);
+  font-size: 13px;
+  font-weight: 560;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--v2-speed, 150ms), border-color var(--v2-speed, 150ms);
+}
+.record-detail-btn:hover {
+  background: var(--v2-teal-100, #ccf0e8);
+}
 @media(max-width: 767px) {
   .dm-admin table.base-table:has(.record-detail-action) {
     display:block;

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useEffect, useId, useRef, useState } from "react";
+import { TruncatedText } from "./feedback";
 import { Link } from "react-router-dom";
 import {
   ArrowDown,
@@ -118,6 +119,8 @@ export function TableCell({
           {children}
           <SortIcon aria-hidden="true" size={15} />
         </button>
+      ) : !header && (typeof children === "string" || typeof children === "number") ? (
+        <TruncatedText text={String(children)} maxWidthClass="max-w-[240px]" />
       ) : (
         children
       )}
@@ -499,6 +502,7 @@ export function ExpandableSearchForm({
   return (
     <div
       className={`v2-search ${compactWidth} ${className}`}
+      data-has-value={value.trim() ? "true" : undefined}
       onKeyDown={navigateHistory}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {

@@ -85,9 +85,13 @@ function normalizeLabDisplay(rawLabs) {
     if (src.crp != null) metrics.push({ key: "crp", label: "CRP", value: String(src.crp), unit: "mg/L" });
     if (src.anti_tpo != null) metrics.push({ key: "anti_tpo", label: "Anti-TPO", value: String(src.anti_tpo), unit: "IU/mL" });
     if (src.tsh != null) metrics.push({ key: "tsh", label: "TSH", value: String(src.tsh), unit: "mIU/L" });
+    if (src.ket_qua_test_lay_da != null && String(src.ket_qua_test_lay_da).trim() !== "") {
+      metrics.push({ key: "prick", label: "Test lẩy da", value: String(src.ket_qua_test_lay_da), unit: "" });
+    }
 
     const rawText = typeof row.items?.[0]?.result_value === "string" ? row.items[0].result_value.trim() : "";
-    if (metrics.length === 0 && /[•·]/.test(rawText)) {
+    const isRawJson = Boolean(parsedItem && typeof parsedItem === "object") || (/^\{.*\}$/.test(rawText));
+    if (metrics.length === 0 && !isRawJson && /[•·]/.test(rawText)) {
       rawText.split(/\s*[•·]\s*/).filter(Boolean).forEach((part, idx) => {
         const sep = part.indexOf(":");
         if (sep > 0) {
@@ -111,7 +115,7 @@ function normalizeLabDisplay(rawLabs) {
       lab_result_id: row.ma_ket_qua_can_lam_sang || row.lab_result_id || row.id,
       test_name: row.xet_nghiem_khac || itemNames || "Xét nghiệm cận lâm sàng",
       metrics,
-      result_value: metrics.length > 0 ? null : rawText || null,
+      result_value: metrics.length > 0 ? null : isRawJson ? "Chưa có chỉ số chi tiết." : rawText || null,
       status: statusRaw,
     };
   });

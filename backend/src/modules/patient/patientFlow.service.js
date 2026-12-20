@@ -4260,8 +4260,16 @@ class PatientFlowService {
     const evaluation =
       scoreUct < 12 ? 'Kiểm soát kém (Poor control)' : 'Kiểm soát tốt (Well controlled)';
 
+    const medicalRecordId =
+      data.medical_record_id !== undefined && data.medical_record_id !== null && data.medical_record_id !== ''
+        ? Number(data.medical_record_id)
+        : null;
+
     const payload = {
       user_id: uid,
+      ...(Number.isInteger(medicalRecordId) && medicalRecordId > 0
+        ? { medical_record_id: medicalRecordId }
+        : {}),
       score_uct: scoreUct,
       evaluation,
       answers,

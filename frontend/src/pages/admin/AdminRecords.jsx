@@ -309,7 +309,13 @@ export default function AdminRecords() {
       <h1>Quản lý bệnh án</h1>
       <div className="ar-filters" role="group" aria-label="Tổng quan bệnh án">
         {filters.map(([id, label, Icon], i) => (
-          <div className="ar-stat" key={id}>
+          <button
+            type="button"
+            className="ar-stat"
+            key={id}
+            aria-pressed={status === id}
+            onClick={() => change({ status: id === "all" ? "" : id })}
+          >
             <span>
               <Icon size={22} strokeWidth={1.7} aria-hidden="true" />
             </span>
@@ -317,7 +323,7 @@ export default function AdminRecords() {
               {label}
               <strong>{totals.data?.[i] ?? "—"}</strong>
             </div>
-          </div>
+          </button>
         ))}
       </div>
       <section className="ar-panel">

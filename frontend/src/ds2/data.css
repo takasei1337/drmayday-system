@@ -469,6 +469,10 @@ th[aria-sort]:not([aria-sort="none"]) .v2-sort {
   transform: none;
 }
 .mr-tools .v2-search {
+  width: min(100%, 240px);
+  transition: width 200ms ease;
+}
+.mr-tools .v2-search:is(:focus-within, [data-has-value="true"]) {
   width: min(100%, 420px);
 }
 @media (max-width: 700px) {
@@ -511,11 +515,23 @@ th[aria-sort]:not([aria-sort="none"]) .v2-sort {
 }
 .v2-list-controls:empty { display: none; }
 .v2-list-controls:has(.v2-search) {
-  flex: 1 1 min(100%, 430px);
-  max-width: 560px;
+  flex: 1 1 auto;
+  max-width: 620px;
 }
-.v2-list-controls .v2-search { flex: 1 1 230px; min-width: 0; }
+.v2-list-controls .v2-search {
+  flex: 0 1 220px;
+  width: 220px;
+  min-width: 0;
+  transition: flex-basis 200ms ease, width 200ms ease;
+}
+.v2-list-controls .v2-search:is(:focus-within, [data-has-value="true"]) {
+  flex: 1 1 380px;
+  width: min(100%, 420px);
+}
 .v2-list-controls > button { white-space: nowrap; }
 @media (max-width: 600px) {
-  .v2-list-controls:has(.v2-search) .v2-search { flex-basis: 100%; }
+  .v2-list-controls:has(.v2-search) .v2-search {
+    flex-basis: 100%;
+    width: 100%;
+  }
 }

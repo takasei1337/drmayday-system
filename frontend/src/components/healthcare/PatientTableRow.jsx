@@ -3,6 +3,7 @@ import { Checkbox } from '../ui/Checkbox';
 import { Avatar } from '../ui/Avatar';
 import { StatusBadge } from '../ui/Badge';
 import { Dropdown } from '../ui/Dropdown';
+import { TruncatedText } from '../../ds2/feedback';
 
 export function PatientTableRow({
   selected = false,
@@ -40,15 +41,13 @@ export function PatientTableRow({
       <TableCell style={{ whiteSpace: 'nowrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <Avatar src={avatar} name={name} size="sm" />
-          <span style={{ fontWeight: 600, color: 'var(--color-text-primary, #0F172A)' }}>
-            {name}
-          </span>
+          <TruncatedText text={name} maxWidthClass="max-w-[200px]" className="font-semibold text-[var(--color-text-primary,#0F172A)]" />
         </div>
       </TableCell>
 
       {/* Dedicated Column: Số điện thoại */}
       <TableCell className="base-mono" style={{ whiteSpace: 'nowrap', color: 'var(--color-text-primary, #0F172A)' }}>
-        {phone || '—'}
+        <TruncatedText text={phone || '—'} maxWidthClass="max-w-[160px]" />
       </TableCell>
 
       {/* Dedicated Column: Giới tính */}

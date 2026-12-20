@@ -271,10 +271,10 @@
 .v2-q-accept {
   color: white;
   background: var(--v2-accent);
-  min-height: 44px;
-  padding: 0 12px;
+  min-height: 34px;
+  padding: 0 10px;
   cursor: pointer;
-  border-radius: 10px;
+  border-radius: 8px;
   font-size: 13px;
   font-weight: 600;
 }
@@ -288,5 +288,9 @@
 @container (min-width:671px) {
   .v2-q-actions {
     flex-wrap: nowrap;
+  }
+  .v2-queue .v2-table-wrap tbody tr td.v2-q-col-actions,
+  .v2-queue .v2-table-wrap thead tr th:last-child {
+    box-shadow: -8px 0 12px -10px rgba(15, 28, 46, 0.16);
   }
 }
