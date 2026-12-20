@@ -1,6 +1,6 @@
 @import "../fonts.css";
 @import "tailwindcss";
-@import "../../../../design-system/v2/tokens.css";
+@import "./tokens.css";
 @theme {
   --font-sans: "Inter", system-ui, sans-serif;
   --font-mono: "Inter", system-ui, sans-serif;
