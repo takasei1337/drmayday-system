@@ -3,6 +3,7 @@ import "../../ds2/Queue.css";
 import { useList, useResource } from "../../hooks/useList";
 import { withSource } from "../../utils/navigation";
 import { useState } from "react";
+import { LoaderCircle } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import { doctorService, getStoredUser } from "../../services";
@@ -279,7 +280,7 @@ export default function DoctorQueue() {
   const handleAssignToMe = async (record) => {
     if (!record.medical_record_id) return;
     if (accepting) return;
-    setAccepting(true);
+    setAccepting(record.medical_record_id);
     try {
       await doctorService.acceptRecord(record.medical_record_id);
       toast.success("Đã tiếp nhận " + record.record_code);
@@ -644,10 +645,13 @@ export default function DoctorQueue() {
                               <button
                                 className="v2-q-accept"
                                 type="button"
-                                disabled={accepting}
+                                disabled={Boolean(accepting)}
                                 aria-label={`Tiếp nhận ${r.record_code}`}
                                 onClick={() => handleAssignToMe(r)}
                               >
+                                {accepting === r.medical_record_id && (
+                                  <LoaderCircle size={15} className="v2-spinner" aria-hidden="true" />
+                                )}
                                 Tiếp nhận
                               </button>
                             )}

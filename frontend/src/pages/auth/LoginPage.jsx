@@ -1,4 +1,4 @@
-import { CircleX, Eye, EyeOff, LockKeyhole, Phone, TriangleAlert } from "lucide-react";
+import { CircleX, Eye, EyeOff, LoaderCircle, LockKeyhole, Phone, TriangleAlert } from "lucide-react";
 import { returnPath } from "../../utils/navigation";
 import { useState, useId } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -155,6 +155,7 @@ export default function LoginPage() {
           disabled={submitting}
           className="base-btn base-btn-primary base-btn-md w-full"
         >
+          {submitting && <LoaderCircle size={18} className="v2-spinner" aria-hidden="true" />}
           <span>{submitting ? "Đang xác thực..." : "Đăng nhập"}</span>
         </button>
       </form>

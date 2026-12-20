@@ -271,6 +271,27 @@ html:has(dialog.v2-modal[open]) {
   display: grid;
   gap: 12px;
 }
+.v2-waiting-spinner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 160px;
+  padding: 28px 16px;
+  color: var(--v2-accent);
+  font-size: 13px;
+  font-weight: 550;
+  text-align: center;
+}
+.v2-waiting-spinner.is-compact {
+  flex-direction: row;
+  min-height: 76px;
+  padding: 16px;
+}
+.v2-waiting-spinner span {
+  color: var(--v2-muted);
+}
 .v2-placeholder-card {
   padding: 20px;
   border-radius: 14px;

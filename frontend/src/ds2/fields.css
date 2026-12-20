@@ -111,10 +111,8 @@
     transform: rotate(360deg);
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .v2-spinner {
-    animation: v2-field-spin 0.85s linear infinite;
-  }
+.v2-spinner {
+  animation: v2-field-spin 0.8s linear infinite !important;
 }
 
 .v2-field {
@@ -226,10 +224,81 @@
 .v2-field-box select.v2-control::picker-icon {
   display: none;
 }
-.v2-field-box select + svg {
+.v2-field-box :is(select, .v2-select-trigger) + svg {
   position: absolute;
   right: 0;
   pointer-events: none;
+  transition: transform 0.16s ease;
+}
+.v2-field-box button.v2-select-trigger {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  padding-right: 36px;
+  cursor: pointer;
+}
+.v2-field-box .v2-select-trigger.is-placeholder {
+  color: var(--v2-muted);
+}
+.v2-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.v2-field-box .v2-select-trigger[aria-expanded="true"] + svg {
+  transform: rotate(180deg);
+  color: var(--v2-accent);
+}
+.v2-select-menu {
+  position: fixed;
+  z-index: 3200;
+  margin: 0;
+  padding: 5px;
+  background: white;
+  border: 1px solid var(--v2-line);
+  border-radius: 12px;
+  box-shadow: var(--v2-elevated);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-sizing: border-box;
+  font: 500 14px/1.45 var(--v2-font, Inter, system-ui, sans-serif);
+  color: var(--v2-ink);
+}
+.v2-select-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v2-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s;
+}
+.v2-select-option:enabled:is(:hover, [data-active="true"]) {
+  background: #edf5f6;
+}
+.v2-select-option[aria-selected="true"] {
+  background: var(--v2-soft);
+  color: var(--v2-accent);
+  font-weight: 600;
+}
+.v2-select-option > svg {
+  flex: none;
+  color: var(--v2-accent);
+}
+.v2-select-option:disabled {
+  color: var(--v2-muted);
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 .v2-field-action {
   background: transparent;

@@ -1,4 +1,4 @@
-import { CircleX, Eye, EyeOff } from "lucide-react";
+import { CircleX, Eye, EyeOff, LoaderCircle } from "lucide-react";
 import { useState, useId } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -413,6 +413,7 @@ export default function RegisterPage() {
                 : "bg-slate-300 text-slate-600 border-slate-300 cursor-not-allowed"
             }`}
           >
+            {isLoading && <LoaderCircle size={18} className="v2-spinner" aria-hidden="true" />}
             <span>{isLoading ? "Đang khởi tạo hồ sơ..." : "Đăng ký hồ sơ khám"}</span>
           </button>
         </div>

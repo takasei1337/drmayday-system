@@ -1,5 +1,15 @@
-import { Children, isValidElement, useId, useRef, useState } from "react";
 import {
+  Children,
+  isValidElement,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  Check,
   ChevronDown,
   CircleAlert,
   CircleCheck,
@@ -111,6 +121,7 @@ function Field({
   helperText,
   wrapperClassName,
   counter,
+  boxRef,
   children,
 }) {
   return (
@@ -126,7 +137,7 @@ function Field({
           {counter}
         </div>
       )}
-      <div className="v2-field-box">{children}</div>
+      <div ref={boxRef} className="v2-field-box">{children}</div>
       <Hint id={id} error={error} helperText={helperText} />
     </div>
   );
@@ -278,19 +289,52 @@ export function Textarea({
   );
 }
 
+function optionText(node) {
+  return Children.toArray(node)
+    .map((part) => {
+      if (typeof part === "string" || typeof part === "number")
+        return String(part);
+      if (isValidElement(part)) return optionText(part.props.children);
+      return "";
+    })
+    .join("");
+}
+
+function parseOptionChildren(children) {
+  return Children.toArray(children).flatMap((child) => {
+    if (!isValidElement(child)) return [];
+    if (child.type === "option") {
+      const text = optionText(child.props.children);
+      const val =
+        child.props.value !== undefined ? child.props.value : text;
+      return [
+        {
+          value: val,
+          label: child.props.children,
+          text,
+          disabled: Boolean(child.props.disabled),
+        },
+      ];
+    }
+    return parseOptionChildren(child.props.children);
+  });
+}
+
 function optionData(option) {
-  return option != null && typeof option === "object"
-    ? option
-    : { value: option, label: String(option) };
+  if (option != null && typeof option === "object") {
+    const label = option.label ?? String(option.value);
+    const text =
+      typeof label === "string" || typeof label === "number"
+        ? String(label)
+        : String(option.value);
+    return { ...option, label, text, disabled: Boolean(option.disabled) };
+  }
+  const text = String(option);
+  return { value: option, label: text, text, disabled: false };
 }
 
 function explicitValues(children) {
-  return Children.toArray(children).flatMap((child) => {
-    if (!isValidElement(child)) return [];
-    if (child.type === "option")
-      return [child.props.value ?? String(child.props.children)];
-    return explicitValues(child.props.children);
-  });
+  return parseOptionChildren(children).map((item) => item.value);
 }
 
 export function Select({
@@ -304,25 +348,236 @@ export function Select({
   wrapperClassName,
   onChange,
   value,
+  defaultValue,
+  multiple,
   ...props
 }) {
   const field = useField({ ...props, error, helperText });
   const items = options?.length ? options.map(optionData) : null;
-  const values = items
-    ? items.map((item) => item.value)
-    : explicitValues(children);
-  const needsPrompt =
-    !props.multiple &&
-    !values.includes("") &&
-    (placeholder || value === "" || value === null || !values.length);
+  const rawOptions = items || parseOptionChildren(children);
+  const values = rawOptions.map((item) => item.value);
+  const hasEmptyOption = rawOptions.some((o) => String(o.value) === "");
 
-  function select(event) {
-    // Preserve numeric IDs supplied as option values, including values from JSX children.
-    const raw = values.find((option) => String(option) === event.target.value);
-    if (!props.multiple && raw !== undefined && typeof raw !== "string") {
-      onChange?.({ target: { value: raw, name: event.target.name } });
-    } else onChange?.(event);
+  const [innerValue, setInnerValue] = useState(() =>
+    defaultValue !== undefined
+      ? defaultValue
+      : !hasEmptyOption && placeholder
+        ? ""
+        : (rawOptions[0]?.value ?? ""),
+  );
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const boxRef = useRef(null);
+  const triggerRef = useRef(null);
+  const panelRef = useRef(null);
+  const listboxId = field.id + "-listbox";
+
+  const currentValue =
+    value !== undefined ? (value === null ? "" : value) : innerValue;
+  const needsPrompt =
+    !multiple &&
+    !hasEmptyOption &&
+    (Boolean(placeholder) || currentValue === "" || !rawOptions.length);
+
+  const menuOptions = needsPrompt
+    ? [
+        {
+          value: "",
+          label: placeholder || "Chọn một mục",
+          text: placeholder || "Chọn một mục",
+          disabled: Boolean(props.required),
+          isPlaceholder: true,
+        },
+        ...rawOptions,
+      ]
+    : rawOptions;
+
+  const selectedIndex = menuOptions.findIndex(
+    (o) => String(o.value) === String(currentValue),
+  );
+  const selectedOption =
+    (selectedIndex >= 0 ? menuOptions[selectedIndex] : menuOptions[0]) || null;
+
+  const commitOption = (opt) => {
+    if (!opt || opt.disabled) return;
+    if (value === undefined) setInnerValue(opt.value);
+    setOpen(false);
+    triggerRef.current?.focus({ preventScroll: true });
+    onChange?.({ target: { value: opt.value, name: props.name } });
+  };
+
+  useEffect(() => {
+    if (open && props.disabled) setOpen(false);
+  }, [open, props.disabled]);
+
+  useLayoutEffect(() => {
+    if (multiple || !open || props.disabled) return;
+    const node = panelRef.current;
+    const anchorEl = boxRef.current || triggerRef.current;
+    if (!node || !anchorEl) return;
+
+    const place = () => {
+      const box = anchorEl.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const below = vh - box.bottom - 12;
+      const above = box.top - 12;
+
+      node.style.minWidth = Math.max(box.width, 86) + "px";
+      node.style.maxWidth = Math.min(Math.max(box.width, 320), vw - 16) + "px";
+
+      const measuredHeight = node.scrollHeight;
+      const upwards = below < Math.min(measuredHeight, 220) && above > below;
+      const maxH = Math.max(96, Math.min(300, upwards ? above : below));
+      const width = node.offsetWidth || box.width;
+      const left = Math.max(8, Math.min(box.left, vw - width - 8));
+
+      node.style.left = left + "px";
+      node.style.maxHeight = maxH + "px";
+      node.style.top = upwards ? "auto" : box.bottom + 6 + "px";
+      node.style.bottom = upwards ? vh - box.top + 6 + "px" : "auto";
+      node.style.visibility = box.top >= vh || box.bottom < 0 ? "hidden" : "visible";
+    };
+
+    place();
+    const initialIdx =
+      selectedIndex >= 0 && !menuOptions[selectedIndex]?.disabled
+        ? selectedIndex
+        : menuOptions.findIndex((o) => !o.disabled);
+    setActiveIndex(initialIdx);
+
+    const dismiss = (event) => {
+      if (
+        !boxRef.current?.contains(event.target) &&
+        !panelRef.current?.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+
+    const observer =
+      typeof ResizeObserver !== "undefined" ? new ResizeObserver(place) : null;
+    observer?.observe(anchorEl);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("focusin", dismiss, true);
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("focusin", dismiss, true);
+    };
+  }, [multiple, open, props.disabled, menuOptions.length, selectedIndex]);
+
+  useEffect(() => {
+    if (!open || activeIndex < 0) return;
+    const el = panelRef.current?.querySelector(`[data-option-index="${activeIndex}"]`);
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [open, activeIndex]);
+
+  if (multiple) {
+    function selectNative(event) {
+      const raw = values.find((option) => String(option) === event.target.value);
+      if (raw !== undefined && typeof raw !== "string") {
+        onChange?.({ target: { value: raw, name: event.target.name } });
+      } else onChange?.(event);
+    }
+    return (
+      <Field
+        {...field}
+        label={label}
+        required={props.required}
+        error={error}
+        helperText={helperText}
+        wrapperClassName={wrapperClassName}
+      >
+        <select
+          {...props}
+          {...field}
+          multiple
+          className={cx("v2-control", className)}
+          value={value === null ? "" : value}
+          defaultValue={defaultValue}
+          onChange={selectNative}
+        >
+          {items
+            ? items.map((item) => (
+                <option
+                  key={item.value}
+                  value={item.value}
+                  disabled={item.disabled}
+                >
+                  {item.label}
+                </option>
+              ))
+            : children}
+        </select>
+      </Field>
+    );
   }
+
+  const moveActive = (delta) => {
+    const len = menuOptions.length;
+    if (!len) return;
+    let next = activeIndex < 0 ? (delta > 0 ? 0 : len - 1) : activeIndex;
+    for (let i = 0; i < len; i++) {
+      next = (next + delta + len) % len;
+      if (!menuOptions[next].disabled) {
+        setActiveIndex(next);
+        return;
+      }
+    }
+  };
+
+  const handleKeyDown = (event) => {
+    if (props.disabled) return;
+    if (!open) {
+      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+        event.preventDefault();
+        setOpen(true);
+      }
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      triggerRef.current?.focus({ preventScroll: true });
+    } else if (event.key === "Tab") {
+      setOpen(false);
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      moveActive(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveActive(-1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      const first = menuOptions.findIndex((o) => !o.disabled);
+      if (first >= 0) setActiveIndex(first);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      for (let i = menuOptions.length - 1; i >= 0; i--) {
+        if (!menuOptions[i].disabled) {
+          setActiveIndex(i);
+          break;
+        }
+      }
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      if (activeIndex >= 0 && menuOptions[activeIndex]) {
+        commitOption(menuOptions[activeIndex]);
+      }
+    }
+  };
+
+  const portalHost =
+    open && !props.disabled && typeof document !== "undefined"
+      ? boxRef.current?.closest("dialog") || document.body
+      : null;
 
   return (
     <Field
@@ -332,32 +587,86 @@ export function Select({
       error={error}
       helperText={helperText}
       wrapperClassName={wrapperClassName}
+      boxRef={boxRef}
     >
-      <select
-        {...props}
-        {...field}
-        className={cx("v2-control", className)}
-        value={value === null ? "" : value}
-        onChange={select}
-      >
-        {needsPrompt && (
-          <option value="" disabled={props.required}>
-            {placeholder || "Chọn một mục"}
-          </option>
+      {(props.name || props.required) && (
+        <input
+          className="v2-visually-hidden"
+          tabIndex={-1}
+          aria-hidden="true"
+          name={props.name}
+          required={props.required}
+          disabled={props.disabled}
+          value={currentValue == null ? "" : String(currentValue)}
+          onChange={() => {}}
+          onInvalid={() => triggerRef.current?.focus()}
+        />
+      )}
+      <button
+        type="button"
+        ref={triggerRef}
+        id={field.id}
+        aria-label={props["aria-label"]}
+        aria-labelledby={props["aria-labelledby"]}
+        aria-invalid={field["aria-invalid"]}
+        aria-describedby={field["aria-describedby"]}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
+        disabled={props.disabled}
+        autoFocus={props.autoFocus}
+        className={cx(
+          "v2-control v2-select-trigger",
+          selectedOption?.isPlaceholder && "is-placeholder",
+          className,
         )}
-        {items
-          ? items.map((item) => (
-              <option
-                key={item.value}
-                value={item.value}
-                disabled={item.disabled}
-              >
-                {item.label ?? String(item.value)}
-              </option>
-            ))
-          : children}
-      </select>
-      {!props.multiple && <ChevronDown size={17} aria-hidden="true" />}
+        onClick={() => {
+          if (props.disabled) return;
+          setOpen((prev) => !prev);
+        }}
+        onKeyDown={handleKeyDown}
+      >
+        <span className="v2-select-value">
+          {selectedOption ? selectedOption.label : placeholder || "Chọn một mục"}
+        </span>
+      </button>
+      <ChevronDown size={17} aria-hidden="true" />
+      {portalHost &&
+        createPortal(
+          <div
+            ref={panelRef}
+            id={listboxId}
+            role="listbox"
+            aria-label={props["aria-label"] || (typeof label === "string" ? label : "Tùy chọn")}
+            className="v2-select-menu"
+            onKeyDown={handleKeyDown}
+            onClick={(event) => event.stopPropagation()}
+          >
+            {menuOptions.map((opt, idx) => {
+              const isSelected = String(opt.value) === String(currentValue);
+              return (
+                <button
+                  key={`${String(opt.value)}-${idx}`}
+                  type="button"
+                  role="option"
+                  data-option-index={idx}
+                  aria-selected={isSelected}
+                  data-active={idx === activeIndex || undefined}
+                  disabled={opt.disabled}
+                  className="v2-select-option"
+                  onMouseEnter={() => {
+                    if (!opt.disabled) setActiveIndex(idx);
+                  }}
+                  onClick={() => commitOption(opt)}
+                >
+                  <span>{opt.label}</span>
+                  {isSelected && <Check size={16} aria-hidden="true" />}
+                </button>
+              );
+            })}
+          </div>,
+          portalHost,
+        )}
     </Field>
   );
 }

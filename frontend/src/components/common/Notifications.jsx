@@ -1,5 +1,5 @@
 import Select from "../ui/Select";
-import { Trash2, RefreshCw } from "lucide-react";
+import { LoaderCircle, Trash2, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import toast from "react-hot-toast";
 import { notificationService } from "../../services";
@@ -86,7 +86,7 @@ export default function Notifications({ title, resolveLink, icon }) {
             disabled={state.loading || state.refreshing || busy}
             onClick={state.retry}
           >
-            <RefreshCw size={16} aria-hidden="true" />
+            <RefreshCw size={16} className={state.refreshing ? "v2-spinner" : undefined} aria-hidden="true" />
             {state.refreshing ? "Đang tải…" : "Tải lại"}
           </button>
           <button
@@ -96,6 +96,7 @@ export default function Notifications({ title, resolveLink, icon }) {
               update(() => notificationService.markAllAsRead({ silent: true }))
             }
           >
+            {busy && <LoaderCircle size={16} className="v2-spinner" aria-hidden="true" />}
             Đánh dấu tất cả đã đọc
           </button>
         </div>

@@ -230,7 +230,7 @@ th[aria-sort]:not([aria-sort="none"]) .v2-sort {
 .v2-page-size .v2-field {
   width: 86px;
 }
-.v2-page-info .v2-page-size select.v2-control {
+.v2-page-info .v2-page-size :is(select, .v2-select-trigger).v2-control {
   border-radius: 9px;
   border: 1px solid var(--v2-line);
   color: var(--v2-ink);
@@ -248,19 +248,19 @@ th[aria-sort]:not([aria-sort="none"]) .v2-sort {
 .v2-page-list {
   gap: 4px;
 }
-.v2-pagebar button {
+.v2-pagebar button:not(.v2-select-trigger) {
   min-width: 40px;
   min-height: 40px;
   padding-inline: 8px;
   font-weight: 600;
   border-radius: 10px;
 }
-.v2-pagebar button:hover:enabled,
+.v2-pagebar button:not(.v2-select-trigger):hover:enabled,
 .v2-recent > div:not(:first-child):hover {
   background: var(--v2-soft);
   color: var(--v2-accent);
 }
-.v2-pagebar button[aria-current="page"]:enabled {
+.v2-pagebar button:not(.v2-select-trigger)[aria-current="page"]:enabled {
   background: var(--v2-accent);
   color: white;
 }
@@ -437,7 +437,7 @@ th[aria-sort]:not([aria-sort="none"]) .v2-sort {
   .v2-pagebar {
     padding: 12px;
   }
-  .v2-pagebar button,
+  .v2-pagebar button:not(.v2-select-trigger),
   .v2-pagebar select {
     min-height: 44px;
     min-width: 44px;

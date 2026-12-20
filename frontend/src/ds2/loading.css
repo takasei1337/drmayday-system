@@ -9,23 +9,28 @@
 .v2-load-inline {
   position: fixed;
   top: 14px;
-  right: 18px;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 100001;
   pointer-events: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  gap: 8px;
+  height: 34px;
+  padding: 6px 14px;
   border-radius: 999px;
   background: white;
-  border: 1px solid var(--v2-line);
+  border: 1px solid var(--v2-teal-100, var(--v2-line));
   color: var(--v2-accent);
-  box-shadow: var(--v2-shadow);
+  box-shadow: var(--v2-elevated);
+  font-size: 13px;
+  font-weight: 560;
+  white-space: nowrap;
   animation: reveal-load 0.12s both;
 }
 .v2-spinner {
-  animation: v2-spin 0.8s linear infinite;
+  animation: v2-spin 0.8s linear infinite !important;
 }
 @keyframes v2-spin {
   to {
@@ -41,8 +46,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .v2-load-inline,
-  .v2-spinner {
+  .v2-load-inline {
     animation: none;
   }
 }

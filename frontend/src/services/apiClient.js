@@ -99,8 +99,8 @@ async function attemptTokenRefresh() {
   if (!refreshToken) return null;
 
   if (!refreshPromise) {
-    refreshPromise = axios
-      .post(
+    refreshPromise = trackRequest(() =>
+      axios.post(
         `${API_BASE_URL}/auth/refresh-token`,
         { refresh_token: refreshToken },
         {
@@ -111,6 +111,7 @@ async function attemptTokenRefresh() {
           },
         }
       )
+    )
       .then((res) => {
         const body = res?.data;
         if (body && Number(body.code) === 1000 && body.data?.token) {

@@ -269,6 +269,10 @@
   font-weight: 600;
 }
 .v2-q-accept {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   color: white;
   background: var(--v2-accent);
   min-height: 34px;

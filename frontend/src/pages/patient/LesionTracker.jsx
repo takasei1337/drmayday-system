@@ -1,4 +1,4 @@
-import { ArrowLeft, Camera, ImageOff, Upload } from "lucide-react";
+import { ArrowLeft, Camera, ImageOff, LoaderCircle, Upload } from "lucide-react";
 import { useResource, useList } from "../../hooks/useList";
 import LoadState from "../../components/common/LoadState";
 import Pagination from "../../components/ui/Pagination";
@@ -489,7 +489,11 @@ export default function LesionTracker({ readOnly = false, embedded = false, reco
               disabled={uploading || Boolean(missing)}
               className="base-btn base-btn-primary w-full py-2.5 font-bold justify-center cursor-pointer"
             >
-              <Upload aria-hidden="true" size={18} />
+              {uploading ? (
+                <LoaderCircle aria-hidden="true" size={18} className="v2-spinner" />
+              ) : (
+                <Upload aria-hidden="true" size={18} />
+              )}
               <span>
                 {uploading ? "Đang lưu ảnh…" : "Lưu ảnh vào hồ sơ"}
               </span>

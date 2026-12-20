@@ -13,6 +13,7 @@ import {
   CircleAlert,
   Ellipsis,
   Info,
+  LoaderCircle,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -611,63 +612,31 @@ export function Skeleton({
   );
 }
 
-function Waiting({ className = "", children, label }) {
+function Waiting({ className = "", label, compact = false }) {
   return (
-    <div role="status" aria-label={label} className={`v2-waiting ${className}`}>
-      {children}
+    <div
+      role="status"
+      aria-label={label}
+      className={`v2-waiting v2-waiting-spinner ${compact ? "is-compact" : ""} v2-placeholder-card ${className}`}
+    >
+      <LoaderCircle className="v2-spinner" size={compact ? 22 : 28} aria-hidden="true" />
+      <span>{label}…</span>
     </div>
   );
 }
 
-export function TableSkeleton({ rows = 5, cols = 6, className = "" }) {
-  return (
-    <Waiting
-      label="Đang tải danh sách"
-      className={`v2-placeholder-card ${className}`}
-    >
-      {repeat(rows + 1, (r) => (
-        <div key={r} className="v2-placeholder-row">
-          {repeat(cols, (c) => (
-            <Skeleton key={c} width={r ? "85%" : "55%"} height={r ? 14 : 12} />
-          ))}
-        </div>
-      ))}
-    </Waiting>
-  );
+export function TableSkeleton({ className = "" }) {
+  return <Waiting label="Đang tải danh sách" className={className} />;
 }
 
-export function CardSkeleton({ count = 3, className }) {
-  return (
-    <Waiting label="Đang tải nội dung" className={className}>
-      {repeat(count, (i) => (
-        <Skeleton key={i} variant="card" />
-      ))}
-    </Waiting>
-  );
+export function CardSkeleton({ className = "", compact = false }) {
+  return <Waiting label="Đang tải nội dung" className={className} compact={compact} />;
 }
 
-export function StatSkeleton({ count = 4, className = "" }) {
-  return (
-    <Waiting
-      label="Đang tải thống kê"
-      className={`v2-placeholder-stats ${className}`}
-    >
-      {repeat(count, (i) => (
-        <div className="v2-placeholder v2-placeholder-card" key={i}>
-          <Skeleton width="65%" height={12} />
-          <Skeleton width="34%" height={28} />
-        </div>
-      ))}
-    </Waiting>
-  );
+export function StatSkeleton({ className = "" }) {
+  return <Waiting label="Đang tải thống kê" className={className} compact />;
 }
 
-export function DetailSkeleton({ className }) {
-  return (
-    <Waiting label="Đang tải chi tiết" className={className}>
-      <Skeleton width="42%" height={28} />
-      <Skeleton variant="card" lines={4} />
-      <Skeleton variant="card" />
-    </Waiting>
-  );
+export function DetailSkeleton({ className = "" }) {
+  return <Waiting label="Đang tải chi tiết" className={className} />;
 }

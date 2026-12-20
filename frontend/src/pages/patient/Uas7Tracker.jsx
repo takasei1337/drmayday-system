@@ -330,10 +330,7 @@ export default function Uas7Tracker({
         error ? (
           <LoadState error={error} retry={loadAllScores} />
         ) : loading ? (
-          <div className="v2-diary-skeleton">
-            <CardSkeleton count={1} />
-            <CardSkeleton count={1} />
-          </div>
+          <CardSkeleton />
         ) : (
           <>
             {!eligible && (

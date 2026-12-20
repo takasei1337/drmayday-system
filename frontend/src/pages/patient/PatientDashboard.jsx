@@ -367,7 +367,7 @@ function RecordUpdates({ id }) {
     },
     [id],
   );
-  if (!updates.data?.length && !updates.error) return null;
+  if (!updates.loading && !updates.data?.length && !updates.error) return null;
   return (
     <LoadState {...updates}>
       <section className="ph-panel ph-update">

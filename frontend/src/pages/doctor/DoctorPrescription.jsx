@@ -1,6 +1,6 @@
 import { PrescriptionSummary } from "./ClinicalSummary";
 import "./clinical.css";
-import { Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
+import { LoaderCircle, Plus, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { belongsToRecord } from "../../components/common/recordScope";
 import RecordTabs from "../../components/common/RecordTabs";
 import LoadState from "../../components/common/LoadState";
@@ -735,7 +735,11 @@ export default function DoctorPrescription() {
                         onClick={handleSavePrescription}
                         className="base-btn base-btn-secondary w-full py-2.5 font-bold justify-center cursor-pointer text-xs"
                       >
-                        <Save size={17} aria-hidden="true" />
+                        {savingRx ? (
+                          <LoaderCircle size={17} className="v2-spinner" aria-hidden="true" />
+                        ) : (
+                          <Save size={17} aria-hidden="true" />
+                        )}
                         <span>{savingRx ? "Đang lưu..." : prescriptions.length ? "Lưu đơn" : "Lưu kết luận"}</span>
                       </button>
                       <button
@@ -747,7 +751,11 @@ export default function DoctorPrescription() {
                         }}
                         className="base-btn base-btn-primary w-full py-2.5 font-bold justify-center cursor-pointer text-xs"
                       >
-                        <ShieldCheck size={17} aria-hidden="true" />
+                        {completing ? (
+                          <LoaderCircle size={17} className="v2-spinner" aria-hidden="true" />
+                        ) : (
+                          <ShieldCheck size={17} aria-hidden="true" />
+                        )}
                         <span>{completing ? "Đang chốt..." : "Chốt bệnh án"}</span>
                       </button>
                     </div>

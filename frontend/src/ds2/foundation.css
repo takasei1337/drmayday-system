@@ -267,9 +267,9 @@ input[type="checkbox"] {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *:before,
-  *:after {
+  *:not(.v2-spinner),
+  *:not(.v2-spinner):before,
+  *:not(.v2-spinner):after {
     transition: none !important;
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;

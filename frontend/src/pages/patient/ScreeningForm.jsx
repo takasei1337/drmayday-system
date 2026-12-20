@@ -1,4 +1,4 @@
-import { Pencil, Send, TriangleAlert } from "lucide-react";
+import { LoaderCircle, Pencil, Send, TriangleAlert } from "lucide-react";
 import "./patient.css";
 import { useState, useEffect, useCallback } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
@@ -593,7 +593,11 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
               disabled={submittingUct || firstMissing !== -1}
               className="base-btn base-btn-primary base-btn-md w-full font-semibold cursor-pointer mt-3"
             >
-              <Send aria-hidden="true" size={18} />
+              {submittingUct ? (
+                <LoaderCircle aria-hidden="true" size={18} className="v2-spinner" />
+              ) : (
+                <Send aria-hidden="true" size={18} />
+              )}
               <span>{submittingUct ? "Đang gửi kết quả..." : "Lưu đánh giá UCT"}</span>
             </button>
           </form>}
@@ -995,6 +999,7 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
                 onClick={handleClassifyAndNext}
                 className="base-btn base-btn-primary base-btn-md font-semibold cursor-pointer"
               >
+                {classifying && <LoaderCircle aria-hidden="true" size={17} className="v2-spinner" />}
                 {classifying ? "Đang phân loại..." : "Tiếp tục"}
               </button>
             </div>
@@ -1189,6 +1194,7 @@ export default function ScreeningForm({ readOnly = false, embedded = false, reco
                 onClick={handleSubmitBaseline}
                 className="base-btn base-btn-primary base-btn-md font-semibold cursor-pointer"
               >
+                {submittingBaseline && <LoaderCircle aria-hidden="true" size={17} className="v2-spinner" />}
                 <span>{submittingBaseline ? "Đang lưu hồ sơ..." : "Hoàn tất sàng lọc"}</span>
               </button>
             </div>

@@ -1,4 +1,4 @@
-import { ArrowLeft, CircleX, Eye, EyeOff, Phone } from "lucide-react";
+import { ArrowLeft, CircleX, Eye, EyeOff, LoaderCircle, Phone } from "lucide-react";
 import { useState, useId } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
@@ -138,6 +138,7 @@ export default function ForgotPasswordPage() {
             disabled={submitting}
             className="base-btn base-btn-primary base-btn-md w-full"
           >
+            {submitting && <LoaderCircle size={18} className="v2-spinner" aria-hidden="true" />}
             <span>{submitting ? "Đang gửi OTP..." : "Gửi mã OTP"}</span>
           </button>
         </form>
@@ -199,6 +200,7 @@ export default function ForgotPasswordPage() {
             disabled={submitting}
             className="base-btn base-btn-primary base-btn-md w-full"
           >
+            {submitting && <LoaderCircle size={18} className="v2-spinner" aria-hidden="true" />}
             <span>{submitting ? "Đang cập nhật..." : "Xác nhận đổi mật khẩu"}</span>
           </button>
         </form>
