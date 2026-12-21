@@ -243,7 +243,7 @@ class TopologyService {
       `
         SELECT ma_chi_nhanh, ten_chi_nhanh, dia_chi, so_dien_thoai, trang_thai
         FROM public.chinhanh
-        ORDER BY ma_chi_nhanh ASC
+        ORDER BY ma_chi_nhanh DESC
       `
     );
 
@@ -705,7 +705,7 @@ class TopologyService {
       `SELECT ma_phong_kham, ma_chi_nhanh, ma_khoa_phong, ten_phong_kham
        FROM public.phongkham
        ${whereSql}
-       ORDER BY ma_phong_kham ASC`,
+       ORDER BY ma_phong_kham DESC`,
       params
     );
     const rows = result.rows;

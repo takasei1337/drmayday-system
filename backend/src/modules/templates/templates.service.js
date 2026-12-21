@@ -394,7 +394,7 @@ class TemplatesService {
     const allTemplates = await prisma.template.findMany({
       where,
     });
-    allTemplates.sort((a, b) => a.codeTemplate.localeCompare(b.codeTemplate) || a.id - b.id);
+    allTemplates.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt) || b.id - a.id);
     const total = allTemplates.length;
     const templates = allTemplates.slice(skip, skip + limit);
 

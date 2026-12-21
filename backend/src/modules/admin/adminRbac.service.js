@@ -508,7 +508,7 @@ class AdminRbacService {
         JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
         WHERE ($1::bigint IS NULL OR tk.ma_vai_tro = $1)
           AND ($2::text[] IS NULL OR (tk.ten_dang_nhap <> ALL($2) AND COALESCE(ng.so_dien_thoai, '') <> ALL($2)))
-        ORDER BY tk.ma_tai_khoan ASC
+        ORDER BY tk.ma_tai_khoan DESC
         LIMIT $3 OFFSET $4
         `,
         [roleId, excludeArr, limit, offset]
