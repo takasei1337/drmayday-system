@@ -589,19 +589,6 @@ export function Select({
       wrapperClassName={wrapperClassName}
       boxRef={boxRef}
     >
-      {(props.name || props.required) && (
-        <input
-          className="v2-visually-hidden"
-          tabIndex={-1}
-          aria-hidden="true"
-          name={props.name}
-          required={props.required}
-          disabled={props.disabled}
-          value={currentValue == null ? "" : String(currentValue)}
-          onChange={() => {}}
-          onInvalid={() => triggerRef.current?.focus()}
-        />
-      )}
       <button
         type="button"
         ref={triggerRef}
@@ -631,6 +618,19 @@ export function Select({
         </span>
       </button>
       <ChevronDown size={17} aria-hidden="true" />
+      {(props.name || props.required) && (
+        <input
+          className="v2-visually-hidden"
+          tabIndex={-1}
+          aria-hidden="true"
+          name={props.name}
+          required={props.required}
+          disabled={props.disabled}
+          value={currentValue == null ? "" : String(currentValue)}
+          onChange={() => {}}
+          onInvalid={() => triggerRef.current?.focus()}
+        />
+      )}
       {portalHost &&
         createPortal(
           <div

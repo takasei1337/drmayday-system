@@ -79,21 +79,21 @@ function RecordRow({ record: r }) {
             {initials}
           </span>
           {r.patient_id ? (
-            <Tooltip content={name} overflowOnly>
+            <Tooltip content={name} overflowOnly className="v2-truncate max-w-[180px]">
               <Link
                 to={withSource(`/admin/users/${r.patient_id}`)}
-                className="v2-truncate max-w-[190px] inline-block align-middle"
+                className="v2-truncate max-w-[180px] inline-block align-middle"
               >
                 {name}
               </Link>
             </Tooltip>
           ) : (
-            <TruncatedText text={name} maxWidthClass="max-w-[190px]" />
+            <TruncatedText text={name} maxWidthClass="max-w-[180px]" />
           )}
         </div>
       </td>
       <td className="ar-col-phone" data-label="Số điện thoại">
-        {r.phone || "—"}
+        <TruncatedText text={r.phone || "—"} maxWidthClass="max-w-[140px]" />
       </td>
       <td className="ar-col-type" data-label="Phân loại">
         <Tooltip content={clinicalMeta.label}>
@@ -102,10 +102,10 @@ function RecordRow({ record: r }) {
       </td>
       <td className="ar-col-doctor" data-label="Bác sĩ phụ trách">
         {r.assigned_doctor_id ? (
-          <Tooltip content={doctorName} overflowOnly>
+          <Tooltip content={doctorName} overflowOnly className="v2-truncate max-w-[180px]">
             <Link
               to={withSource(`/admin/users/${r.assigned_doctor_id}`)}
-              className="v2-truncate max-w-[190px] inline-block align-middle"
+              className="v2-truncate max-w-[180px] inline-block align-middle"
             >
               {doctorName}
             </Link>

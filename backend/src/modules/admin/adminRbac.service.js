@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const db = require('../../config/db');
 const prisma = require('../../config/prisma');
 const { createSheetError } = require('../../common/response');
+const { maskKeepLast3 } = require('../../utils/masking');
 
 const VN_PHONE_REGEX = /^(03|05|07|08|09)[0-9]{8}$/;
 const PERMISSION_NAME_REGEX = /^[a-z][a-z0-9_]*$/;
@@ -260,28 +261,29 @@ class AdminRbacService {
     const detail = {
       user_id: Number(row.ma_tai_khoan),
       full_name: row.ho_ten,
-      phone: row.so_dien_thoai || row.ten_dang_nhap,
+      phone: maskKeepLast3(row.so_dien_thoai || row.ten_dang_nhap),
       role_id: Number(row.ma_vai_tro),
       is_active: row.trang_thai_hoat_dong ? 1 : 0,
       gender: formatGenderOutput(row.gioi_tinh, extraProfile),
-      year_of_birth:
+      year_of_birth: maskKeepLast3(
         extraProfile?.yearOfBirth !== null && extraProfile?.yearOfBirth !== undefined
           ? Number(extraProfile.yearOfBirth)
           : row.ngay_sinh
             ? new Date(row.ngay_sinh).getUTCFullYear()
-            : null,
+            : null
+      ),
       career: row.nghe_nghiep ?? null,
       ethnic: row.dan_toc ?? null,
       hamlet_address: row.dia_chi_so_nha_thon_pho ?? null,
       commune_address: row.dia_chi_xa_phuong ?? null,
       city_address: row.dia_chi_tinh_tp ?? null,
       work_place: extraProfile?.workPlace ?? null,
-      health_insurance_number: row.bhyt_so_the ?? null,
+      health_insurance_number: maskKeepLast3(row.bhyt_so_the ?? null),
       health_insurance_validate:
         extraProfile?.healthInsuranceValidate ??
         (row.bhyt_gia_tri_den ? new Date(row.bhyt_gia_tri_den).toISOString().slice(0, 10) : null),
       next_of_kin_name: row.nguoi_nha_ho_ten_dia_chi ?? null,
-      next_of_kin_phone: row.nguoi_nha_so_dien_thoai ?? null,
+      next_of_kin_phone: maskKeepLast3(row.nguoi_nha_so_dien_thoai ?? null),
       avatar_url: row.duong_dan_anh_dai_dien ?? null,
       first_visit: toIsoOrNull(firstVisit),
     };
@@ -366,9 +368,6 @@ class AdminRbacService {
     const role = roleRes.rows[0];
     if (!role) {
       throw createSheetError('Vai trò không tồn tại', 9992, 404);
-    }
-    if (String(role.ten_vai_tro || '').trim().toLowerCase() === 'admin') {
-      throw createSheetError('Không thể gán vai trò Admin khi tạo tài khoản', 1004, 400);
     }
 
     const isPatient = isPatientRoleName(role.ten_vai_tro);

@@ -723,7 +723,7 @@ export default function UserManagement() {
                 onChange={(e) => setNewStaff({ ...newStaff, role_id: Number(e.target.value) })}
                 className="text-xs w-full"
               >
-                {staffRoleOptions.filter(r => r.role_id === 2).map((r) => (
+                {staffRoleOptions.filter(r => r.role_id === 1 || r.role_id === 2).map((r) => (
                   <option key={r.role_id} value={r.role_id}>
                     {r.role_name}
                   </option>

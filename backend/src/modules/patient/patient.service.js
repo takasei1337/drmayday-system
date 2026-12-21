@@ -1,5 +1,6 @@
 const db = require('../../config/db');
 const prisma = require('../../config/prisma');
+const { maskKeepLast3 } = require('../../utils/masking');
 const {
   createAppError,
   isValidVNPhone,
@@ -216,25 +217,37 @@ class PatientService {
       });
     } catch {}
 
+    const maskedPhone = maskKeepLast3(row.so_dien_thoai);
+    const rawYearOfBirth = extra?.yearOfBirth || (row.ngay_sinh ? new Date(row.ngay_sinh).getFullYear() : null);
+    const maskedDob = maskKeepLast3(row.ngay_sinh);
+    const maskedYob = maskKeepLast3(rawYearOfBirth);
+    const maskedBhyt = maskKeepLast3(row.bhyt_so_the);
+    const maskedKinPhone = maskKeepLast3(row.nguoi_nha_so_dien_thoai);
+
     const base = {
       ...row,
+      so_dien_thoai: maskedPhone,
+      ngay_sinh: maskedDob,
+      bhyt_so_the: maskedBhyt,
+      nguoi_nha_so_dien_thoai: maskedKinPhone,
       ma_benh_nhan: Number(row.ma_benh_nhan),
       ma_nguoi: Number(row.ma_nguoi),
       ma_tai_khoan: row.ma_tai_khoan ? Number(row.ma_tai_khoan) : null,
       id: Number(row.ma_benh_nhan),
       full_name: row.ho_ten,
-      phone: row.so_dien_thoai,
+      phone: maskedPhone,
       gender: extra?.genderRaw || row.gioi_tinh,
-      year_of_birth: extra?.yearOfBirth || (row.ngay_sinh ? new Date(row.ngay_sinh).getFullYear() : null),
+      year_of_birth: maskedYob,
+      date_of_birth: maskedDob || maskedYob,
       address: row.dia_chi_tinh_tp,
       career: row.nghe_nghiep,
       ethnicity: row.dan_toc,
-      health_insurance_number: row.bhyt_so_the,
+      health_insurance_number: maskedBhyt,
       health_insurance_validate: extra?.healthInsuranceValidate || row.bhyt_gia_tri_den || null,
       medical_history: extra?.medicalHistory || null,
       allergy_history: extra?.allergyHistory || null,
       next_of_kin_name: row.nguoi_nha_ho_ten_dia_chi,
-      next_of_kin_phone: row.nguoi_nha_so_dien_thoai,
+      next_of_kin_phone: maskedKinPhone,
     };
 
     if (includeRecords) {

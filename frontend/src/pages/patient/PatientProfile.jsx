@@ -27,7 +27,9 @@ function formValues(profile) {
     full_name: profile.full_name || stored.full_name || "",
     phone: profile.phone || stored.phone || "",
     gender: ["male", "nam"].includes(gender) ? "male" : "female",
-    date_of_birth: String(profile.date_of_birth || (profile.year_of_birth ? profile.year_of_birth + "-01-01" : "")).slice(0, 10),
+    date_of_birth: String(profile.date_of_birth || (profile.year_of_birth ? profile.year_of_birth + "-01-01" : "")).includes("*")
+      ? ""
+      : String(profile.date_of_birth || (profile.year_of_birth ? profile.year_of_birth + "-01-01" : "")).slice(0, 10),
     career: careers.some(option => option.value === career) ? career : "",
     ethnic: profile.ethnic || profile.dan_toc || "Kinh",
     health_insurance_number: profile.health_insurance_number || profile.bhyt_so_the || "",
@@ -56,10 +58,14 @@ function payload(values) {
     commune_address: null,
     hamlet_address: values.detail_address.trim() || null,
     next_of_kin_name: values.next_of_kin_name.trim() || null,
-    next_of_kin_phone: values.next_of_kin_phone.replace(/\s+/g, "") || undefined,
-    date_of_birth: values.date_of_birth || undefined,
+    next_of_kin_phone: values.next_of_kin_phone.includes("*")
+      ? undefined
+      : values.next_of_kin_phone.replace(/\s+/g, "") || undefined,
+    date_of_birth: values.date_of_birth && !values.date_of_birth.includes("*") ? values.date_of_birth : undefined,
     career: values.career || undefined,
-    health_insurance_number: values.health_insurance_number.trim().toUpperCase() || undefined,
+    health_insurance_number: values.health_insurance_number.includes("*")
+      ? undefined
+      : values.health_insurance_number.trim().toUpperCase() || undefined,
     health_insurance_validate: values.health_insurance_validate || undefined,
   };
 }
@@ -80,9 +86,10 @@ function ProfileForm({ initial }) {
   const [submitted, setSubmitted] = useState(false);
   const [failure, setFailure] = useState("");
   const changed = Object.keys(values).some(key => values[key] !== saved[key]);
+  const kinPhoneMasked = values.next_of_kin_phone.includes("*");
   const phoneCheck = validateVietnamesePhone(values.next_of_kin_phone);
   const nameError = !values.full_name.trim() && "Nhập họ và tên.";
-  const phoneError = values.next_of_kin_phone.trim() && !phoneCheck.isValid && phoneCheck.message;
+  const phoneError = !kinPhoneMasked && values.next_of_kin_phone.trim() && !phoneCheck.isValid && phoneCheck.message;
   const insured = Boolean(saved.health_insurance_number.trim());
 
   function bind(name) {

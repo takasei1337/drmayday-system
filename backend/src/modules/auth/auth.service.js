@@ -3,6 +3,7 @@ const db = require('../../config/db');
 const prisma = require('../../config/prisma');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { maskKeepLast3 } = require('../../utils/masking');
 const {
   createAppError,
   isValidVNPhone,
@@ -1450,11 +1451,11 @@ class AuthService {
     return {
       user_id: Number(row.ma_tai_khoan),
       full_name: row.ho_ten || '',
-      phone: row.so_dien_thoai || row.ten_dang_nhap,
+      phone: maskKeepLast3(row.so_dien_thoai || row.ten_dang_nhap),
       role_id: Number(row.ma_vai_tro),
       gender: extra?.genderRaw !== undefined ? extra.genderRaw : row.gioi_tinh === 'Nam' ? 'male' : row.gioi_tinh === 'Nu' ? 'female' : null,
-      year_of_birth: birthYear,
-      date_of_birth: dobYmd,
+      year_of_birth: maskKeepLast3(birthYear),
+      date_of_birth: maskKeepLast3(dobYmd),
       ma_his: row.ma_his || null,
       career: extra?.careerRaw !== undefined ? extra.careerRaw : (row.nghe_nghiep || null),
       ethnic: row.dan_toc || null,
@@ -1462,10 +1463,10 @@ class AuthService {
       commune_address: row.dia_chi_xa_phuong || null,
       city_address: row.dia_chi_tinh_tp || null,
       work_place: extra?.workPlace ?? null,
-      health_insurance_number: row.bhyt_so_the || null,
+      health_insurance_number: maskKeepLast3(row.bhyt_so_the || null),
       health_insurance_validate: bhytDate,
       next_of_kin_name: row.nguoi_nha_ho_ten_dia_chi || null,
-      next_of_kin_phone: row.nguoi_nha_so_dien_thoai || null,
+      next_of_kin_phone: maskKeepLast3(row.nguoi_nha_so_dien_thoai || null),
       avatar_url: row.duong_dan_anh_dai_dien || null,
       duong_dan_anh_dai_dien: row.duong_dan_anh_dai_dien || null,
       first_visit: firstVisitIso,

@@ -234,7 +234,7 @@
   display: flex;
   align-items: center;
   text-align: left;
-  padding-right: 36px;
+  padding: 8px 36px 8px 12px;
   cursor: pointer;
 }
 .v2-field-box .v2-select-trigger.is-placeholder {
