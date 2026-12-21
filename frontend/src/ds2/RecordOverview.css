@@ -157,6 +157,9 @@
   align-items: flex-end;
   gap: 12px;
 }
+.v2-new-record-controls .v2-field {
+  min-width: 220px;
+}
 
 .v2-patient-facts {
   margin: 0;

@@ -570,6 +570,8 @@ export function Sessions({ id, onCreate }) {
                       <Button
                         variant="secondary"
                         size="sm"
+                        iconOnly
+                        title="Xem chi tiết"
                         leadingIcon={<Eye size={15} />}
                         onClick={() => setSelectedSession({ session: row, stt })}
                       >

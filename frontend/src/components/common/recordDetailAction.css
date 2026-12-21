@@ -2,16 +2,14 @@
 .record-detail-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 6px 10px;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
   border: 1px solid transparent;
   border-radius: 8px;
   background: var(--v2-soft, #eef8f6);
   color: var(--v2-accent, #007d65);
-  font-size: 13px;
-  font-weight: 560;
-  white-space: nowrap;
   cursor: pointer;
   transition: background var(--v2-speed, 150ms), border-color var(--v2-speed, 150ms);
 }

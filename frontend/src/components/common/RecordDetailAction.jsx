@@ -24,7 +24,6 @@ export default function RecordDetailAction({
           aria-label={title || (code ? `${label} ${code}` : label)}
         >
           <Eye size={16} aria-hidden="true" />
-          <span>{label}</span>
         </button>
       </span>
     );

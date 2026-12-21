@@ -330,19 +330,23 @@ th[aria-sort]:not([aria-sort="none"]) .v2-sort {
   appearance: none;
   min-width: 0;
   width: 100%;
-  padding: 0 8px 0 0;
+  padding: 0 12px 0 0;
   border: none;
   height: 44px;
   background: transparent;
   color: var(--v2-ink);
   outline: none;
   font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .v2-search input::-webkit-search-cancel-button {
   appearance: none;
 }
 .v2-search input::placeholder {
   color: var(--v2-muted);
+  text-overflow: ellipsis;
 }
 .v2-search button {
   min-width: 44px;

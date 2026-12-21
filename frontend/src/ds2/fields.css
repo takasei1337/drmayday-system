@@ -230,7 +230,7 @@
   pointer-events: none;
   transition: transform 0.16s ease;
 }
-.v2-field-box button.v2-select-trigger {
+.v2-field-box button.v2-select-trigger.v2-control {
   display: flex;
   align-items: center;
   text-align: left;
