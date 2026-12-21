@@ -832,7 +832,15 @@ export default function TopologyManagement() {
                                 disabled={Boolean(searchQuery.trim()) || !row.hasChildren}
                                 title={row.isExpanded ? "Thu gọn danh sách" : "Mở rộng danh sách"}
                               >
-                                <ChevronRight size={16} aria-hidden />
+                                <ChevronRight
+                                  size={16}
+                                  aria-hidden
+                                  className={
+                                    row.isExpanded || searchQuery.trim()
+                                      ? "rotate-90 transition-transform"
+                                      : "transition-transform"
+                                  }
+                                />
                               </button>
 
                               <div className="w-7 h-7 rounded-lg bg-[var(--v2-soft)] text-[var(--v2-accent)] flex items-center justify-center shrink-0">
@@ -909,7 +917,15 @@ export default function TopologyManagement() {
                                 disabled={Boolean(searchQuery.trim()) || !row.hasChildren}
                                 title={row.isExpanded ? "Thu gọn phòng khám" : "Xem phòng khám của khoa"}
                               >
-                                <ChevronRight size={16} aria-hidden />
+                                <ChevronRight
+                                  size={16}
+                                  aria-hidden
+                                  className={
+                                    row.isExpanded || searchQuery.trim()
+                                      ? "rotate-90 transition-transform"
+                                      : "transition-transform"
+                                  }
+                                />
                               </button>
 
                               <div className="w-6 h-6 rounded-lg bg-[var(--v2-soft)] text-[var(--v2-accent)] flex items-center justify-center shrink-0">
@@ -1041,7 +1057,7 @@ export default function TopologyManagement() {
         /* ================= TAB BẢNG CƠ SỞ (FLAT) ================= */
         <div>
           <div className="overflow-x-auto base-table-container">
-            <table className="base-table w-full min-w-[960px]">
+            <table className="base-table w-full">
               <thead>
                 <tr>
                   <th className="whitespace-nowrap">Mã cơ sở</th>
@@ -1076,7 +1092,9 @@ export default function TopologyManagement() {
                         <td data-field="Địa chỉ trụ sở" className="text-sm text-[var(--v2-muted)] whitespace-nowrap">
                           <TruncatedText text={b.address || "—"} maxWidthClass="max-w-[240px]" />
                         </td>
-                        <td data-field="Hotline liên hệ" className="text-sm base-mono text-[var(--v2-ink)] whitespace-nowrap">{b.phone || "—"}</td>
+                        <td data-field="Hotline liên hệ" className="text-sm base-mono text-[var(--v2-ink)] whitespace-nowrap">
+                          <TruncatedText text={b.phone || "—"} maxWidthClass="max-w-[150px]" />
+                        </td>
                         <td data-field="Trạng thái" className="whitespace-nowrap">
                           <UnitStatus unit={b} />
                         </td>
@@ -1122,7 +1140,7 @@ export default function TopologyManagement() {
         /* ================= TAB BẢNG KHOA (FLAT) ================= */
         <div>
           <div className="overflow-x-auto base-table-container">
-            <table className="base-table w-full min-w-[1040px]">
+            <table className="base-table w-full">
               <thead>
                 <tr>
                   <th className="whitespace-nowrap">Mã khoa</th>
@@ -1207,7 +1225,7 @@ export default function TopologyManagement() {
         /* ================= TAB BẢNG PHÒNG KHÁM (FLAT) ================= */
         <div>
           <div className="overflow-x-auto base-table-container">
-            <table className="base-table w-full min-w-[920px]">
+            <table className="base-table w-full">
               <thead>
                 <tr>
                   <th className="whitespace-nowrap">Mã phòng</th>

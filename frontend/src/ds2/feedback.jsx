@@ -374,6 +374,7 @@ export function Tooltip({
   position = "top",
   children,
   className = "",
+  style,
   overflowOnly = false,
 }) {
   const id = useId();
@@ -435,6 +436,7 @@ export function Tooltip({
     <span
       ref={anchor}
       className={`v2-tip-anchor ${className}`}
+      style={style}
       onMouseEnter={show}
       onMouseLeave={leave}
       onFocus={show}
@@ -469,15 +471,34 @@ export function TruncatedText({
   text,
   children,
   maxWidthClass = "max-w-[240px]",
+  maxWidth,
   alwaysTooltip = false,
   position,
   className = "",
+  style,
 }) {
   const value =
     text ?? (["number", "string"].includes(typeof children) ? children : null);
+  const arbitraryMatch =
+    !maxWidth && typeof maxWidthClass === "string"
+      ? maxWidthClass.match(/max-w-\[([^\]]+)\]/)
+      : null;
+  const resolvedMaxWidth =
+    maxWidth != null
+      ? typeof maxWidth === "number"
+        ? `${maxWidth}px`
+        : maxWidth
+      : arbitraryMatch
+        ? arbitraryMatch[1]
+        : undefined;
   return (
     <Tooltip
       className={`v2-truncate ${maxWidthClass} ${className}`}
+      style={
+        resolvedMaxWidth
+          ? { maxWidth: resolvedMaxWidth, ...style }
+          : style
+      }
       overflowOnly={!alwaysTooltip}
       content={value}
       position={position}

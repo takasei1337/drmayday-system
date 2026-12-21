@@ -186,12 +186,15 @@ html:has(dialog.v2-modal[open]) {
   border-top: 1px solid var(--v2-line);
   margin: 8px 0;
 }
+@layer base {
+  .v2-tip-anchor,
+  .v2-truncate {
+    max-width: 100%;
+  }
+}
 .v2-tip-anchor {
   display: inline-block;
   vertical-align: middle;
-}
-:where(.v2-tip-anchor, .v2-truncate) {
-  max-width: 100%;
 }
 .v2-truncate,
 .v2-tip-anchor.v2-truncate {
