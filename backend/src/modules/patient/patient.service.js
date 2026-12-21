@@ -188,7 +188,7 @@ class PatientService {
   /**
    * pat02 / docpat02: Chi tiết 1 bệnh nhân (Main DB + Sub DB + danh sách hồ sơ tóm tắt)
    */
-  async getBenhNhanById(patientId, includeRecords = false) {
+  async getBenhNhanById(patientId, includeRecords = false, { maskSensitive = true } = {}) {
     const pid = parsePositiveIntId(patientId, 'Mã bệnh nhân');
 
     const res = await db.query(
@@ -217,37 +217,38 @@ class PatientService {
       });
     } catch {}
 
-    const maskedPhone = maskKeepLast3(row.so_dien_thoai);
     const rawYearOfBirth = extra?.yearOfBirth || (row.ngay_sinh ? new Date(row.ngay_sinh).getFullYear() : null);
-    const maskedDob = maskKeepLast3(row.ngay_sinh);
-    const maskedYob = maskKeepLast3(rawYearOfBirth);
-    const maskedBhyt = maskKeepLast3(row.bhyt_so_the);
-    const maskedKinPhone = maskKeepLast3(row.nguoi_nha_so_dien_thoai);
+    const maybeMask = (v) => (maskSensitive ? maskKeepLast3(v) : (v ?? null));
+    const displayPhone = maybeMask(row.so_dien_thoai);
+    const displayDob = maybeMask(row.ngay_sinh);
+    const displayYob = maybeMask(rawYearOfBirth);
+    const displayBhyt = maybeMask(row.bhyt_so_the);
+    const displayKinPhone = maybeMask(row.nguoi_nha_so_dien_thoai);
 
     const base = {
       ...row,
-      so_dien_thoai: maskedPhone,
-      ngay_sinh: maskedDob,
-      bhyt_so_the: maskedBhyt,
-      nguoi_nha_so_dien_thoai: maskedKinPhone,
+      so_dien_thoai: displayPhone,
+      ngay_sinh: displayDob,
+      bhyt_so_the: displayBhyt,
+      nguoi_nha_so_dien_thoai: displayKinPhone,
       ma_benh_nhan: Number(row.ma_benh_nhan),
       ma_nguoi: Number(row.ma_nguoi),
       ma_tai_khoan: row.ma_tai_khoan ? Number(row.ma_tai_khoan) : null,
       id: Number(row.ma_benh_nhan),
       full_name: row.ho_ten,
-      phone: maskedPhone,
+      phone: displayPhone,
       gender: extra?.genderRaw || row.gioi_tinh,
-      year_of_birth: maskedYob,
-      date_of_birth: maskedDob || maskedYob,
+      year_of_birth: displayYob,
+      date_of_birth: displayDob || displayYob,
       address: row.dia_chi_tinh_tp,
       career: row.nghe_nghiep,
       ethnicity: row.dan_toc,
-      health_insurance_number: maskedBhyt,
+      health_insurance_number: displayBhyt,
       health_insurance_validate: extra?.healthInsuranceValidate || row.bhyt_gia_tri_den || null,
       medical_history: extra?.medicalHistory || null,
       allergy_history: extra?.allergyHistory || null,
       next_of_kin_name: row.nguoi_nha_ho_ten_dia_chi,
-      next_of_kin_phone: maskedKinPhone,
+      next_of_kin_phone: displayKinPhone,
     };
 
     if (includeRecords) {

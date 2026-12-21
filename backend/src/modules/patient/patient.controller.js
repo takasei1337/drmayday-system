@@ -1,4 +1,5 @@
 const patientService = require('./patient.service');
+const { isStaffRole } = require('./patient.helpers');
 const patientFlowService = require('./patientFlow.service');
 const { successResponse, errorResponse, handleControllerError } = require('../../common/response');
 const { isStaffRole, resolvePatientIdForUser } = require('./patient.helpers');
@@ -24,7 +25,9 @@ class PatientController {
   async getBenhNhanById(req, res, next) {
     try {
       const pid = await patientService.assertPatientAccess(req.user, req.params.id);
-      const data = await patientService.getBenhNhanById(pid, false);
+      const data = await patientService.getBenhNhanById(pid, false, {
+        maskSensitive: !isStaffRole(req.user),
+      });
       return successResponse(res, data, 'Lấy thông tin bệnh nhân thành công');
     } catch (err) {
       return sendError(res, next, err);
@@ -117,7 +120,9 @@ class PatientController {
   // docpat02: Bác sĩ xem chi tiết bệnh nhân & danh sách hồ sơ
   async getDoctorPatientDetail(req, res, next) {
     try {
-      const data = await patientService.getBenhNhanById(req.params.id, true);
+      const data = await patientService.getBenhNhanById(req.params.id, true, {
+        maskSensitive: false,
+      });
       return successResponse(res, data, 'Lấy chi tiết bệnh nhân thành công');
     } catch (err) {
       return sendError(res, next, err);
