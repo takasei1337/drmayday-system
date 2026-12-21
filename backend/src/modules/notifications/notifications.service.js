@@ -1,13 +1,23 @@
 const db = require('../../config/db');
+const prisma = require('../../config/prisma');
 const { createAppError, isStaffRole, parsePositiveIntId } = require('../patient/patient.helpers');
 
 const APP_CODE = process.env.APP_CODE || 'DRMAYDAY_WEB';
 const ALLOWED_DEVICE_TYPES = new Set(['WEB', 'ANDROID', 'IOS', 'FLUTTER']);
 const ALLOWED_PROVIDERS = new Set(['FCM', 'APNS', 'WEB_PUSH']);
 const ALLOWED_NOTIF_TYPES = new Set([
-  'SYSTEM', 'INFO', 'PRESCRIPTION', 'UAS7', 'ALERT', 'DOCTOR', 'LESION', 'TOPOLOGY', 'FORM', 'USER',
+  'SYSTEM', 'INFO', 'PRESCRIPTION', 'UAS7', 'AAS', 'UCT', 'LAB', 'FOLLOWUP',
+  'ALERT', 'CRITICAL', 'BAO_DONG_DO', 'DOCTOR', 'LESION', 'TOPOLOGY', 'FORM', 'USER',
   'HE_THONG', 'NHAC_TAI_KHAM', 'NHAC_NHAT_KY', 'KET_QUA_CAN_LAM_SANG', 'DON_THUOC',
 ]);
+const SUBTYPE_CATEGORIES = new Set(['FORM', 'USER', 'TOPOLOGY', 'LESION', 'ALERT']);
+
+function _normalizeSubType(rawType) {
+  const t = String(rawType || '').trim().toUpperCase();
+  if (t === 'CRITICAL' || t === 'BAO_DONG_DO') return 'ALERT';
+  if (SUBTYPE_CATEGORIES.has(t)) return t;
+  return null;
+}
 
 function _mapNotifTypeToDb(rawType) {
   const t = String(rawType || 'HE_THONG').trim().toUpperCase();
@@ -15,7 +25,7 @@ function _mapNotifTypeToDb(rawType) {
     return t;
   }
   if (t === 'PRESCRIPTION') return 'DON_THUOC';
-  if (t === 'UAS7' || t === 'AAS') return 'NHAC_NHAT_KY';
+  if (t === 'UAS7' || t === 'AAS' || t === 'UCT') return 'NHAC_NHAT_KY';
   if (t === 'LAB') return 'KET_QUA_CAN_LAM_SANG';
   if (t === 'FOLLOWUP') return 'NHAC_TAI_KHAM';
   return 'HE_THONG';
@@ -46,16 +56,18 @@ function _assertSafeText(raw, label, { required = false, maxLen = 500 } = {}) {
 }
 
 function _formatNotification(row) {
+  const payload = row.du_lieu && typeof row.du_lieu === 'object' ? row.du_lieu : null;
+  const subType = payload?.sub_type ? _normalizeSubType(payload.sub_type) : null;
   return {
     id: String(row.ma_thong_bao),
     user_id: String(row.ma_tai_khoan),
     title: row.tieu_de,
     message: row.noi_dung,
     body: row.noi_dung,
-    type: row.ma_loai_thong_bao || 'HE_THONG',
+    type: subType || row.ma_loai_thong_bao || 'HE_THONG',
     is_read: Boolean(row.thoi_diem_doc),
     read_at: row.thoi_diem_doc ? new Date(row.thoi_diem_doc).toISOString() : null,
-    data: row.du_lieu ?? null,
+    data: payload,
     created_at: row.thoi_diem_tao ? new Date(row.thoi_diem_tao).toISOString() : new Date().toISOString(),
   };
 }
@@ -195,6 +207,9 @@ class NotificationsService {
         ? queryParams.app_code.trim()
         : APP_CODE;
 
+    await this._syncUpcomingRevisitReminders(user).catch(() => {});
+    await this._syncDailyUas7Reminder(user).catch(() => {});
+
     const conditions = [
       'ma_tai_khoan = $1',
       'thoi_diem_xoa IS NULL',
@@ -210,8 +225,16 @@ class NotificationsService {
 
     if (queryParams.type !== undefined && queryParams.type !== '') {
       const cleanType = _assertSafeText(String(queryParams.type), 'type', { maxLen: 40 }).toUpperCase();
-      params.push(_mapNotifTypeToDb(cleanType));
-      conditions.push(`ma_loai_thong_bao = $${params.length}`);
+      const subType = _normalizeSubType(cleanType);
+      if (subType) {
+        params.push(subType);
+        conditions.push(`COALESCE(du_lieu->>'sub_type', '') = $${params.length}`);
+      } else if (cleanType === 'HE_THONG' || cleanType === 'SYSTEM') {
+        conditions.push(`ma_loai_thong_bao = 'HE_THONG' AND COALESCE(du_lieu->>'sub_type', '') = ''`);
+      } else {
+        params.push(_mapNotifTypeToDb(cleanType));
+        conditions.push(`ma_loai_thong_bao = $${params.length}`);
+      }
     }
 
     const whereSql = conditions.join(' AND ');
@@ -273,17 +296,24 @@ class NotificationsService {
     const message = _assertSafeText(rawMsg, 'message', { required: true, maxLen: 1000 });
 
     let notifType = 'HE_THONG';
+    let subType = null;
     if (body.type !== undefined && body.type !== null) {
       const t = _assertSafeText(body.type, 'type', { maxLen: 40 }).toUpperCase();
       if (!ALLOWED_NOTIF_TYPES.has(t)) {
         throw createAppError('type thông báo không hợp lệ', 1004, 400);
       }
       notifType = _mapNotifTypeToDb(t);
+      subType = _normalizeSubType(t);
     }
 
     if (body.data !== undefined && body.data !== null && (typeof body.data !== 'object' || Array.isArray(body.data))) {
       throw createAppError('data phải là JSON object', 1003, 400);
     }
+
+    const mergedData =
+      subType || body.data
+        ? { ...(body.data || {}), ...(subType ? { sub_type: subType } : {}) }
+        : null;
 
     const appCode =
       typeof body.app_code === 'string' && body.app_code.trim() ? body.app_code.trim() : null;
@@ -292,7 +322,7 @@ class NotificationsService {
       `INSERT INTO public.thongbao (ma_tai_khoan, ma_loai_thong_bao, ma_ung_dung, tieu_de, noi_dung, du_lieu)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb)
        RETURNING *`,
-      [targetUid, notifType, appCode, title, message, body.data ? JSON.stringify(body.data) : null]
+      [targetUid, notifType, appCode, title, message, mergedData ? JSON.stringify(mergedData) : null]
     );
     return _formatNotification(insertRes.rows[0]);
   }
@@ -350,9 +380,152 @@ class NotificationsService {
     return {};
   }
 
+  async _syncUpcomingRevisitReminders(user) {
+    if (!user?.ma_tai_khoan || !user?.ma_nguoi) return;
+    const uid = Number(user.ma_tai_khoan);
+    const personId = Number(user.ma_nguoi);
+
+    if (isStaffRole(user)) {
+      const dueRes = await db.query(
+        `SELECT pk.ma_phien_kham, pk.ma_ho_so, pk.ngay_hen_tai_kham, pk.dan_do,
+                ng.ho_ten AS patient_name
+         FROM public.phienkham pk
+         JOIN public.hosobenhan hs ON pk.ma_ho_so = hs.ma_ho_so
+         JOIN public.nguoi ng ON hs.ma_benh_nhan = ng.ma_nguoi
+         WHERE hs.trang_thai IN ('pending', 'in_progress')
+           AND pk.ma_bac_si = $1
+           AND pk.ngay_hen_tai_kham IS NOT NULL
+           AND pk.ngay_hen_tai_kham::date >= CURRENT_DATE
+           AND pk.ngay_hen_tai_kham::date <= (CURRENT_DATE + INTERVAL '3 days')::date
+           AND NOT EXISTS (
+             SELECT 1 FROM public.thongbao tb
+             WHERE tb.ma_tai_khoan = $2
+               AND tb.ma_loai_thong_bao = 'NHAC_TAI_KHAM'
+               AND tb.thoi_diem_xoa IS NULL
+               AND tb.du_lieu->>'ma_phien_kham' = pk.ma_phien_kham::text
+               AND tb.du_lieu->>'reminder_role' = 'doctor'
+           )
+         ORDER BY pk.ngay_hen_tai_kham ASC
+         LIMIT 10`,
+        [personId, uid]
+      );
+
+      for (const row of dueRes.rows || []) {
+        const apptDate = new Date(row.ngay_hen_tai_kham);
+        const dateStr = Number.isNaN(apptDate.getTime())
+          ? String(row.ngay_hen_tai_kham)
+          : apptDate.toLocaleDateString('vi-VN');
+        const note = row.dan_do ? ` Ghi chú: ${String(row.dan_do).trim()}` : '';
+        await this.sendSystemNotification(uid, {
+          title: `Tới hẹn tái khám: ${row.patient_name || `HS-${row.ma_ho_so}`}`,
+          message: `Bệnh nhân ${row.patient_name || ''} (HS-${row.ma_ho_so}) có lịch hẹn tái khám ngày ${dateStr}.${note}`,
+          type: 'NHAC_TAI_KHAM',
+          data: {
+            medical_record_id: String(row.ma_ho_so),
+            ma_ho_so: Number(row.ma_ho_so),
+            ma_phien_kham: Number(row.ma_phien_kham),
+            ngay_hen_tai_kham: row.ngay_hen_tai_kham,
+            reminder_role: 'doctor',
+          },
+        });
+      }
+      return;
+    }
+
+    // Nhắc bệnh nhân khi sắp đến ngày hẹn tái khám (trong vòng 3 ngày tới)
+    const ptDueRes = await db.query(
+      `SELECT pk.ma_phien_kham, pk.ma_ho_so, pk.ngay_hen_tai_kham, pk.dan_do
+       FROM public.phienkham pk
+       JOIN public.hosobenhan hs ON pk.ma_ho_so = hs.ma_ho_so
+       WHERE hs.trang_thai IN ('pending', 'in_progress')
+         AND hs.ma_benh_nhan = $1
+         AND pk.ngay_hen_tai_kham IS NOT NULL
+         AND pk.ngay_hen_tai_kham::date >= CURRENT_DATE
+         AND pk.ngay_hen_tai_kham::date <= (CURRENT_DATE + INTERVAL '3 days')::date
+         AND NOT EXISTS (
+           SELECT 1 FROM public.thongbao tb
+           WHERE tb.ma_tai_khoan = $2
+             AND tb.ma_loai_thong_bao = 'NHAC_TAI_KHAM'
+             AND tb.thoi_diem_xoa IS NULL
+             AND tb.du_lieu->>'ma_phien_kham' = pk.ma_phien_kham::text
+             AND tb.du_lieu->>'reminder_role' = 'patient_due'
+         )
+       ORDER BY pk.ngay_hen_tai_kham ASC
+       LIMIT 5`,
+      [personId, uid]
+    );
+
+    for (const row of ptDueRes.rows || []) {
+      const apptDate = new Date(row.ngay_hen_tai_kham);
+      const dateStr = Number.isNaN(apptDate.getTime())
+        ? String(row.ngay_hen_tai_kham)
+        : apptDate.toLocaleDateString('vi-VN');
+      const note = row.dan_do ? ` Dặn dò: ${String(row.dan_do).trim()}` : '';
+      await this.sendSystemNotification(uid, {
+        title: `Sắp tới lịch tái khám (HS-${row.ma_ho_so})`,
+        message: `Bạn có lịch hẹn tái khám vào ngày ${dateStr} cho hồ sơ HS-${row.ma_ho_so}.${note}`,
+        type: 'NHAC_TAI_KHAM',
+        data: {
+          medical_record_id: String(row.ma_ho_so),
+          ma_ho_so: Number(row.ma_ho_so),
+          ma_phien_kham: Number(row.ma_phien_kham),
+          ngay_hen_tai_kham: row.ngay_hen_tai_kham,
+          reminder_role: 'patient_due',
+        },
+      });
+    }
+  }
+
+  async _syncDailyUas7Reminder(user) {
+    if (!user?.ma_tai_khoan || !user?.ma_nguoi || isStaffRole(user)) return;
+    const uid = Number(user.ma_tai_khoan);
+    const personId = Number(user.ma_nguoi);
+
+    const activeRes = await db.query(
+      `SELECT hs.ma_ho_so
+       FROM public.hosobenhan hs
+       WHERE hs.ma_benh_nhan = $1
+         AND hs.trang_thai = 'in_progress'
+         AND hs.loai_benh_an = 'MAN'
+         AND NOT EXISTS (
+           SELECT 1 FROM public.nhatkyuashangngay nk
+           WHERE nk.ma_benh_nhan = $1
+             AND nk.ngay_cham_diem = CURRENT_DATE
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM public.thongbao tb
+           WHERE tb.ma_tai_khoan = $2
+             AND tb.ma_loai_thong_bao = 'NHAC_NHAT_KY'
+             AND tb.thoi_diem_xoa IS NULL
+             AND tb.thoi_diem_tao::date = CURRENT_DATE
+         )
+       ORDER BY hs.ma_ho_so DESC
+       LIMIT 1`,
+      [personId, uid]
+    );
+    const row = activeRes.rows?.[0];
+    if (!row) return;
+
+    await this.sendSystemNotification(uid, {
+      title: `Nhắc ghi nhật ký UAS7 hôm nay (HS-${row.ma_ho_so})`,
+      message: 'Bạn chưa chấm điểm sẩn phù & mức độ ngứa hôm nay. Hãy cập nhật nhật ký UAS7 để bác sĩ theo dõi tiến triển điều trị.',
+      type: 'NHAC_NHAT_KY',
+      data: {
+        medical_record_id: String(row.ma_ho_so),
+        ma_ho_so: Number(row.ma_ho_so),
+      },
+    });
+  }
+
   async sendSystemNotification(userId, { title, message, type = 'HE_THONG', data = null }) {
     if (!userId || !title || !message) return null;
     const dbType = _mapNotifTypeToDb(type);
+    const subType = _normalizeSubType(type);
+    const mergedData =
+      subType || data
+        ? { ...(data || {}), ...(subType ? { sub_type: subType } : {}) }
+        : null;
+
     return db
       .query(
         `INSERT INTO public.thongbao (ma_tai_khoan, ma_loai_thong_bao, ma_ung_dung, tieu_de, noi_dung, du_lieu)
@@ -363,11 +536,132 @@ class NotificationsService {
           dbType,
           String(title).slice(0, 200),
           String(message).slice(0, 1000),
-          data ? JSON.stringify(data) : null,
+          mergedData ? JSON.stringify(mergedData) : null,
         ]
       )
       .then((r) => (r.rows[0] ? _formatNotification(r.rows[0]) : null))
       .catch(() => null);
+  }
+
+  async notifyAdmins({ title, message, type = 'HE_THONG', data = null }) {
+    try {
+      const res = await db.query(
+        `SELECT DISTINCT tk.ma_tai_khoan
+         FROM public.taikhoan tk
+         LEFT JOIN public.vaitro vt ON tk.ma_vai_tro = vt.ma_vai_tro
+         WHERE tk.trang_thai_hoat_dong = TRUE
+           AND (tk.ma_vai_tro = 1 OR LOWER(COALESCE(vt.ten_vai_tro, '')) IN ('admin', 'quan_tri', 'quan_tri_vien'))
+         LIMIT 30`
+      );
+      const ids = (res.rows || []).map((r) => Number(r.ma_tai_khoan)).filter((n) => n > 0);
+      await Promise.all(ids.map((id) => this.sendSystemNotification(id, { title, message, type, data })));
+    } catch {
+      return null;
+    }
+  }
+
+  async notifyAllDoctors({ title, message, type = 'HE_THONG', data = null }) {
+    try {
+      const res = await db.query(
+        `SELECT DISTINCT tk.ma_tai_khoan
+         FROM public.taikhoan tk
+         LEFT JOIN public.vaitro vt ON tk.ma_vai_tro = vt.ma_vai_tro
+         WHERE tk.trang_thai_hoat_dong = TRUE
+           AND (tk.ma_vai_tro = 2 OR LOWER(COALESCE(vt.ten_vai_tro, '')) IN ('bac_si', 'doctor'))
+         LIMIT 50`
+      );
+      const ids = (res.rows || []).map((r) => Number(r.ma_tai_khoan)).filter((n) => n > 0);
+      await Promise.all(ids.map((id) => this.sendSystemNotification(id, { title, message, type, data })));
+    } catch {
+      return null;
+    }
+  }
+
+  async notifyRecordDoctor(maHoSo, { title, message, type = 'HE_THONG', data = null, fallbackAllDoctors = false }) {
+    try {
+      const rid = Number(maHoSo);
+      if (!Number.isInteger(rid) || rid <= 0) {
+        if (fallbackAllDoctors) {
+          await this.notifyAllDoctors({ title, message, type, data });
+        }
+        return null;
+      }
+
+      let doctorUid = null;
+      const meta = await prisma.medicalRecordMeta
+        .findUnique({ where: { maHoSo: BigInt(rid) } })
+        .catch(() => null);
+      if (meta?.assignedDoctorId) {
+        doctorUid = Number(meta.assignedDoctorId);
+      }
+
+      if (!doctorUid) {
+        const pkRes = await db.query(
+          `SELECT tk.ma_tai_khoan
+           FROM public.phienkham pk
+           JOIN public.taikhoan tk ON tk.ma_nguoi = pk.ma_bac_si
+           WHERE pk.ma_ho_so = $1 AND tk.trang_thai_hoat_dong = TRUE
+           ORDER BY pk.ma_phien_kham DESC
+           LIMIT 1`,
+          [rid]
+        );
+        if (pkRes.rows?.[0]?.ma_tai_khoan) {
+          doctorUid = Number(pkRes.rows[0].ma_tai_khoan);
+        }
+      }
+
+      const payloadData = {
+        medical_record_id: String(rid),
+        ma_ho_so: rid,
+        ...(data || {}),
+      };
+
+      if (doctorUid) {
+        return await this.sendSystemNotification(doctorUid, {
+          title,
+          message,
+          type,
+          data: payloadData,
+        });
+      }
+
+      if (fallbackAllDoctors) {
+        await this.notifyAllDoctors({ title, message, type, data: payloadData });
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  async notifyRecordPatient(maHoSo, { title, message, type = 'HE_THONG', data = null }) {
+    try {
+      const rid = Number(maHoSo);
+      if (!Number.isInteger(rid) || rid <= 0) return null;
+      const res = await db.query(
+        `SELECT tk.ma_tai_khoan
+         FROM public.hosobenhan hs
+         JOIN public.taikhoan tk ON tk.ma_nguoi = hs.ma_benh_nhan
+         WHERE hs.ma_ho_so = $1
+         ORDER BY tk.ma_tai_khoan ASC
+         LIMIT 1`,
+        [rid]
+      );
+      const patientUid = res.rows?.[0]?.ma_tai_khoan ? Number(res.rows[0].ma_tai_khoan) : null;
+      if (!patientUid) return null;
+      return await this.sendSystemNotification(patientUid, {
+        title,
+        message,
+        type,
+        data: {
+          medical_record_id: String(rid),
+          ma_ho_so: rid,
+          ...(data || {}),
+        },
+      });
+    } catch {
+      return null;
+    }
   }
 }
 

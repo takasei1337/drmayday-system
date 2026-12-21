@@ -75,9 +75,11 @@ export default function Notifications({ title, resolveLink, icon }) {
                 <option value="TOPOLOGY">Cơ sở y tế</option>
               </>
             )}
-            <option value="HE_THONG">Hệ thống</option>
+            <option value="ALERT">Cảnh báo lâm sàng</option>
+            <option value="HE_THONG">Hệ thống & Hồ sơ</option>
             <option value="NHAC_TAI_KHAM">Nhắc tái khám</option>
-            <option value="NHAC_NHAT_KY">Nhắc nhật ký</option>
+            <option value="NHAC_NHAT_KY">Nhật ký UAS7 / UCT</option>
+            <option value="LESION">Ảnh tổn thương</option>
             <option value="DON_THUOC">Đơn thuốc</option>
             <option value="KET_QUA_CAN_LAM_SANG">Kết quả xét nghiệm</option>
           </Select>

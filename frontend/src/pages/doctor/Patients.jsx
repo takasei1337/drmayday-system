@@ -1,13 +1,22 @@
 import { useEffect, useState, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import { UserPlus } from "lucide-react";
+import toast from "react-hot-toast";
 import {
   readSearchPages,
   filterAndRankEndToEnd,
 } from "../../utils/searchUtils";
+import {
+  evaluatePasswordRules,
+  validateVietnamesePhone,
+} from "../../utils/validationUtils";
 import RecordDetailAction from "../../components/common/RecordDetailAction";
 import {
   Avatar,
   ExpandableSearchForm,
   FilterPanel,
+  Modal,
+  PasswordRequirements,
   TableHeader,
   Select,
   Input,
@@ -49,10 +58,21 @@ const statuses = ["pending", "in_progress", "completed"];
 const thisYear = new Date().getFullYear();
 
 export default function Patients() {
+  const navigate = useNavigate();
   const { params, page, limit, change, setPage, setLimit } = useList();
   const query = params.get("q") || "";
   const [keyword, setKeyword] = useState(query);
   const [draft, setDraft] = useState(null);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [createForm, setCreateForm] = useState({
+    full_name: "",
+    phone: "",
+    year_of_birth: "",
+    gender: "female",
+    password: "",
+    clinical_type: "",
+  });
   const filters = Object.fromEntries(
     Object.keys(blank).map((k) => [k, params.get(k) || ""]),
   );
@@ -148,9 +168,79 @@ export default function Patients() {
     value: draft?.[key] || "",
     onChange: (e) => setDraft({ ...draft, [key]: e.target.value }),
   });
+
+  const phoneValidation = validateVietnamesePhone(createForm.phone);
+  const passwordEval = evaluatePasswordRules(createForm.password);
+
+  async function handleCreatePatient(event) {
+    event.preventDefault();
+    if (creating) return;
+    if (!createForm.full_name.trim()) {
+      toast.error("Vui lòng nhập họ và tên bệnh nhân.");
+      return;
+    }
+    if (!phoneValidation.isValid) {
+      toast.error(phoneValidation.message || "Số điện thoại không hợp lệ.");
+      return;
+    }
+    if (!passwordEval.isValid) {
+      toast.error("Mật khẩu khởi tạo chưa đáp ứng đủ yêu cầu bảo mật.");
+      return;
+    }
+
+    setCreating(true);
+    try {
+      const created = await doctorService.createPatient({
+        full_name: createForm.full_name.trim(),
+        phone: createForm.phone.trim(),
+        year_of_birth: createForm.year_of_birth ? Number(createForm.year_of_birth) : undefined,
+        gender: createForm.gender,
+        password: createForm.password,
+      });
+      const newUserId = created?.user_id || created?.id;
+      setShowCreateModal(false);
+      setCreateForm({
+        full_name: "",
+        phone: "",
+        year_of_birth: "",
+        gender: "female",
+        password: "",
+        clinical_type: "",
+      });
+
+      if (newUserId && createForm.clinical_type) {
+        const record = await doctorService.openRecord(newUserId, createForm.clinical_type);
+        toast.success("Đã tạo bệnh nhân và mở hồ sơ điều trị mới.");
+        navigate(withSource(`/doctor/overview?recordId=${record.medical_record_id}`));
+        return;
+      }
+
+      toast.success("Đã tạo tài khoản bệnh nhân mới.");
+      if (newUserId) {
+        navigate(withSource(`/doctor/patients/${newUserId}`));
+      } else {
+        state.retry();
+      }
+    } catch (error) {
+      toast.error(error?.message || "Không thể tạo hồ sơ bệnh nhân mới.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
   return (
     <div className="mr-list doctor-directory space-y-5">
-      <h1>Bệnh nhân</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1>Bệnh nhân</h1>
+        <Button
+          variant="primary"
+          size="sm"
+          leadingIcon={<UserPlus size={16} />}
+          onClick={() => setShowCreateModal(true)}
+        >
+          Tạo bệnh nhân mới
+        </Button>
+      </div>
       <section className="ds-card">
         <TableHeader title={loading || state.error ? "Danh sách bệnh nhân" : `${total} bệnh nhân`}>
           <ExpandableSearchForm
@@ -370,6 +460,107 @@ export default function Patients() {
           />
         </LoadState>
       </section>
+
+      <Modal
+        open={showCreateModal}
+        onClose={() => !creating && setShowCreateModal(false)}
+        title="Tạo hồ sơ bệnh nhân mới"
+        size="lg"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={creating}
+              onClick={() => setShowCreateModal(false)}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              form="doctor-create-patient-form"
+              variant="primary"
+              size="sm"
+              loading={creating}
+              disabled={creating}
+            >
+              {createForm.clinical_type ? "Tạo bệnh nhân & mở hồ sơ" : "Tạo bệnh nhân"}
+            </Button>
+          </>
+        }
+      >
+        <form
+          id="doctor-create-patient-form"
+          onSubmit={handleCreatePatient}
+          className="grid grid-cols-1 md:grid-cols-2 gap-5 items-start"
+        >
+          <div className="space-y-3">
+            <Input
+              label="Họ và tên"
+              required
+              placeholder="VD: Nguyễn Văn A"
+              value={createForm.full_name}
+              onChange={(e) => setCreateForm((p) => ({ ...p, full_name: e.target.value }))}
+            />
+            <Input
+              label="Số điện thoại"
+              type="tel"
+              required
+              placeholder="09xxxxxxxx"
+              value={createForm.phone}
+              onChange={(e) => setCreateForm((p) => ({ ...p, phone: e.target.value }))}
+              error={createForm.phone.trim() && !phoneValidation.isValid ? phoneValidation.message : ""}
+            />
+            <div className="grid grid-cols-2 gap-3">
+              <Input
+                label="Năm sinh"
+                type="number"
+                required
+                min={1900}
+                max={thisYear}
+                placeholder="1995"
+                value={createForm.year_of_birth}
+                onChange={(e) => setCreateForm((p) => ({ ...p, year_of_birth: e.target.value }))}
+              />
+              <Select
+                label="Giới tính"
+                required
+                value={createForm.gender}
+                onChange={(e) => setCreateForm((p) => ({ ...p, gender: e.target.value }))}
+                options={[
+                  { value: "female", label: "Nữ" },
+                  { value: "male", label: "Nam" },
+                ]}
+              />
+            </div>
+            <Input
+              label="Mật khẩu khởi tạo"
+              type="password"
+              required
+              placeholder="Nhập mật khẩu đạt chuẩn..."
+              value={createForm.password}
+              onChange={(e) => setCreateForm((p) => ({ ...p, password: e.target.value }))}
+            />
+            <Select
+              label="Mở hồ sơ điều trị ngay (tùy chọn)"
+              value={createForm.clinical_type}
+              onChange={(e) => setCreateForm((p) => ({ ...p, clinical_type: e.target.value }))}
+              options={[
+                { value: "", label: "Chỉ tạo tài khoản bệnh nhân" },
+                { value: "CAP", label: "Mày đay cấp tính (CAP)" },
+                { value: "MAN", label: "Mày đay mạn tính (MAN)" },
+              ]}
+            />
+          </div>
+
+          <div className="space-y-3">
+            <PasswordRequirements password={createForm.password} />
+            <p className="text-xs text-[var(--v2-muted)] leading-relaxed">
+              Nếu chọn thể bệnh ngay tại đây, hệ thống sẽ tự động tạo bệnh án đầu tiên và chuyển sang màn hình khám bệnh.
+            </p>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

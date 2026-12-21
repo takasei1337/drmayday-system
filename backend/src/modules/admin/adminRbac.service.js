@@ -3,6 +3,7 @@ const db = require('../../config/db');
 const prisma = require('../../config/prisma');
 const { createSheetError } = require('../../common/response');
 const { maskKeepLast3 } = require('../../utils/masking');
+const notificationsService = require('../notifications/notifications.service');
 
 const VN_PHONE_REGEX = /^(03|05|07|08|09)[0-9]{8}$/;
 const PERMISSION_NAME_REGEX = /^[a-z][a-z0-9_]*$/;
@@ -460,6 +461,21 @@ class AdminRbacService {
       });
     }
 
+    const roleLabel = Number(roleId) === 1 ? 'Quản trị viên' : Number(roleId) === 2 ? 'Bác sĩ' : isPatient ? 'Bệnh nhân' : 'Nhân sự';
+    await Promise.all([
+      notificationsService.sendSystemNotification(Number(maTaiKhoan), {
+        title: 'Tài khoản hệ thống đã được khởi tạo',
+        message: `Tài khoản ${roleLabel} (${fullName}) của bạn đã sẵn sàng sử dụng trên DrMayDay.`,
+        type: 'HE_THONG',
+      }),
+      notificationsService.notifyAdmins({
+        title: `Tạo mới tài khoản ${roleLabel}: ${fullName}`,
+        message: `Đã khởi tạo tài khoản ${roleLabel} cho ${fullName} (#${maTaiKhoan}).`,
+        type: 'USER',
+        data: { user_id: Number(maTaiKhoan) },
+      }),
+    ]).catch(() => null);
+
     return {
       user_id: Number(maTaiKhoan),
       full_name: fullName,
@@ -508,7 +524,7 @@ class AdminRbacService {
         JOIN public.nguoi ng ON tk.ma_nguoi = ng.ma_nguoi
         WHERE ($1::bigint IS NULL OR tk.ma_vai_tro = $1)
           AND ($2::text[] IS NULL OR (tk.ten_dang_nhap <> ALL($2) AND COALESCE(ng.so_dien_thoai, '') <> ALL($2)))
-        ORDER BY tk.ma_tai_khoan ASC
+        ORDER BY tk.ma_tai_khoan DESC
         LIMIT $3 OFFSET $4
         `,
         [roleId, excludeArr, limit, offset]
@@ -795,6 +811,20 @@ class AdminRbacService {
         },
       })
       .catch(() => null);
+
+    await Promise.all([
+      notificationsService.sendSystemNotification(Number(existing.ma_tai_khoan), {
+        title: 'Cập nhật phân công công tác',
+        message: `Bạn vừa được phân công về Cơ sở CS-${branchId}, Khoa KH-${departmentId}${roomId !== null ? `, Phòng PK-${roomId}` : ''}.`,
+        type: 'HE_THONG',
+      }),
+      notificationsService.notifyAdmins({
+        title: `Phân công nhân sự #${existing.ma_tai_khoan}`,
+        message: `Đã cập nhật phân công công tác tại CS-${branchId} / KH-${departmentId} cho nhân sự #${existing.ma_tai_khoan}.`,
+        type: 'USER',
+        data: { user_id: Number(existing.ma_tai_khoan) },
+      }),
+    ]).catch(() => null);
 
     return {
       user_id: Number(existing.ma_tai_khoan),

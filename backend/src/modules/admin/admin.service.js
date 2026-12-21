@@ -7,7 +7,7 @@ const db = require('../../config/db');
 class AdminService {
   // Lấy danh sách chi nhánh
   async getChiNhanhList() {
-    const query = 'SELECT * FROM public.chinhanh ORDER BY ma_chi_nhanh ASC';
+    const query = 'SELECT * FROM public.chinhanh ORDER BY ma_chi_nhanh DESC';
     const result = await db.query(query);
     return result.rows;
   }
@@ -32,7 +32,7 @@ class AdminService {
       query += ' WHERE ma_chi_nhanh = $1';
       params.push(ma_chi_nhanh);
     }
-    query += ' ORDER BY ma_phong_kham ASC';
+    query += ' ORDER BY ma_phong_kham DESC';
     const result = await db.query(query, params);
     return result.rows;
   }
@@ -44,7 +44,7 @@ class AdminService {
              ng.ho_va_ten, ng.email, ng.so_dien_thoai, ng.gioi_tinh
       FROM public.nhanvien nv
       JOIN public.nguoi ng ON nv.ma_nguoi = ng.ma_nguoi
-      ORDER BY nv.ma_nhan_vien ASC
+      ORDER BY nv.ma_nhan_vien DESC
     `;
     const result = await db.query(query);
     return result.rows;

@@ -149,11 +149,11 @@ class DoctorFlowController {
         (await patientFlowService._getRecordOrThrow(rid, req.user)).ma_benh_nhan
       );
       if (patientUid) {
-        notificationsService
+        await notificationsService
           .sendSystemNotification(patientUid, {
             title: `Chỉ định cận lâm sàng mới (HS-${rid})`,
             message: `Bác sĩ đã chỉ định xét nghiệm: ${tests.join(', ')}`,
-            type: 'DOCTOR',
+            type: 'KET_QUA_CAN_LAM_SANG',
             data: { medical_record_id: String(rid) },
           })
           .catch(() => null);
@@ -226,11 +226,11 @@ class DoctorFlowController {
         const hs = await patientFlowService._getRecordOrThrow(labRow.ma_ho_so, req.user).catch(() => null);
         const patientUid = hs ? await patientFlowService._getAccountIdByPatientId(hs.ma_benh_nhan) : null;
         if (patientUid) {
-          notificationsService
+          await notificationsService
             .sendSystemNotification(patientUid, {
               title: `Đã có kết quả xét nghiệm LAB-#${labId}`,
               message: `Kết quả cận lâm sàng cho hồ sơ HS-${labRow.ma_ho_so} đã được bác sĩ cập nhật.`,
-              type: 'DOCTOR',
+              type: 'KET_QUA_CAN_LAM_SANG',
               data: { medical_record_id: String(labRow.ma_ho_so), lab_result_id: String(labId) },
             })
             .catch(() => null);
@@ -246,19 +246,6 @@ class DoctorFlowController {
     try {
       const payload = { ...(req.body || {}), medical_record_id: req.params.id };
       const data = await patientFlowService.createPrescription(req.user, payload);
-      const rid = parsePositiveIntId(req.params.id, 'medical_record_id');
-      const hs = await patientFlowService._getRecordOrThrow(rid, req.user).catch(() => null);
-      const patientUid = hs ? await patientFlowService._getAccountIdByPatientId(hs.ma_benh_nhan) : null;
-      if (patientUid) {
-        notificationsService
-          .sendSystemNotification(patientUid, {
-            title: `Đơn thuốc mới (HS-${rid})`,
-            message: `Bác sĩ đã kê đơn thuốc điều trị cho hồ sơ HS-${rid}. Vui lòng kiểm tra hướng dẫn dùng thuốc.`,
-            type: 'PRESCRIPTION',
-            data: { medical_record_id: String(rid) },
-          })
-          .catch(() => null);
-      }
       return sheetSuccess(res, data, 'Tạo đơn thuốc thành công', 201);
     } catch (err) {
       return handleControllerError(res, next, err);

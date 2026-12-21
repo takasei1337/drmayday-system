@@ -3,6 +3,7 @@ const prisma = require('../../config/prisma');
 const { supabase, bucketName } = require('../../config/supabase');
 const { createAppError, parsePositiveIntId } = require('../patient/patient.helpers');
 const patientFlowService = require('../patient/patientFlow.service');
+const notificationsService = require('../notifications/notifications.service');
 
 /**
  * MODULE TỔN THƯƠNG DA & KHO ẢNH (Slide 8, 9, 10, 11)
@@ -130,9 +131,11 @@ class LesionService {
   async analyzeLesionPhotoAi(photoId) {
     const pid = parsePositiveIntId(photoId, 'photo_id');
     const photoRes = await db.query(
-      `SELECT a.ma_anh, a.moc_tien_trien, a.diem_ngua_nrs, a.diem_dau_nrs, a.url_anh, t.duong_dan_url
+      `SELECT a.ma_anh, a.ma_dot_ton_thuong_da, a.moc_tien_trien, a.diem_ngua_nrs, a.diem_dau_nrs, a.url_anh,
+              t.duong_dan_url, d.ma_ho_so_man
        FROM public.anhchuptonthuong a
        LEFT JOIN public.tepdinhkem t ON a.ma_tep_dinh_kem = t.ma_tep_dinh_kem
+       LEFT JOIN public.dottonthuongda d ON a.ma_dot_ton_thuong_da = d.ma_dot_ton_thuong_da
        WHERE a.ma_anh = $1
        LIMIT 1`,
       [pid]
@@ -158,6 +161,24 @@ class LesionService {
       'UPDATE public.anhchuptonthuong SET so_luong_not_san = $1, chi_so_auas_cuc_bo = $2 WHERE ma_anh = $3',
       [hivesCount, auasScore, pid]
     );
+
+    let maHoSo = row.ma_ho_so_man ? Number(row.ma_ho_so_man) : null;
+    if (!maHoSo && row.ma_dot_ton_thuong_da) {
+      const epMeta = await prisma.lesionEpisodeMeta
+        .findUnique({ where: { maDotTonThuong: BigInt(row.ma_dot_ton_thuong_da) } })
+        .catch(() => null);
+      if (epMeta?.maHoSo) maHoSo = Number(epMeta.maHoSo);
+    }
+    if (maHoSo) {
+      await notificationsService
+        .notifyRecordPatient(maHoSo, {
+          title: `Ảnh tổn thương đã được đánh giá (HS-${maHoSo})`,
+          message: `Kết quả phân tích ảnh tổn thương: ~${hivesCount} nốt sẩn (chỉ số AUAS cục bộ: ${auasScore} — ${preset.hint}).`,
+          type: 'LESION',
+          data: { photo_id: String(pid) },
+        })
+        .catch(() => null);
+    }
 
     return {
       photo_id: String(pid),

@@ -68,8 +68,8 @@ export const medicalRecordService = {
     return extractArrayData(res);
   },
 
-  async createSession(recordId, config = {}) {
-    const res = await apiClient.post(`/medical_records/${recordId}/sessions`, {}, config);
+  async createSession(recordId, payload = {}, config = {}) {
+    const res = await apiClient.post(`/medical_records/${recordId}/sessions`, payload, config);
     if (!res.data?.ma_phien_kham) throw new Error("Chưa xác nhận được mã phiên khám. Hãy tải lại lịch sử.");
     return res.data;
   },

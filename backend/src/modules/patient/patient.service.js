@@ -188,7 +188,7 @@ class PatientService {
   /**
    * pat02 / docpat02: Chi tiết 1 bệnh nhân (Main DB + Sub DB + danh sách hồ sơ tóm tắt)
    */
-  async getBenhNhanById(patientId, includeRecords = false) {
+  async getBenhNhanById(patientId, includeRecords = false, { maskSensitive = true } = {}) {
     const pid = parsePositiveIntId(patientId, 'Mã bệnh nhân');
 
     const res = await db.query(
@@ -217,37 +217,38 @@ class PatientService {
       });
     } catch {}
 
-    const maskedPhone = maskKeepLast3(row.so_dien_thoai);
     const rawYearOfBirth = extra?.yearOfBirth || (row.ngay_sinh ? new Date(row.ngay_sinh).getFullYear() : null);
-    const maskedDob = maskKeepLast3(row.ngay_sinh);
-    const maskedYob = maskKeepLast3(rawYearOfBirth);
-    const maskedBhyt = maskKeepLast3(row.bhyt_so_the);
-    const maskedKinPhone = maskKeepLast3(row.nguoi_nha_so_dien_thoai);
+    const maybeMask = (v) => (maskSensitive ? maskKeepLast3(v) : (v ?? null));
+    const displayPhone = maybeMask(row.so_dien_thoai);
+    const displayDob = maybeMask(row.ngay_sinh);
+    const displayYob = maybeMask(rawYearOfBirth);
+    const displayBhyt = maybeMask(row.bhyt_so_the);
+    const displayKinPhone = maybeMask(row.nguoi_nha_so_dien_thoai);
 
     const base = {
       ...row,
-      so_dien_thoai: maskedPhone,
-      ngay_sinh: maskedDob,
-      bhyt_so_the: maskedBhyt,
-      nguoi_nha_so_dien_thoai: maskedKinPhone,
+      so_dien_thoai: displayPhone,
+      ngay_sinh: displayDob,
+      bhyt_so_the: displayBhyt,
+      nguoi_nha_so_dien_thoai: displayKinPhone,
       ma_benh_nhan: Number(row.ma_benh_nhan),
       ma_nguoi: Number(row.ma_nguoi),
       ma_tai_khoan: row.ma_tai_khoan ? Number(row.ma_tai_khoan) : null,
       id: Number(row.ma_benh_nhan),
       full_name: row.ho_ten,
-      phone: maskedPhone,
+      phone: displayPhone,
       gender: extra?.genderRaw || row.gioi_tinh,
-      year_of_birth: maskedYob,
-      date_of_birth: maskedDob || maskedYob,
+      year_of_birth: displayYob,
+      date_of_birth: displayDob || displayYob,
       address: row.dia_chi_tinh_tp,
       career: row.nghe_nghiep,
       ethnicity: row.dan_toc,
-      health_insurance_number: maskedBhyt,
+      health_insurance_number: displayBhyt,
       health_insurance_validate: extra?.healthInsuranceValidate || row.bhyt_gia_tri_den || null,
       medical_history: extra?.medicalHistory || null,
       allergy_history: extra?.allergyHistory || null,
       next_of_kin_name: row.nguoi_nha_ho_ten_dia_chi,
-      next_of_kin_phone: maskedKinPhone,
+      next_of_kin_phone: displayKinPhone,
     };
 
     if (includeRecords) {
@@ -783,6 +784,68 @@ class PatientService {
       throw err;
     } finally {
       client.release();
+    }
+
+    // Thông báo cho bệnh nhân khi mở phiên tái khám hoặc đặt lịch hẹn tái khám
+    if (data.ngay_hen_tai_kham || lanKhamThu > 1) {
+      try {
+        const ptRes = await db.query(
+          `SELECT tk.ma_tai_khoan AS patient_uid, ng.ho_ten AS patient_name
+           FROM public.hosobenhan hs
+           JOIN public.nguoi ng ON hs.ma_benh_nhan = ng.ma_nguoi
+           LEFT JOIN public.taikhoan tk ON tk.ma_nguoi = ng.ma_nguoi
+           WHERE hs.ma_ho_so = $1
+           ORDER BY tk.ma_tai_khoan ASC
+           LIMIT 1`,
+          [rid]
+        );
+        const ptInfo = ptRes.rows[0];
+        if (ptInfo?.patient_uid) {
+          const noteSuffix = data.dan_do ? ` Ghi chú: ${String(data.dan_do).trim()}` : '';
+          if (data.ngay_hen_tai_kham) {
+            const apptDate = new Date(data.ngay_hen_tai_kham);
+            const apptLabel = Number.isNaN(apptDate.getTime())
+              ? String(data.ngay_hen_tai_kham)
+              : apptDate.toLocaleString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: 'numeric',
+                });
+            await db.query(
+              `INSERT INTO public.thongbao (ma_tai_khoan, tieu_de, noi_dung, ma_loai_thong_bao, du_lieu)
+               VALUES ($1, $2, $3, 'NHAC_TAI_KHAM', $4::jsonb)`,
+              [
+                ptInfo.patient_uid,
+                `Lịch hẹn tái khám hồ sơ HS-${rid}`,
+                `Bác sĩ đã mở phiên tái khám và hẹn bạn vào ${apptLabel}.${noteSuffix}`,
+                JSON.stringify({
+                  medical_record_id: String(rid),
+                  ma_ho_so: rid,
+                  ma_phien_kham: Number(createdSession.ma_phien_kham),
+                  ngay_hen_tai_kham: data.ngay_hen_tai_kham,
+                }),
+              ]
+            );
+          } else {
+            await db.query(
+              `INSERT INTO public.thongbao (ma_tai_khoan, tieu_de, noi_dung, ma_loai_thong_bao, du_lieu)
+               VALUES ($1, $2, $3, 'HE_THONG', $4::jsonb)`,
+              [
+                ptInfo.patient_uid,
+                `Phiên tái khám lần #${lanKhamThu} (HS-${rid})`,
+                `Bác sĩ đã mở phiên khám lần #${lanKhamThu} trên hồ sơ HS-${rid}.${noteSuffix}`,
+                JSON.stringify({
+                  medical_record_id: String(rid),
+                  ma_ho_so: rid,
+                  ma_phien_kham: Number(createdSession.ma_phien_kham),
+                }),
+              ]
+            );
+          }
+        }
+      } catch {}
     }
 
     return {

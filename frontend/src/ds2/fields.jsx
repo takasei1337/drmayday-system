@@ -9,11 +9,16 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  Calendar,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleAlert,
   CircleCheck,
+  CircleHelp,
   CircleMinus,
+  Clock,
   Eye,
   EyeOff,
   LoaderCircle,
@@ -114,9 +119,90 @@ function Hint({ id, error, helperText }) {
   ) : null;
 }
 
+function LabelHint({ text }) {
+  const [open, setOpen] = useState(false);
+  const btnRef = useRef(null);
+  const popRef = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const node = popRef.current;
+    const anchor = btnRef.current;
+    if (!node || !anchor) return;
+
+    const place = () => {
+      const box = anchor.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(node.offsetWidth || 240, vw - 16);
+      const height = node.offsetHeight || 48;
+      const showBelow = box.top < height + 16;
+      const left = Math.max(8, Math.min(box.left + box.width / 2 - width / 2, vw - width - 8));
+
+      node.style.left = `${left}px`;
+      node.style.top = showBelow ? `${box.bottom + 8}px` : "auto";
+      node.style.bottom = showBelow ? "auto" : `${vh - box.top + 8}px`;
+      node.style.visibility = "visible";
+    };
+
+    place();
+    const closeOnOutside = (event) => {
+      if (
+        !btnRef.current?.contains(event.target) &&
+        !popRef.current?.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    const closeOnEsc = (event) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    document.addEventListener("pointerdown", closeOnOutside, true);
+    document.addEventListener("keydown", closeOnEsc);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      document.removeEventListener("pointerdown", closeOnOutside, true);
+      document.removeEventListener("keydown", closeOnEsc);
+    };
+  }, [open]);
+
+  if (!text) return null;
+  const portalHost =
+    open && typeof document !== "undefined"
+      ? btnRef.current?.closest("dialog") || document.body
+      : null;
+
+  return (
+    <span className="v2-label-hint">
+      <button
+        ref={btnRef}
+        type="button"
+        className="v2-label-hint-btn"
+        aria-label="Xem giải thích"
+        aria-expanded={open}
+        title={text}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <CircleHelp size={14} aria-hidden="true" />
+      </button>
+      {portalHost &&
+        createPortal(
+          <div ref={popRef} role="tooltip" className="v2-label-hint-popover">
+            {text}
+          </div>,
+          portalHost,
+        )}
+    </span>
+  );
+}
+
 function Field({
   id,
   label,
+  labelHint,
   required,
   error,
   helperText,
@@ -127,13 +213,18 @@ function Field({
 }) {
   return (
     <div className={cx("v2-field", wrapperClassName)}>
-      {(label || counter) && (
+      {(label || labelHint || counter) && (
         <div className="v2-field-head">
-          {label && (
-            <label htmlFor={id}>
-              {label}
-              {required && <span aria-hidden="true"> *</span>}
-            </label>
+          {(label || labelHint) && (
+            <span className="v2-field-label-wrap">
+              {label && (
+                <label htmlFor={id}>
+                  {label}
+                  {required && <span aria-hidden="true"> *</span>}
+                </label>
+              )}
+              <LabelHint text={labelHint} />
+            </span>
           )}
           {counter}
         </div>
@@ -238,8 +329,446 @@ export function Input({
   );
 }
 
-export function DatePicker(props) {
-  return <Input {...props} type="date" />;
+const WEEKDAYS_VI = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+const pad2 = (n) => String(n).padStart(2, "0");
+
+function parseDateValue(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const text = raw.trim();
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const hour = match[4] !== undefined ? Number(match[4]) : 0;
+  const minute = match[5] !== undefined ? Number(match[5]) : 0;
+  const d = new Date(year, month, day, hour, minute);
+  return Number.isNaN(d.getTime()) ? null : { year, month, day, hour, minute, date: d };
+}
+
+function toYmd(year, monthZero, day) {
+  return `${year}-${pad2(monthZero + 1)}-${pad2(day)}`;
+}
+
+function formatPickerDisplay(parsed, includeTime) {
+  if (!parsed) return "";
+  const base = `${pad2(parsed.day)}/${pad2(parsed.month + 1)}/${parsed.year}`;
+  return includeTime ? `${base} ${pad2(parsed.hour)}:${pad2(parsed.minute)}` : base;
+}
+
+export function DatePicker({
+  label,
+  labelHint,
+  helperText,
+  error,
+  placeholder,
+  className,
+  wrapperClassName,
+  value,
+  defaultValue,
+  onChange,
+  min,
+  max,
+  includeTime = false,
+  type,
+  ...props
+}) {
+  const withTime = Boolean(includeTime || type === "datetime-local");
+  const field = useField({ ...props, error, helperText });
+  const [innerValue, setInnerValue] = useState(() => defaultValue ?? "");
+  const currentValue = value !== undefined ? (value ?? "") : innerValue;
+  const parsed = parseDateValue(String(currentValue));
+  const minParsed = parseDateValue(typeof min === "string" ? min : "");
+  const maxParsed = parseDateValue(typeof max === "string" ? max : "");
+
+  const [open, setOpen] = useState(false);
+  const today = new Date();
+  const [viewYear, setViewYear] = useState(() => parsed?.year ?? today.getFullYear());
+  const [viewMonth, setViewMonth] = useState(() => parsed?.month ?? today.getMonth());
+  const [hourText, setHourText] = useState(() => pad2(parsed?.hour ?? today.getHours()));
+  const [minuteText, setMinuteText] = useState(() => pad2(parsed?.minute ?? today.getMinutes()));
+
+  const boxRef = useRef(null);
+  const triggerRef = useRef(null);
+  const panelRef = useRef(null);
+
+  useEffect(() => {
+    if (open) {
+      const base = parsed || {
+        year: today.getFullYear(),
+        month: today.getMonth(),
+        hour: today.getHours(),
+        minute: today.getMinutes(),
+      };
+      setViewYear(base.year);
+      setViewMonth(base.month);
+      setHourText(pad2(base.hour));
+      setMinuteText(pad2(base.minute));
+    }
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (!open || props.disabled || props.readOnly) return;
+    const node = panelRef.current;
+    const anchorEl = boxRef.current || triggerRef.current;
+    if (!node || !anchorEl) return;
+
+    const place = () => {
+      const box = anchorEl.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const below = vh - box.bottom - 12;
+      const above = box.top - 12;
+      const panelH = node.offsetHeight || 340;
+      const upwards = below < Math.min(panelH, 280) && above > below;
+      const width = Math.min(node.offsetWidth || 300, vw - 16);
+      const left = Math.max(8, Math.min(box.left, vw - width - 8));
+
+      node.style.left = left + "px";
+      node.style.top = upwards ? "auto" : box.bottom + 6 + "px";
+      node.style.bottom = upwards ? vh - box.top + 6 + "px" : "auto";
+      node.style.visibility = box.top >= vh || box.bottom < 0 ? "hidden" : "visible";
+    };
+
+    place();
+    const dismiss = (event) => {
+      if (
+        !boxRef.current?.contains(event.target) &&
+        !panelRef.current?.contains(event.target)
+      ) {
+        setOpen(false);
+      }
+    };
+    const closeOnEsc = (event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
+      }
+    };
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("keydown", closeOnEsc);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("keydown", closeOnEsc);
+    };
+  }, [open, props.disabled, props.readOnly]);
+
+  const emitValue = (nextVal) => {
+    if (value === undefined) setInnerValue(nextVal);
+    onChange?.({ target: { value: nextVal, name: props.name } });
+  };
+
+  const isDayDisabled = (y, m, d) => {
+    const ymd = toYmd(y, m, d);
+    if (minParsed && ymd < toYmd(minParsed.year, minParsed.month, minParsed.day)) return true;
+    if (maxParsed && ymd > toYmd(maxParsed.year, maxParsed.month, maxParsed.day)) return true;
+    return false;
+  };
+
+  const buildGrid = () => {
+    const first = new Date(viewYear, viewMonth, 1);
+    const startOffset = (first.getDay() + 6) % 7; // T2 = 0 ... CN = 6
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+    const cells = [];
+
+    for (let i = startOffset - 1; i >= 0; i--) {
+      const m = viewMonth === 0 ? 11 : viewMonth - 1;
+      const y = viewMonth === 0 ? viewYear - 1 : viewYear;
+      cells.push({ y, m, d: prevMonthDays - i, outside: true });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      cells.push({ y: viewYear, m: viewMonth, d, outside: false });
+    }
+    let nextD = 1;
+    while (cells.length < 42) {
+      const m = viewMonth === 11 ? 0 : viewMonth + 1;
+      const y = viewMonth === 11 ? viewYear + 1 : viewYear;
+      cells.push({ y, m, d: nextD++, outside: true });
+    }
+    return cells;
+  };
+
+  const selectDay = (y, m, d, closeAfter = !withTime) => {
+    if (isDayDisabled(y, m, d)) return;
+    const h = Math.max(0, Math.min(23, Number(hourText) || 0));
+    const minVal = Math.max(0, Math.min(59, Number(minuteText) || 0));
+    const nextVal = withTime
+      ? `${toYmd(y, m, d)}T${pad2(h)}:${pad2(minVal)}`
+      : toYmd(y, m, d);
+    emitValue(nextVal);
+    if (closeAfter) {
+      setOpen(false);
+      triggerRef.current?.focus({ preventScroll: true });
+    }
+  };
+
+  const updateTime = (nextH, nextM) => {
+    const h = Math.max(0, Math.min(23, Number(nextH) || 0));
+    const m = Math.max(0, Math.min(59, Number(nextM) || 0));
+    setHourText(pad2(h));
+    setMinuteText(pad2(m));
+    const target = parsed || {
+      year: viewYear,
+      month: viewMonth,
+      day: today.getDate(),
+    };
+    if (!isDayDisabled(target.year, target.month, target.day)) {
+      emitValue(`${toYmd(target.year, target.month, target.day)}T${pad2(h)}:${pad2(m)}`);
+    }
+  };
+
+  const shiftMonth = (delta) => {
+    const d = new Date(viewYear, viewMonth + delta, 1);
+    setViewYear(d.getFullYear());
+    setViewMonth(d.getMonth());
+  };
+
+  const display = formatPickerDisplay(parsed, withTime);
+  const canClear = Boolean(display && !props.required && !props.disabled && !props.readOnly);
+  const portalHost =
+    open && !props.disabled && !props.readOnly && typeof document !== "undefined"
+      ? boxRef.current?.closest("dialog") || document.body
+      : null;
+
+  const yearStart = minParsed ? minParsed.year : 1920;
+  const yearEnd = maxParsed ? Math.max(maxParsed.year, today.getFullYear() + 5) : today.getFullYear() + 10;
+  const years = [];
+  for (let y = yearEnd; y >= yearStart; y--) years.push(y);
+
+  return (
+    <Field
+      {...field}
+      label={label}
+      labelHint={labelHint}
+      required={props.required}
+      error={error}
+      helperText={helperText}
+      wrapperClassName={wrapperClassName}
+      boxRef={boxRef}
+    >
+      <button
+        type="button"
+        ref={triggerRef}
+        id={field.id}
+        aria-label={props["aria-label"]}
+        aria-labelledby={props["aria-labelledby"]}
+        aria-invalid={field["aria-invalid"]}
+        aria-describedby={field["aria-describedby"]}
+        aria-expanded={open}
+        disabled={props.disabled}
+        className={cx(
+          "v2-control v2-date-trigger",
+          !display && "is-placeholder",
+          className,
+        )}
+        onClick={() => {
+          if (props.disabled || props.readOnly) return;
+          setOpen((prev) => !prev);
+        }}
+      >
+        <span className="v2-date-value">
+          {display || placeholder || (withTime ? "dd/mm/yyyy --:--" : "dd/mm/yyyy")}
+        </span>
+      </button>
+      {canClear && (
+        <button
+          type="button"
+          className="v2-field-action"
+          aria-label="Xóa ngày"
+          onClick={(e) => {
+            e.stopPropagation();
+            emitValue("");
+          }}
+        >
+          <X size={15} aria-hidden="true" />
+        </button>
+      )}
+      <span className="v2-date-icon" aria-hidden="true">
+        <Calendar size={17} />
+      </span>
+      {(props.name || props.required) && (
+        <input
+          className="v2-visually-hidden"
+          tabIndex={-1}
+          aria-hidden="true"
+          name={props.name}
+          required={props.required}
+          disabled={props.disabled}
+          value={String(currentValue || "")}
+          onChange={() => {}}
+          onInvalid={() => triggerRef.current?.focus()}
+        />
+      )}
+      {portalHost &&
+        createPortal(
+          <div
+            ref={panelRef}
+            className="v2-cal-panel"
+            role="dialog"
+            aria-label={typeof label === "string" ? label : "Chọn ngày"}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="v2-cal-head">
+              <button
+                type="button"
+                className="v2-cal-nav"
+                aria-label="Tháng trước"
+                onClick={() => shiftMonth(-1)}
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <div className="v2-cal-title">
+                <span>Tháng {viewMonth + 1}</span>
+                <select
+                  aria-label="Chọn năm"
+                  className="v2-cal-year-select"
+                  value={viewYear}
+                  onChange={(e) => setViewYear(Number(e.target.value))}
+                >
+                  {years.map((y) => (
+                    <option key={y} value={y}>
+                      {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                className="v2-cal-nav"
+                aria-label="Tháng sau"
+                onClick={() => shiftMonth(1)}
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+
+            <div className="v2-cal-weekdays">
+              {WEEKDAYS_VI.map((w) => (
+                <span key={w}>{w}</span>
+              ))}
+            </div>
+
+            <div className="v2-cal-grid">
+              {buildGrid().map((cell, i) => {
+                const disabled = isDayDisabled(cell.y, cell.m, cell.d);
+                const isToday =
+                  cell.y === today.getFullYear() &&
+                  cell.m === today.getMonth() &&
+                  cell.d === today.getDate();
+                const isSelected =
+                  parsed &&
+                  cell.y === parsed.year &&
+                  cell.m === parsed.month &&
+                  cell.d === parsed.day;
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    disabled={disabled}
+                    className={cx(
+                      "v2-cal-day",
+                      cell.outside && "is-outside",
+                      isToday && "is-today",
+                      isSelected && "is-selected",
+                    )}
+                    onClick={() => selectDay(cell.y, cell.m, cell.d, !withTime)}
+                  >
+                    {cell.d}
+                  </button>
+                );
+              })}
+            </div>
+
+            {withTime && (
+              <div className="v2-cal-time">
+                <span className="v2-cal-time-label">
+                  <Clock size={14} aria-hidden="true" />
+                  Giờ hẹn
+                </span>
+                <div className="v2-cal-time-inputs">
+                  <select
+                    aria-label="Giờ"
+                    value={hourText}
+                    onChange={(e) => updateTime(e.target.value, minuteText)}
+                  >
+                    {Array.from({ length: 24 }, (_, i) => pad2(i)).map((h) => (
+                      <option key={h} value={h}>
+                        {h}
+                      </option>
+                    ))}
+                  </select>
+                  <span>:</span>
+                  <select
+                    aria-label="Phút"
+                    value={minuteText}
+                    onChange={(e) => updateTime(hourText, e.target.value)}
+                  >
+                    {Array.from({ length: 12 }, (_, i) => pad2(i * 5)).map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            <div className="v2-cal-foot">
+              <button
+                type="button"
+                className="v2-cal-foot-btn"
+                onClick={() => {
+                  const now = new Date();
+                  setViewYear(now.getFullYear());
+                  setViewMonth(now.getMonth());
+                  setHourText(pad2(now.getHours()));
+                  setMinuteText(pad2(now.getMinutes()));
+                  if (!isDayDisabled(now.getFullYear(), now.getMonth(), now.getDate())) {
+                    emitValue(
+                      withTime
+                        ? `${toYmd(now.getFullYear(), now.getMonth(), now.getDate())}T${pad2(now.getHours())}:${pad2(now.getMinutes())}`
+                        : toYmd(now.getFullYear(), now.getMonth(), now.getDate()),
+                    );
+                  }
+                }}
+              >
+                Hôm nay
+              </button>
+              <div className="v2-cal-foot-actions">
+                {!props.required && (
+                  <button
+                    type="button"
+                    className="v2-cal-foot-btn is-muted"
+                    onClick={() => {
+                      emitValue("");
+                      setOpen(false);
+                    }}
+                  >
+                    Xóa
+                  </button>
+                )}
+                {withTime && (
+                  <button
+                    type="button"
+                    className="v2-cal-foot-btn is-primary"
+                    onClick={() => setOpen(false)}
+                  >
+                    Xong
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>,
+          portalHost,
+        )}
+    </Field>
+  );
 }
 
 export function Textarea({

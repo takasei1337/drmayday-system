@@ -201,6 +201,11 @@ export const doctorService = {
 
     return normalizeQueueRecord(merged);
   },
+
+  async createPatient(payload, config = {}) {
+    const res = await apiClient.post("/doctor/patients", payload, config);
+    return res?.data || null;
+  },
 };
 
 export default doctorService;

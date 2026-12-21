@@ -1,5 +1,6 @@
 const db = require('../../config/db');
 const bcrypt = require('bcryptjs');
+const notificationsService = require('../notifications/notifications.service');
 
 /**
  * Helper kiểm tra định dạng số điện thoại Việt Nam (10 chữ số: 03/05/07/08/09...)
@@ -173,6 +174,15 @@ class Docpat02Service {
       ]);
 
       await client.query('COMMIT');
+
+      await notificationsService
+        .notifyAdmins({
+          title: `Hồ sơ bệnh nhân mới tại viện: ${fullName}`,
+          message: `Tài khoản bệnh nhân ${fullName} (BN-${ma_nguoi}) đã được khởi tạo tại cơ sở y tế.`,
+          type: 'USER',
+          data: { patient_id: Number(ma_nguoi) },
+        })
+        .catch(() => null);
 
       return {
         user_id: Number(ma_nguoi),

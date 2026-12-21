@@ -27,7 +27,10 @@ function getNotificationIcon(type) {
 }
 
 function resolveNotificationLink(n) {
-  return { FORM: "/admin/form-builder", TOPOLOGY: "/admin/topology", USER: "/admin/users" }[n.type] || "/admin";
+  const recordId = n.data?.medical_record_id ?? n.data?.ma_ho_so;
+  if (recordId) return `/admin/records/${encodeURIComponent(recordId)}`;
+  if (n.data?.user_id) return `/admin/users/${encodeURIComponent(n.data.user_id)}`;
+  return { FORM: "/admin/form-builder", TOPOLOGY: "/admin/topology", USER: "/admin/users" }[n.type] || "/admin/records";
 }
 
 export default function AdminNotifications() {
