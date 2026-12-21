@@ -645,19 +645,19 @@ export function Sessions({ id, onCreate }) {
       >
         <form id="doctor-open-session-form" onSubmit={create} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <Input
+            <DatePicker
               label="Ngày giờ khám"
-              type="datetime-local"
+              includeTime
               value={sessionForm.ngay_kham}
               onChange={(e) => setSessionForm((prev) => ({ ...prev, ngay_kham: e.target.value }))}
             />
-            <Input
+            <DatePicker
               label="Ngày giờ hẹn tái khám"
-              type="datetime-local"
+              labelHint="Hệ thống sẽ nhắc bạn và bệnh nhân khi gần đến hẹn."
+              includeTime
               min={toLocalDateTimeInput()}
               value={sessionForm.ngay_hen_tai_kham}
               onChange={(e) => setSessionForm((prev) => ({ ...prev, ngay_hen_tai_kham: e.target.value }))}
-              helperText="Hệ thống sẽ nhắc bạn và bệnh nhân khi gần đến hẹn."
             />
           </div>
           <Textarea
