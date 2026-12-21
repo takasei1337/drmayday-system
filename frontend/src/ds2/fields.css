@@ -226,7 +226,8 @@
 }
 .v2-field-box :is(select, .v2-select-trigger) + svg {
   position: absolute;
-  right: 0;
+  right: 12px;
+  margin-right: 0;
   pointer-events: none;
   transition: transform 0.16s ease;
 }

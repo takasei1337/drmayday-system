@@ -406,7 +406,12 @@ export function ExpandableSearchForm({
   const edited = useRef(false);
   const [composing, setComposing] = useState(false);
   const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
   const hint = showReconciliationHint && helperHint;
+  const compactPlaceholder =
+    !focused && !value.trim() && placeholder.length > 20
+      ? placeholder.slice(0, 18).replace(/[\s,]+$/, "") + "..."
+      : placeholder;
 
   useLayoutEffect(() => {
     const panel = popup.current;
@@ -510,6 +515,7 @@ export function ExpandableSearchForm({
           if (edited.current && value.trim())
             saveSearchHistory(historyScope, value.trim());
           edited.current = false;
+          setFocused(false);
           setOpen(false);
         }
       }}
@@ -529,14 +535,17 @@ export function ExpandableSearchForm({
           ref={input}
           type="search"
           aria-label={ariaLabel}
-          placeholder={placeholder}
+          placeholder={compactPlaceholder}
           aria-describedby={hint ? id : undefined}
           autoComplete="off"
           value={value}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
           aria-controls={open ? id + "-history" : undefined}
-          onFocus={() => showRecent()}
+          onFocus={() => {
+            setFocused(true);
+            showRecent();
+          }}
           onClick={() => showRecent()}
           onChange={(event) => {
             showRecent(event.target.value);
