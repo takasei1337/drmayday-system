@@ -548,21 +548,17 @@
   background: var(--v2-soft);
 }
 .v2-label-hint-popover {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 8px);
-  transform: translateX(-50%);
-  z-index: 40;
+  position: fixed;
+  z-index: 1200;
   width: max-content;
-  max-width: 240px;
+  max-width: min(260px, calc(100vw - 16px));
   padding: 8px 10px;
   border-radius: 10px;
   background: var(--v2-ink, #17273b);
   color: #fff;
-  font-size: 12px;
-  font-weight: 450;
-  line-height: 1.45;
+  font: 450 12px/1.45 var(--v2-font);
   box-shadow: 0 10px 24px -8px rgb(23 39 59 / 0.35);
+  visibility: hidden;
   pointer-events: none;
 }
 

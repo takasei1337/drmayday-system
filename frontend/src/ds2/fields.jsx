@@ -121,28 +121,64 @@ function Hint({ id, error, helperText }) {
 
 function LabelHint({ text }) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef(null);
+  const btnRef = useRef(null);
+  const popRef = useRef(null);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return;
+    const node = popRef.current;
+    const anchor = btnRef.current;
+    if (!node || !anchor) return;
+
+    const place = () => {
+      const box = anchor.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const width = Math.min(node.offsetWidth || 240, vw - 16);
+      const height = node.offsetHeight || 48;
+      const showBelow = box.top < height + 16;
+      const left = Math.max(8, Math.min(box.left + box.width / 2 - width / 2, vw - width - 8));
+
+      node.style.left = `${left}px`;
+      node.style.top = showBelow ? `${box.bottom + 8}px` : "auto";
+      node.style.bottom = showBelow ? "auto" : `${vh - box.top + 8}px`;
+      node.style.visibility = "visible";
+    };
+
+    place();
     const closeOnOutside = (event) => {
-      if (!wrapRef.current?.contains(event.target)) setOpen(false);
+      if (
+        !btnRef.current?.contains(event.target) &&
+        !popRef.current?.contains(event.target)
+      ) {
+        setOpen(false);
+      }
     };
     const closeOnEsc = (event) => {
       if (event.key === "Escape") setOpen(false);
     };
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
     document.addEventListener("pointerdown", closeOnOutside, true);
     document.addEventListener("keydown", closeOnEsc);
     return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
       document.removeEventListener("pointerdown", closeOnOutside, true);
       document.removeEventListener("keydown", closeOnEsc);
     };
   }, [open]);
 
   if (!text) return null;
+  const portalHost =
+    open && typeof document !== "undefined"
+      ? btnRef.current?.closest("dialog") || document.body
+      : null;
+
   return (
-    <span ref={wrapRef} className="v2-label-hint">
+    <span className="v2-label-hint">
       <button
+        ref={btnRef}
         type="button"
         className="v2-label-hint-btn"
         aria-label="Xem giải thích"
@@ -152,11 +188,13 @@ function LabelHint({ text }) {
       >
         <CircleHelp size={14} aria-hidden="true" />
       </button>
-      {open && (
-        <div role="tooltip" className="v2-label-hint-popover">
-          {text}
-        </div>
-      )}
+      {portalHost &&
+        createPortal(
+          <div ref={popRef} role="tooltip" className="v2-label-hint-popover">
+            {text}
+          </div>,
+          portalHost,
+        )}
     </span>
   );
 }
