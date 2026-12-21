@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
-import { IdCard, MapPin, PhoneCall, Save, ShieldCheck, UserRound } from "lucide-react";
+import { Calendar, IdCard, MapPin, Pencil, PhoneCall, Save, ShieldCheck, UserRound } from "lucide-react";
 import toast from "react-hot-toast";
 import { authService, getStoredUser } from "../../services";
 import { useResource } from "../../hooks/useList";
@@ -27,9 +27,9 @@ function formValues(profile) {
     full_name: profile.full_name || stored.full_name || "",
     phone: profile.phone || stored.phone || "",
     gender: ["male", "nam"].includes(gender) ? "male" : "female",
-    date_of_birth: String(profile.date_of_birth || (profile.year_of_birth ? profile.year_of_birth + "-01-01" : "")).includes("*")
-      ? ""
-      : String(profile.date_of_birth || (profile.year_of_birth ? profile.year_of_birth + "-01-01" : "")).slice(0, 10),
+    date_of_birth: String(
+      profile.date_of_birth || (profile.year_of_birth ? profile.year_of_birth + "-01-01" : ""),
+    ).slice(0, 10),
     career: careers.some(option => option.value === career) ? career : "",
     ethnic: profile.ethnic || profile.dan_toc || "Kinh",
     health_insurance_number: profile.health_insurance_number || profile.bhyt_so_the || "",
@@ -136,7 +136,19 @@ function ProfileForm({ initial }) {
         <Group icon={UserRound} title="Nhân thân">
           <Input label="Họ và tên" {...bind("full_name")} autoComplete="name" required error={submitted && nameError} />
           <Input label="Số điện thoại đăng nhập" value={values.phone} type="tel" readOnly leadingIcon="lock" />
-          <DatePicker label="Ngày sinh" {...bind("date_of_birth")} autoComplete="bday" />
+          {values.date_of_birth.includes("*") ? (
+            <Input
+              label="Ngày sinh"
+              value={values.date_of_birth}
+              readOnly
+              leadingIcon={Calendar}
+              trailingIcon={Pencil}
+              trailingIconLabel="Đổi ngày sinh"
+              onTrailingIconClick={() => setValues((prev) => ({ ...prev, date_of_birth: "" }))}
+            />
+          ) : (
+            <DatePicker label="Ngày sinh" {...bind("date_of_birth")} autoComplete="bday" />
+          )}
           <Select label="Giới tính" {...bind("gender")} options={genders} />
           <Select label="Nghề nghiệp" {...bind("career")} options={careers} placeholder="Chọn nghề nghiệp" />
           <Input label="Dân tộc" {...bind("ethnic")} />

@@ -28,6 +28,7 @@ import "./DoctorProfile.css";
 const genderLabels = { male: "Nam", female: "Nữ" };
 function personal(profile) {
   const gender = String(profile.gender || "").toLowerCase();
+  const rawDob = String(profile.date_of_birth || "");
   return {
     full_name: profile.full_name || "",
     gender:
@@ -38,7 +39,7 @@ function personal(profile) {
           : genderLabels[gender]
             ? gender
             : "",
-    date_of_birth: profile.date_of_birth?.slice(0, 10) || "",
+    date_of_birth: rawDob.includes("*") ? "" : rawDob.slice(0, 10),
   };
 }
 
@@ -230,6 +231,7 @@ function Profile({ initial, role = "doctor" }) {
               label="Ngày sinh"
               max={maxDate}
               required={!!info.date_of_birth}
+              placeholder={String(profile.date_of_birth || "").includes("*") ? profile.date_of_birth : undefined}
               {...bind("date_of_birth")}
             />
             <Select
