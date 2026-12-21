@@ -35,6 +35,8 @@ import {
   ConfirmDialog,
   DatePicker,
   FilterPanel,
+  Input,
+  Modal,
   Pagination,
   Select,
   StatusBadge,
@@ -44,6 +46,7 @@ import {
   TableCell,
   TableHead,
   TableRow,
+  Textarea,
   Tooltip,
   TruncatedText,
   getClinicalTypeMeta,
@@ -487,20 +490,47 @@ function NewRecord({ patientId }) {
   );
 }
 
+function toLocalDateTimeInput(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 export function Sessions({ id, onCreate }) {
   const state = useResource(signal => medicalRecordService.getSessions(id, { signal, silent: true }), [id]);
   const [saving, setSaving] = useState(false);
   const [confirmCreateOpen, setConfirmCreateOpen] = useState(false);
   const [selectedSession, setSelectedSession] = useState(null);
+  const [sessionForm, setSessionForm] = useState(() => ({
+    ngay_kham: toLocalDateTimeInput(),
+    ngay_hen_tai_kham: "",
+    dan_do: "",
+    tom_tat_buoi_kham: "",
+  }));
   const { page, limit, setPage, setLimit } = useList(5);
   const rows = [...(state.data || [])].sort((a, b) => b.lan_kham_thu - a.lan_kham_thu);
 
-  async function create() {
+  function openCreateSessionModal() {
+    setSessionForm({
+      ngay_kham: toLocalDateTimeInput(),
+      ngay_hen_tai_kham: "",
+      dan_do: "",
+      tom_tat_buoi_kham: "",
+    });
+    setConfirmCreateOpen(true);
+  }
+
+  async function create(event) {
+    event?.preventDefault();
     setSaving(true);
     try {
       await doctorService.checkOwnership(id);
-      await medicalRecordService.createSession(id);
-      toast.success("Đã mở phiên khám mới.");
+      await medicalRecordService.createSession(id, {
+        ngay_kham: sessionForm.ngay_kham || undefined,
+        ngay_hen_tai_kham: sessionForm.ngay_hen_tai_kham || null,
+        dan_do: sessionForm.dan_do.trim() || null,
+        tom_tat_buoi_kham: sessionForm.tom_tat_buoi_kham.trim() || null,
+      });
+      toast.success(rows.length ? "Đã mở phiên tái khám mới." : "Đã mở phiên khám mới.");
       setConfirmCreateOpen(false);
       setPage(1);
       state.retry();
@@ -521,7 +551,7 @@ export function Sessions({ id, onCreate }) {
           <h2>Các lần khám</h2>
         </div>
         {onCreate && state.data && (
-          <Button variant="primary" size="sm" loading={saving} disabled={saving} onClick={() => setConfirmCreateOpen(true)} leadingIcon={<Plus size={16} />}>
+          <Button variant="primary" size="sm" loading={saving} disabled={saving} onClick={openCreateSessionModal} leadingIcon={<Plus size={16} />}>
             {rows.length ? "Mở phiên tái khám" : "Mở phiên khám"}
           </Button>
         )}
@@ -597,16 +627,55 @@ export function Sessions({ id, onCreate }) {
         stt={selectedSession?.stt}
         onClose={() => setSelectedSession(null)}
       />
-      <ConfirmDialog
+      <Modal
         open={confirmCreateOpen}
         onClose={() => !saving && setConfirmCreateOpen(false)}
-        onConfirm={create}
-        loading={saving}
-        title="Xác nhận mở phiên khám"
-        message={`Mở phiên tiếp theo trên hồ sơ HS-${id}?`}
-        confirmLabel={rows.length ? "Mở phiên tái khám" : "Mở phiên khám"}
-        cancelLabel="Hủy"
-      />
+        title={rows.length ? `Mở phiên tái khám (HS-${id})` : `Mở phiên khám (HS-${id})`}
+        size="md"
+        footer={
+          <>
+            <Button variant="secondary" disabled={saving} onClick={() => setConfirmCreateOpen(false)}>
+              Hủy
+            </Button>
+            <Button type="submit" form="doctor-open-session-form" variant="primary" loading={saving} disabled={saving}>
+              {rows.length ? "Mở phiên tái khám" : "Mở phiên khám"}
+            </Button>
+          </>
+        }
+      >
+        <form id="doctor-open-session-form" onSubmit={create} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Input
+              label="Ngày giờ khám"
+              type="datetime-local"
+              value={sessionForm.ngay_kham}
+              onChange={(e) => setSessionForm((prev) => ({ ...prev, ngay_kham: e.target.value }))}
+            />
+            <Input
+              label="Ngày giờ hẹn tái khám"
+              type="datetime-local"
+              min={toLocalDateTimeInput()}
+              value={sessionForm.ngay_hen_tai_kham}
+              onChange={(e) => setSessionForm((prev) => ({ ...prev, ngay_hen_tai_kham: e.target.value }))}
+              helperText="Hệ thống sẽ nhắc bạn và bệnh nhân khi gần đến hẹn."
+            />
+          </div>
+          <Textarea
+            label="Ghi chú hẹn tái khám / Dặn dò cho bệnh nhân"
+            rows={3}
+            value={sessionForm.dan_do}
+            onChange={(e) => setSessionForm((prev) => ({ ...prev, dan_do: e.target.value }))}
+            placeholder="VD: Nhắc bệnh nhân tái khám đúng hẹn, mang theo đơn thuốc cũ và ghi nhận nhật ký UAS7..."
+          />
+          <Textarea
+            label="Tóm tắt buổi khám (tùy chọn)"
+            rows={2}
+            value={sessionForm.tom_tat_buoi_kham}
+            onChange={(e) => setSessionForm((prev) => ({ ...prev, tom_tat_buoi_kham: e.target.value }))}
+            placeholder="Ghi nhận ngắn tình trạng lâm sàng khi mở phiên..."
+          />
+        </form>
+      </Modal>
     </section>
   );
 }

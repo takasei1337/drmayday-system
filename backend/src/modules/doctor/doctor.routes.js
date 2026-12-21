@@ -27,12 +27,12 @@ router.get('/patients', docpat01Controller.searchPatients); // alias linh hoạt
 
 /**
  * ========================================================
- * 2. FOLDER docpat02: Chỉ quản trị viên tạo tài khoản bệnh nhân tại viện
+ * 2. FOLDER docpat02: Bác sĩ / Quản trị viên tạo tài khoản bệnh nhân tại viện
  * Căn cứ: Slide 5 (trang 10 & 11) & Sheet POST apidoctorpatientscreate
  * ========================================================
  */
-router.post('/patients/create', authorize(['admin']), docpat02Controller.createPatient);
-router.post('/patients', authorize(['admin']), docpat02Controller.createPatient); // alias linh hoạt
+router.post('/patients/create', docpat02Controller.createPatient);
+router.post('/patients', docpat02Controller.createPatient); // alias linh hoạt
 
 /**
  * 3. Bác sĩ xử lý hàng đợi, hồ sơ, cận lâm sàng, đơn thuốc & ảnh tổn thương

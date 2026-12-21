@@ -195,6 +195,8 @@ class NotificationsService {
         ? queryParams.app_code.trim()
         : APP_CODE;
 
+    await this._syncUpcomingRevisitReminders(user).catch(() => {});
+
     const conditions = [
       'ma_tai_khoan = $1',
       'thoi_diem_xoa IS NULL',
@@ -348,6 +350,56 @@ class NotificationsService {
     }
     await db.query('SELECT public.fn_xoa_thong_bao($1, $2)', [id, Number(user.ma_tai_khoan)]);
     return {};
+  }
+
+  async _syncUpcomingRevisitReminders(user) {
+    if (!user?.ma_tai_khoan || !user?.ma_nguoi || !isStaffRole(user)) return;
+    const doctorUid = Number(user.ma_tai_khoan);
+    const doctorPersonId = Number(user.ma_nguoi);
+
+    const dueRes = await db.query(
+      `SELECT pk.ma_phien_kham, pk.ma_ho_so, pk.ngay_hen_tai_kham, pk.dan_do,
+              ng.ho_ten AS patient_name
+       FROM public.phienkham pk
+       JOIN public.hosobenhan hs ON pk.ma_ho_so = hs.ma_ho_so
+       JOIN public.nguoi ng ON hs.ma_benh_nhan = ng.ma_nguoi
+       WHERE hs.trang_thai IN ('pending', 'in_progress')
+         AND (pk.ma_bac_si = $1 OR hs.ma_bac_si_phu_trach = $1)
+         AND pk.ngay_hen_tai_kham IS NOT NULL
+         AND pk.ngay_hen_tai_kham::date >= CURRENT_DATE
+         AND pk.ngay_hen_tai_kham::date <= (CURRENT_DATE + INTERVAL '3 days')::date
+         AND NOT EXISTS (
+           SELECT 1 FROM public.thongbao tb
+           WHERE tb.ma_tai_khoan = $2
+             AND tb.ma_loai_thong_bao = 'NHAC_TAI_KHAM'
+             AND tb.thoi_diem_xoa IS NULL
+             AND tb.du_lieu->>'ma_phien_kham' = pk.ma_phien_kham::text
+             AND tb.du_lieu->>'reminder_role' = 'doctor'
+         )
+       ORDER BY pk.ngay_hen_tai_kham ASC
+       LIMIT 10`,
+      [doctorPersonId, doctorUid]
+    );
+
+    for (const row of dueRes.rows || []) {
+      const apptDate = new Date(row.ngay_hen_tai_kham);
+      const dateStr = Number.isNaN(apptDate.getTime())
+        ? String(row.ngay_hen_tai_kham)
+        : apptDate.toLocaleDateString('vi-VN');
+      const note = row.dan_do ? ` Ghi chú: ${String(row.dan_do).trim()}` : '';
+      await this.sendSystemNotification(doctorUid, {
+        title: `Tới hẹn tái khám: ${row.patient_name || `HS-${row.ma_ho_so}`}`,
+        message: `Bệnh nhân ${row.patient_name || ''} (HS-${row.ma_ho_so}) có lịch hẹn tái khám ngày ${dateStr}.${note}`,
+        type: 'NHAC_TAI_KHAM',
+        data: {
+          ma_ho_so: Number(row.ma_ho_so),
+          ma_phien_kham: Number(row.ma_phien_kham),
+          ngay_hen_tai_kham: row.ngay_hen_tai_kham,
+          reminder_role: 'doctor',
+          route: `/doctor/overview?recordId=${row.ma_ho_so}&tab=history`,
+        },
+      });
+    }
   }
 
   async sendSystemNotification(userId, { title, message, type = 'HE_THONG', data = null }) {

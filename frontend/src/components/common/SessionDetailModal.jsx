@@ -19,9 +19,17 @@ function formatDate(value) {
   if (!value) return "Chưa có lịch hẹn";
   const text = String(value);
   const parsed = new Date(text.length === 10 ? `${text}T00:00:00` : text);
-  return Number.isNaN(parsed.getTime())
-    ? text
-    : parsed.toLocaleDateString("vi-VN");
+  if (Number.isNaN(parsed.getTime())) return text;
+  if (text.length > 10 && (parsed.getHours() !== 0 || parsed.getMinutes() !== 0)) {
+    return parsed.toLocaleString("vi-VN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+  }
+  return parsed.toLocaleDateString("vi-VN");
 }
 
 function NoteBlock({ label, value, emptyText }) {
