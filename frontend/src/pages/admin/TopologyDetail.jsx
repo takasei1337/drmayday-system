@@ -626,6 +626,7 @@ function TopologyDetailPanel() {
             <>
               <Select
                 label="Trực thuộc cơ sở"
+                searchable
                 value={editForm.branchId}
                 onChange={(e) => setEditForm({ ...editForm, branchId: e.target.value })}
               >
@@ -664,6 +665,7 @@ function TopologyDetailPanel() {
           {unitType === "rooms" && (
             <Select
               label="Khoa phụ trách"
+              searchable
               value={editForm.departmentId}
               onChange={(e) => setEditForm({ ...editForm, departmentId: e.target.value })}
             >

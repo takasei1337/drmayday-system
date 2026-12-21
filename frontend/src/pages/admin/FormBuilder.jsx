@@ -869,6 +869,7 @@ function TemplateEditor() {
               <Select
                 id="fb-q-sec"
                 label="Phần đích"
+                searchable
                 value={targetSectionId}
                 onChange={e => setTargetSectionId(e.target.value)}
                 disabled={showEditQuestionModal}
@@ -903,6 +904,7 @@ function TemplateEditor() {
                 <Select
                   id="fb-q-parent"
                   label="Phụ thuộc câu hỏi cha"
+                  searchable
                   value={questionForm.parent_question_id}
                   onChange={e => setQuestionForm({ ...questionForm, parent_question_id: e.target.value, show_if_answer: "" })}
                   options={[
@@ -926,6 +928,7 @@ function TemplateEditor() {
                       <Select
                         id="fb-q-cond"
                         label="Hiện khi đáp án cha là"
+                        searchable
                         required
                         value={questionForm.show_if_answer}
                         onChange={e => setQuestionForm({ ...questionForm, show_if_answer: e.target.value })}

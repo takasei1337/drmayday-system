@@ -378,6 +378,7 @@ export default function AdminRecords() {
             />
             <Select
               label="Bác sĩ phụ trách"
+              searchable
               value={draft?.doctor ?? doctor}
               onChange={(e) => setDraft({ ...draft, doctor: e.target.value })}
               options={[

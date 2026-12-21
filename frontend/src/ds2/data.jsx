@@ -285,6 +285,7 @@ export function Pagination({
               Số dòng
               <Select
                 aria-label="Số dòng mỗi trang"
+                searchable={false}
                 value={pageSize}
                 onChange={(event) =>
                   onPageSizeChange(Number(event.target.value))

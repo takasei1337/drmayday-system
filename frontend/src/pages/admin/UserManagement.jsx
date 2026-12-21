@@ -548,6 +548,7 @@ export default function UserManagement() {
             />
             <Select
               label="Cơ sở công tác"
+              searchable
               disabled={(draft?.role ?? roleFilter) === "patient"}
               value={
                 (draft?.role ?? roleFilter) === "patient"
@@ -811,6 +812,7 @@ export default function UserManagement() {
             </label>
             <Select
               id="um-new-branch"
+              searchable
               value={newStaff.branch_id}
               onChange={(e) => {
                 const bId = e.target.value;
@@ -1028,6 +1030,7 @@ export default function UserManagement() {
               </label>
               <Select
                 id="um-assign-branch"
+                searchable
                 value={assignment.branch_id}
                 onChange={(e) => handleBranchSelectInAssign(e.target.value)}
                 className="text-xs w-full"
@@ -1047,6 +1050,7 @@ export default function UserManagement() {
               </label>
               <Select
                 id="um-assign-dept"
+                searchable
                 value={assignment.department_id}
                 onChange={(e) => handleDeptSelectInAssign(e.target.value)}
                 className="text-xs w-full"
@@ -1070,6 +1074,7 @@ export default function UserManagement() {
               </label>
               <Select
                 id="um-assign-room"
+                searchable
                 value={assignment.room_id}
                 onChange={(e) => setAssignment({ ...assignment, room_id: e.target.value })}
                 className="text-xs w-full"

@@ -715,6 +715,7 @@ export default function TopologyManagement() {
             />
             <Select
               label="Cơ sở trực thuộc"
+              searchable
               value={draft?.branch ?? branchFilter}
               onChange={(e) => {
                 const nextBranch = e.target.value;
@@ -743,6 +744,7 @@ export default function TopologyManagement() {
             />
             <Select
               label="Khoa phụ trách"
+              searchable
               value={draft?.department ?? deptFilter}
               onChange={(e) =>
                 setDraft({ ...draft, department: e.target.value })
@@ -1392,6 +1394,7 @@ export default function TopologyManagement() {
                 </label>
                 <Select
                   id="topo-c-branch"
+                  searchable
                   value={createItem.branchId}
                   disabled={createItem.lockedParent}
                   onChange={(e) => setCreateItem({ ...createItem, branchId: e.target.value })}
@@ -1444,6 +1447,7 @@ export default function TopologyManagement() {
               </label>
               <Select
                 id="topo-c-dept"
+                searchable
                 value={createItem.departmentId}
                 disabled={createItem.lockedParent}
                 onChange={(e) => setCreateItem({ ...createItem, departmentId: e.target.value })}
@@ -1562,6 +1566,7 @@ export default function TopologyManagement() {
               </label>
               <Select
                 id="topo-e-dept"
+                searchable
                 value={editItem.departmentId}
                 onChange={(e) => setEditItem({ ...editItem, departmentId: e.target.value })}
                 className="text-sm"

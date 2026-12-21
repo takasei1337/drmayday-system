@@ -303,7 +303,7 @@ export default function LesionTracker({ readOnly = false, embedded = false, reco
       {!recordIdProp && (
         <LoadState {...records}>
           <div className="ds-card p-4">
-            <Select label="Hồ sơ nhận ảnh" disabled={uploading || !active.length} value={activeRecordId || ""}
+            <Select label="Hồ sơ nhận ảnh" searchable disabled={uploading || !active.length} value={activeRecordId || ""}
               onChange={e => { change({recordId:e.target.value}); setSelectedFile(null); setPreviewUrl(""); setNotes(""); }}>
               <option value="">{active.length ? "Chọn hồ sơ đang điều trị" : "Chưa có hồ sơ đang điều trị"}</option>
               {active.map(r => <option key={r.medical_record_id} value={r.medical_record_id}>HS-{r.medical_record_id}</option>)}

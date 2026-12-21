@@ -661,6 +661,7 @@ function UserDetailPanel() {
         <form id="user-detail-assign-form" onSubmit={handleSaveAssign} className="space-y-4">
           <Select
             label="Cơ sở bệnh viện"
+            searchable
             value={assignment.branch_id}
             onChange={(e) => handleBranchSelect(e.target.value)}
           >
@@ -673,6 +674,7 @@ function UserDetailPanel() {
 
           <Select
             label="Khoa chuyên môn"
+            searchable
             value={assignment.department_id}
             onChange={(e) => handleDeptSelect(e.target.value)}
           >
@@ -689,6 +691,7 @@ function UserDetailPanel() {
 
           <Select
             label="Phòng khám / Chức năng"
+            searchable
             value={assignment.room_id}
             onChange={(e) => setAssignment({ ...assignment, room_id: e.target.value })}
           >

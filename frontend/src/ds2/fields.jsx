@@ -397,7 +397,7 @@ export function Select({
     : rawOptions;
 
   const showSearch =
-    searchable !== undefined ? Boolean(searchable) : menuOptions.length > 6;
+    searchable !== undefined ? Boolean(searchable) : menuOptions.length >= 4;
   const normFilter = showSearch ? normalizeSearchText(filterText) : "";
   const visibleOptions = normFilter
     ? menuOptions.filter((opt) =>
