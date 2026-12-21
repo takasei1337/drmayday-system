@@ -785,8 +785,8 @@ class PatientService {
       client.release();
     }
 
-    // Nếu có hẹn tái khám, gửi thông báo cho bệnh nhân và nhắc bác sĩ nếu sắp đến ngày hẹn
-    if (data.ngay_hen_tai_kham) {
+    // Thông báo cho bệnh nhân khi mở phiên tái khám hoặc đặt lịch hẹn tái khám
+    if (data.ngay_hen_tai_kham || lanKhamThu > 1) {
       try {
         const ptRes = await db.query(
           `SELECT tk.ma_tai_khoan AS patient_uid, ng.ho_ten AS patient_name
@@ -799,34 +799,50 @@ class PatientService {
           [rid]
         );
         const ptInfo = ptRes.rows[0];
-        const apptDate = new Date(data.ngay_hen_tai_kham);
-        const apptLabel = Number.isNaN(apptDate.getTime())
-          ? String(data.ngay_hen_tai_kham)
-          : apptDate.toLocaleString('vi-VN', {
-              hour: '2-digit',
-              minute: '2-digit',
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric',
-            });
-        const noteSuffix = data.dan_do ? ` Ghi chú: ${String(data.dan_do).trim()}` : '';
-
         if (ptInfo?.patient_uid) {
-          await db.query(
-            `INSERT INTO public.thongbao (ma_tai_khoan, tieu_de, noi_dung, ma_loai_thong_bao, du_lieu)
-             VALUES ($1, $2, $3, 'NHAC_TAI_KHAM', $4::jsonb)`,
-            [
-              ptInfo.patient_uid,
-              `Lịch hẹn tái khám hồ sơ HS-${rid}`,
-              `Bác sĩ đã mở phiên tái khám và hẹn bạn vào ${apptLabel}.${noteSuffix}`,
-              JSON.stringify({
-                ma_ho_so: rid,
-                ma_phien_kham: Number(createdSession.ma_phien_kham),
-                ngay_hen_tai_kham: data.ngay_hen_tai_kham,
-                route: `/patient/records/${rid}`,
-              }),
-            ]
-          );
+          const noteSuffix = data.dan_do ? ` Ghi chú: ${String(data.dan_do).trim()}` : '';
+          if (data.ngay_hen_tai_kham) {
+            const apptDate = new Date(data.ngay_hen_tai_kham);
+            const apptLabel = Number.isNaN(apptDate.getTime())
+              ? String(data.ngay_hen_tai_kham)
+              : apptDate.toLocaleString('vi-VN', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  day: '2-digit',
+                  month: '2-digit',
+                  year: 'numeric',
+                });
+            await db.query(
+              `INSERT INTO public.thongbao (ma_tai_khoan, tieu_de, noi_dung, ma_loai_thong_bao, du_lieu)
+               VALUES ($1, $2, $3, 'NHAC_TAI_KHAM', $4::jsonb)`,
+              [
+                ptInfo.patient_uid,
+                `Lịch hẹn tái khám hồ sơ HS-${rid}`,
+                `Bác sĩ đã mở phiên tái khám và hẹn bạn vào ${apptLabel}.${noteSuffix}`,
+                JSON.stringify({
+                  medical_record_id: String(rid),
+                  ma_ho_so: rid,
+                  ma_phien_kham: Number(createdSession.ma_phien_kham),
+                  ngay_hen_tai_kham: data.ngay_hen_tai_kham,
+                }),
+              ]
+            );
+          } else {
+            await db.query(
+              `INSERT INTO public.thongbao (ma_tai_khoan, tieu_de, noi_dung, ma_loai_thong_bao, du_lieu)
+               VALUES ($1, $2, $3, 'HE_THONG', $4::jsonb)`,
+              [
+                ptInfo.patient_uid,
+                `Phiên tái khám lần #${lanKhamThu} (HS-${rid})`,
+                `Bác sĩ đã mở phiên khám lần #${lanKhamThu} trên hồ sơ HS-${rid}.${noteSuffix}`,
+                JSON.stringify({
+                  medical_record_id: String(rid),
+                  ma_ho_so: rid,
+                  ma_phien_kham: Number(createdSession.ma_phien_kham),
+                }),
+              ]
+            );
+          }
         }
       } catch {}
     }

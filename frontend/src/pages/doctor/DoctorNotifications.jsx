@@ -27,11 +27,13 @@ function getNotificationIcon(type) {
 }
 
 function resolveNotificationLink(n) {
-  const id = n.data?.medical_record_id;
+  const id = n.data?.medical_record_id ?? n.data?.ma_ho_so;
   if (!id) return "/doctor";
-  const type = String(n.type).toUpperCase();
+  const type = String(n.type || "").toUpperCase();
   const tab = ["LAB", "KET_QUA_CAN_LAM_SANG"].includes(type) ? "lab-requests"
-    : type === "LESION" ? "lesions" : ["PRESCRIPTION","DON_THUOC"].includes(type) ? "history" : "overview";
+    : type === "LESION" ? "lesions"
+    : ["PRESCRIPTION", "DON_THUOC", "NHAC_TAI_KHAM"].includes(type) ? "history"
+    : "overview";
   return "/doctor/" + tab + "?recordId=" + encodeURIComponent(id);
 }
 

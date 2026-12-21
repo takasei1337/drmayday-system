@@ -1,5 +1,6 @@
 const prisma = require('../../config/prisma');
 const { createSheetError } = require('../../common/response');
+const notificationsService = require('../notifications/notifications.service');
 
 const ALLOWED_FILLED_BY = new Set(['patient', 'doctor', 'patdoc', 'both']);
 const CHOICE_QUESTION_TYPES = new Set(['radio', 'checkbox', 'select', 'multi_select', 'multiselect']);
@@ -554,6 +555,15 @@ class TemplatesService {
         return tmpl;
       });
 
+      await notificationsService
+        .notifyAdmins({
+          title: `Biểu mẫu lâm sàng mới: ${created.title}`,
+          message: `Đã tạo biểu mẫu "${created.title}" (Mã: ${created.codeTemplate}, Phiên bản: ${versionText}).`,
+          type: 'FORM',
+          data: { code_template: created.codeTemplate },
+        })
+        .catch(() => null);
+
       return {
         code_template: created.codeTemplate,
         name: created.title,
@@ -627,6 +637,28 @@ class TemplatesService {
 
         return { updated, finalVersionText };
       });
+
+      const activeChanged = is_active !== undefined && result.updated.isActive !== tmpl.isActive;
+      await Promise.all([
+        notificationsService.notifyAdmins({
+          title: activeChanged
+            ? `${result.updated.isActive ? 'Đã kích hoạt' : 'Đã tạm dừng'} biểu mẫu: ${result.updated.title}`
+            : `Cập nhật biểu mẫu: ${result.updated.title}`,
+          message: `Biểu mẫu "${result.updated.title}" (${result.updated.codeTemplate}) đã được cập nhật lên phiên bản ${result.finalVersionText}.`,
+          type: 'FORM',
+          data: { code_template: result.updated.codeTemplate },
+        }),
+        ...(activeChanged && result.updated.isActive
+          ? [
+              notificationsService.notifyAllDoctors({
+                title: `Biểu mẫu lâm sàng mới đã kích hoạt`,
+                message: `Biểu mẫu "${result.updated.title}" (${result.updated.codeTemplate}) đã được kích hoạt để sử dụng trong khám sàng lọc.`,
+                type: 'HE_THONG',
+                data: { code_template: result.updated.codeTemplate },
+              }),
+            ]
+          : []),
+      ]).catch(() => null);
 
       return {
         code_template: result.updated.codeTemplate,

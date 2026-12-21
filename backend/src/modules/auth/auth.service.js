@@ -4,6 +4,7 @@ const prisma = require('../../config/prisma');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { maskKeepLast3 } = require('../../utils/masking');
+const notificationsService = require('../notifications/notifications.service');
 const {
   createAppError,
   isValidVNPhone,
@@ -381,6 +382,20 @@ class AuthService {
     } catch (subErr) {
       console.warn('[Signup Warning] Không thể lưu patientExtraProfile lên Sub DB:', subErr.message);
     }
+
+    await Promise.all([
+      notificationsService.sendSystemNotification(Number(ma_tai_khoan), {
+        title: 'Chào mừng bạn đến với DrMayDay',
+        message: 'Tài khoản bệnh nhân của bạn đã được kích hoạt. Bạn có thể khai báo hồ sơ sàng lọc mày đay để được bác sĩ tư vấn.',
+        type: 'HE_THONG',
+      }),
+      notificationsService.notifyAdmins({
+        title: `Bệnh nhân mới đăng ký: ${fullName}`,
+        message: `Tài khoản bệnh nhân mới (${fullName}) vừa đăng ký trên hệ thống.`,
+        type: 'USER',
+        data: { user_id: Number(ma_tai_khoan) },
+      }),
+    ]).catch(() => null);
 
     return {
       user_id: Number(ma_tai_khoan),

@@ -1,6 +1,7 @@
 const db = require('../../config/db');
 const prisma = require('../../config/prisma');
 const { createSheetError } = require('../../common/response');
+const notificationsService = require('../notifications/notifications.service');
 
 /**
  * Parse and validate a positive integer ID from path, query, or body.
@@ -235,6 +236,14 @@ class TopologyService {
         update: { updatedAt: new Date() },
       })
       .catch(() => null);
+    await notificationsService
+      .notifyAdmins({
+        title: `Khởi tạo cơ sở y tế mới: ${row.ten_chi_nhanh}`,
+        message: `Cơ sở CS-${String(row.ma_chi_nhanh).padStart(3, '0')} (${row.ten_chi_nhanh}) đã được thêm vào hệ thống.`,
+        type: 'TOPOLOGY',
+        data: { branch_id: Number(row.ma_chi_nhanh) },
+      })
+      .catch(() => null);
     return formatBranchDetail(row, meta);
   }
 
@@ -438,6 +447,15 @@ class TopologyService {
       );
       return ins.rows[0];
     });
+
+    await notificationsService
+      .notifyAdmins({
+        title: `Khởi tạo khoa chuyên môn mới: ${row.ten_khoa_phong}`,
+        message: `Khoa KH-${String(row.ma_khoa_phong).padStart(3, '0')} (${row.ten_khoa_phong}) đã được thêm vào Cơ sở CS-${row.ma_chi_nhanh}.`,
+        type: 'TOPOLOGY',
+        data: { department_id: Number(row.ma_khoa_phong), branch_id: Number(row.ma_chi_nhanh) },
+      })
+      .catch(() => null);
 
     return {
       id: Number(row.ma_khoa_phong),
@@ -675,6 +693,15 @@ class TopologyService {
           departmentId: deptId,
           description: description !== undefined ? description : null,
         },
+      })
+      .catch(() => null);
+
+    await notificationsService
+      .notifyAdmins({
+        title: `Khởi tạo phòng khám mới: ${row.ten_phong_kham}`,
+        message: `Phòng khám PK-${String(row.ma_phong_kham).padStart(3, '0')} (${row.ten_phong_kham}) đã được thêm vào Khoa KH-${row.ma_khoa_phong}.`,
+        type: 'TOPOLOGY',
+        data: { room_id: Number(row.ma_phong_kham), department_id: Number(row.ma_khoa_phong) },
       })
       .catch(() => null);
 

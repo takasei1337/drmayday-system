@@ -93,6 +93,25 @@ class PatientFlowService {
     ]);
 
     const row = res.rows[0];
+    if (row?.co_nguy_co_phan_ve) {
+      const alertTitle = 'CẢNH BÁO ĐỎ: Bệnh nhân có dấu hiệu nghi ngờ phản vệ';
+      const alertMsg = `Hệ thống ghi nhận lượt sàng lọc #${row.ma_luot_sang_loc} có dấu hiệu báo động đỏ (nghi ngờ phản vệ / phù thanh quản). Cần theo dõi cấp cứu ngay.`;
+      await Promise.all([
+        notificationsService.notifyAllDoctors({
+          title: alertTitle,
+          message: alertMsg,
+          type: 'ALERT',
+          data: { screening_id: Number(row.ma_luot_sang_loc), patient_id: maBenhNhan },
+        }),
+        notificationsService.notifyAdmins({
+          title: alertTitle,
+          message: alertMsg,
+          type: 'ALERT',
+          data: { screening_id: Number(row.ma_luot_sang_loc), patient_id: maBenhNhan },
+        }),
+      ]).catch(() => null);
+    }
+
     return {
       ...row,
       ma_luot_sang_loc: Number(row.ma_luot_sang_loc),
@@ -681,6 +700,40 @@ class PatientFlowService {
     const templateCode = await this._resolveTemplateCode(row, meta);
     const createdAt = row.thoi_diem_kham_lan_dau ? new Date(row.thoi_diem_kham_lan_dau).toISOString() : new Date().toISOString();
 
+    const typeName = row.loai_benh_an === 'MAN' ? 'Mày đay mạn tính' : 'Mày đay cấp tính';
+    if (!isStaffRole(user) && row.trang_thai === 'pending') {
+      const newRecTitle = `Hồ sơ bệnh án mới chờ tiếp nhận (HS-${rid})`;
+      const newRecMsg = `Bệnh nhân vừa nộp phiếu khám ${typeName} (HS-${rid}) và đang chờ bác sĩ tiếp nhận.`;
+      await Promise.all([
+        notificationsService.notifyAllDoctors({
+          title: newRecTitle,
+          message: newRecMsg,
+          type: 'HE_THONG',
+          data: { medical_record_id: String(rid), ma_ho_so: rid },
+        }),
+        notificationsService.notifyAdmins({
+          title: newRecTitle,
+          message: newRecMsg,
+          type: 'HE_THONG',
+          data: { medical_record_id: String(rid), ma_ho_so: rid },
+        }),
+      ]).catch(() => null);
+    } else if (isStaffRole(user)) {
+      await Promise.all([
+        notificationsService.notifyRecordPatient(rid, {
+          title: `Hồ sơ điều trị mới HS-${rid}`,
+          message: `Bác sĩ vừa khởi tạo hồ sơ điều trị ${typeName} (HS-${rid}) cho bạn.`,
+          type: 'HE_THONG',
+        }),
+        notificationsService.notifyAdmins({
+          title: `Hồ sơ điều trị mới được tạo tại viện (HS-${rid})`,
+          message: `Nhân sự y tế đã khởi tạo hồ sơ ${typeName} (HS-${rid}).`,
+          type: 'HE_THONG',
+          data: { medical_record_id: String(rid), ma_ho_so: rid },
+        }),
+      ]).catch(() => null);
+    }
+
     return {
       medical_record_id: rid,
       patient_id: Number(row.ma_tai_khoan_benh_nhan || row.ma_benh_nhan),
@@ -1012,6 +1065,29 @@ class PatientFlowService {
     }
 
     await db.query('UPDATE public.hosobenhan SET trang_thai = $1 WHERE ma_ho_so = $2', [newStatus, rid]);
+    if (!isStaffRole(user)) {
+      await Promise.all([
+        notificationsService.notifyRecordDoctor(rid, {
+          title: `Bệnh nhân đã hủy hồ sơ HS-${rid}`,
+          message: `Hồ sơ bệnh án HS-${rid} đã được bệnh nhân hủy yêu cầu khám.`,
+          type: 'HE_THONG',
+        }),
+        notificationsService.notifyAdmins({
+          title: `Hồ sơ HS-${rid} đã bị hủy`,
+          message: `Bệnh nhân đã hủy hồ sơ chờ tiếp nhận HS-${rid}.`,
+          type: 'HE_THONG',
+          data: { medical_record_id: String(rid), ma_ho_so: rid },
+        }),
+      ]).catch(() => null);
+    } else {
+      await notificationsService
+        .notifyRecordPatient(rid, {
+          title: `Hồ sơ HS-${rid} đã hủy`,
+          message: `Hồ sơ bệnh án HS-${rid} đã chuyển sang trạng thái Đã hủy.`,
+          type: 'HE_THONG',
+        })
+        .catch(() => null);
+    }
     return {
       id: rid,
       status: newStatus,
@@ -1336,6 +1412,17 @@ class PatientFlowService {
         lockedAt: now,
       },
     });
+
+    const conclusionText = data.doctor_conclusion || data.conclusion || data.chan_doan_ban_dau_phong_kham;
+    await notificationsService
+      .notifyRecordPatient(rid, {
+        title: `Đã hoàn thành đợt điều trị HS-${rid}`,
+        message: conclusionText
+          ? `Bác sĩ đã đóng hồ sơ HS-${rid}. Kết luận: ${String(conclusionText).trim()}`
+          : `Bác sĩ đã hoàn thành và đóng hồ sơ điều trị HS-${rid}. Bạn có thể xem lại chi tiết lịch sử khám.`,
+        type: 'HE_THONG',
+      })
+      .catch(() => null);
 
     return this.getMedicalRecordDetail(user, rid);
   }
@@ -2172,6 +2259,21 @@ class PatientFlowService {
       console.warn('[UAS7 Note Warning]', subErr.message);
     }
 
+    const dailyTotal = whealScore + itchScore;
+    if (maHoSoMan) {
+      const isSevere = dailyTotal >= 5;
+      await notificationsService
+        .notifyRecordDoctor(maHoSoMan, {
+          title: isSevere
+            ? `Cảnh báo UAS cao (${dailyTotal}/6) — HS-${maHoSoMan}`
+            : `Bệnh nhân cập nhật nhật ký UAS7 (HS-${maHoSoMan})`,
+          message: `Ngày ${scoreDate}: Tổng điểm UAS ${dailyTotal}/6 (Sẩn phù: ${whealScore}, Ngứa: ${itchScore}).${rawNote ? ` Ghi chú: ${String(rawNote).trim()}` : ''}`,
+          type: isSevere ? 'ALERT' : 'NHAC_NHAT_KY',
+          data: { score_date: scoreDate, daily_score: dailyTotal },
+        })
+        .catch(() => null);
+    }
+
     const [allLogs, notes] = await Promise.all([
       db.query(
         'SELECT * FROM public.nhatkyuashangngay WHERE ma_benh_nhan = $1 ORDER BY ngay_cham_diem DESC LIMIT 90',
@@ -2371,6 +2473,20 @@ class PatientFlowService {
     );
     const r = res.rows[0];
     const dateYmd = this._formatDateYmd(r.ngay_theo_doi) || scoreDate;
+    if (maHoSoMan) {
+      await notificationsService
+        .notifyRecordDoctor(maHoSoMan, {
+          title: hasAngioedema
+            ? `Cảnh báo phù mạch AAS (HS-${maHoSoMan})`
+            : `Bệnh nhân cập nhật nhật ký AAS (HS-${maHoSoMan})`,
+          message: hasAngioedema
+            ? `Bệnh nhân ghi nhận có xuất hiện phù mạch vào ngày ${dateYmd} trên hồ sơ HS-${maHoSoMan}. Cần kiểm tra lâm sàng.`
+            : `Bệnh nhân ghi nhận không có phù mạch ngày ${dateYmd} (HS-${maHoSoMan}).`,
+          type: hasAngioedema ? 'ALERT' : 'NHAC_NHAT_KY',
+          data: { score_date: dateYmd, has_angioedema: hasAngioedema },
+        })
+        .catch(() => null);
+    }
     return {
       ...r,
       ma_nhat_ky_aas: Number(r.ma_nhat_ky_aas),
@@ -3774,6 +3890,17 @@ class PatientFlowService {
     }
 
     const extMap = new Map([[maTepDinhKem, synced.externalId]]);
+    if (!isStaffRole(user) && maHoSo) {
+      await notificationsService
+        .notifyRecordDoctor(maHoSo, {
+          title: `Ảnh tổn thương da mới (HS-${maHoSo})`,
+          message: `Bệnh nhân vừa tải lên ảnh theo dõi tổn thương da mới (mốc: ${parsedFields.milestone || 'theo dõi'}) cho hồ sơ HS-${maHoSo}.`,
+          type: 'LESION',
+          data: { photo_id: String(row.ma_anh) },
+          fallbackAllDoctors: true,
+        })
+        .catch(() => null);
+    }
     return this._formatLesionPhoto(row, annotatedUrl, extMap);
   }
 
@@ -4281,6 +4408,36 @@ class PatientFlowService {
         ghiChu: `UCT_SURVEY:${uid}:${JSON.stringify(payload)}`,
       },
     });
+
+    if (!isStaffRole(user)) {
+      let targetRecordId = Number.isInteger(medicalRecordId) && medicalRecordId > 0 ? medicalRecordId : null;
+      if (!targetRecordId && user?.ma_nguoi) {
+        const latestRec = await db
+          .query(
+            `SELECT ma_ho_so FROM public.hosobenhan
+             WHERE ma_benh_nhan = $1 AND trang_thai IN ('in_progress', 'pending')
+             ORDER BY ma_ho_so DESC LIMIT 1`,
+            [user.ma_nguoi]
+          )
+          .catch(() => ({ rows: [] }));
+        if (latestRec.rows?.[0]?.ma_ho_so) {
+          targetRecordId = Number(latestRec.rows[0].ma_ho_so);
+        }
+      }
+      if (targetRecordId) {
+        const isPoorControl = scoreUct < 12;
+        await notificationsService
+          .notifyRecordDoctor(targetRecordId, {
+            title: isPoorControl
+              ? `Cảnh báo UCT kiểm soát kém (${scoreUct}/16) — HS-${targetRecordId}`
+              : `Bệnh nhân nộp đánh giá UCT (${scoreUct}/16) — HS-${targetRecordId}`,
+            message: `Bệnh nhân hoàn thành khảo sát UCT với tổng điểm ${scoreUct}/16 (${evaluation}).`,
+            type: isPoorControl ? 'ALERT' : 'NHAC_NHAT_KY',
+            data: { score_uct: scoreUct },
+          })
+          .catch(() => null);
+      }
+    }
 
     return {
       id: row.id,
