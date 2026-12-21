@@ -189,12 +189,13 @@ html:has(dialog.v2-modal[open]) {
 .v2-tip-anchor {
   display: inline-block;
   vertical-align: middle;
+}
+:where(.v2-tip-anchor, .v2-truncate) {
   max-width: 100%;
 }
 .v2-truncate,
 .v2-tip-anchor.v2-truncate {
   display: inline-block;
-  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

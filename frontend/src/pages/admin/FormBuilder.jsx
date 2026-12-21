@@ -24,6 +24,7 @@ import {
   Pagination,
   Select,
   StatusBadge,
+  Switch,
   TableActionMenu,
   Textarea,
 } from "../../ds2/index";
@@ -53,6 +54,7 @@ function normalizeTemplate(t) {
         ),
         parent_question_id: q.parent_question_id || "",
         show_if_answer: q.show_if_answer || "",
+        is_required: String(q.is_required ?? "0") === "1" || q.is_required === true,
       })),
     })),
   };
@@ -114,7 +116,31 @@ function TemplateEditor() {
     options: "Có,Không",
     parent_question_id: "",
     show_if_answer: "",
+    is_required: false,
   });
+
+  const parseShowIfValue = (raw) => {
+    if (!raw) return "";
+    const text = String(raw).trim();
+    if (text.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && typeof parsed === "object") {
+          return String(parsed.equals ?? parsed.value ?? parsed.answer ?? "").trim();
+        }
+      } catch {
+        // Fallback to raw text
+      }
+    }
+    return text;
+  };
+
+  const serializeShowIfValue = (parentId, val) => {
+    if (!parentId) return null;
+    const clean = String(val || "").trim();
+    if (!clean) return null;
+    return JSON.stringify({ equals: clean });
+  };
 
   const handleCreateTemplate = async e => {
     e.preventDefault();
@@ -242,12 +268,21 @@ function TemplateEditor() {
     if (!selectedTemplate) return;
     setTargetSectionId(secId || selectedTemplate.sections[0]?.id || "");
     setSelectedQuestion(null);
-    setQuestionForm({ content: "", type: "radio", options: "Có,Không", parent_question_id: "", show_if_answer: "" });
+    setQuestionForm({
+      content: "",
+      type: "radio",
+      options: "Có,Không",
+      parent_question_id: "",
+      show_if_answer: "",
+      is_required: false,
+    });
     setShowAddQuestionModal(true);
   };
 
+  const isChoiceQuestionType = type => ["radio", "checkbox", "select", "multi_select", "multiselect"].includes(type);
+
   const buildOptionObjects = (type, optionsStr) => {
-    if (type === "text" || type === "number" || type === "file_upload") return [];
+    if (!isChoiceQuestionType(type)) return undefined;
     return optionsStr
       .split(",")
       .map(s => s.trim())
@@ -261,15 +296,17 @@ function TemplateEditor() {
     const targetSec = selectedTemplate.sections.find(s => String(s.id) === String(targetSectionId));
     const nextOrder = String((targetSec?.questions?.length || 0) + 1);
     const generatedCode = `Q_${Date.now()}`;
+    const opts = buildOptionObjects(questionForm.type, questionForm.options);
     try {
       await adminService.createQuestion(targetSectionId, {
         question_id: generatedCode,
         question_text: questionForm.content.trim(),
         type_question: questionForm.type,
         order: nextOrder,
-        options: buildOptionObjects(questionForm.type, questionForm.options),
+        is_required: questionForm.is_required ? "1" : "0",
+        ...(opts !== undefined ? { options: opts } : {}),
         parent_question_id: questionForm.parent_question_id || null,
-        show_if_answer: questionForm.show_if_answer || null,
+        show_if_answer: serializeShowIfValue(questionForm.parent_question_id, questionForm.show_if_answer),
       });
       setShowAddQuestionModal(false);
       toast.success("Đã tạo câu hỏi mới!");
@@ -287,7 +324,8 @@ function TemplateEditor() {
       type: q.type,
       options: (q.options || []).join(", "),
       parent_question_id: q.parent_question_id || "",
-      show_if_answer: q.show_if_answer || "",
+      show_if_answer: parseShowIfValue(q.show_if_answer),
+      is_required: Boolean(q.is_required),
     });
     setShowEditQuestionModal(true);
   };
@@ -295,13 +333,15 @@ function TemplateEditor() {
   const handleEditQuestion = async e => {
     e.preventDefault();
     if (!selectedTemplate || !selectedQuestion) return;
+    const opts = buildOptionObjects(questionForm.type, questionForm.options);
     try {
       await adminService.updateQuestion(selectedQuestion.id, {
         question_text: questionForm.content.trim(),
         type_question: questionForm.type,
-        options: buildOptionObjects(questionForm.type, questionForm.options),
+        is_required: questionForm.is_required ? "1" : "0",
+        ...(opts !== undefined ? { options: opts } : {}),
         parent_question_id: questionForm.parent_question_id || null,
-        show_if_answer: questionForm.show_if_answer || null,
+        show_if_answer: serializeShowIfValue(questionForm.parent_question_id, questionForm.show_if_answer),
       });
       setShowEditQuestionModal(false);
       toast.success("Đã cập nhật câu hỏi!");
@@ -563,7 +603,7 @@ function TemplateEditor() {
                                         <GitBranch size={15} aria-hidden="true" />
                                         <span>
                                           Chỉ hiện khi &ldquo;{parentQ ? parentQ.content : "câu hỏi trước"}&rdquo; = &ldquo;
-                                          <strong>{q.show_if_answer || "(chưa đặt đáp án)"}</strong>&rdquo;
+                                          <strong>{parseShowIfValue(q.show_if_answer) || "(chưa đặt đáp án)"}</strong>&rdquo;
                                         </span>
                                       </div>
                                     )}
@@ -818,8 +858,11 @@ function TemplateEditor() {
                 options={[
                   { value: "radio", label: "Chọn một đáp án" },
                   { value: "checkbox", label: "Chọn nhiều đáp án" },
-                  { value: "text", label: "Nhập văn bản" },
+                  { value: "select", label: "Danh sách thả xuống (Select)" },
+                  { value: "text", label: "Nhập văn bản ngắn" },
+                  { value: "textarea", label: "Nhập văn bản dài" },
                   { value: "number", label: "Nhập số định lượng" },
+                  { value: "date", label: "Chọn ngày" },
                   { value: "file_upload", label: "Tải ảnh tổn thương" },
                 ]}
               />
@@ -833,9 +876,14 @@ function TemplateEditor() {
               />
             </div>
 
-            {questionForm.type !== "text" &&
-              questionForm.type !== "number" &&
-              questionForm.type !== "file_upload" && (
+            <Switch
+              id="fb-q-required"
+              label="Bắt buộc bệnh nhân / bác sĩ phải trả lời"
+              checked={Boolean(questionForm.is_required)}
+              onChange={checked => setQuestionForm({ ...questionForm, is_required: checked })}
+            />
+
+            {isChoiceQuestionType(questionForm.type) && (
                 <Input
                   id="fb-q-options"
                   label="Các lựa chọn (phân cách bằng dấu phẩy)"

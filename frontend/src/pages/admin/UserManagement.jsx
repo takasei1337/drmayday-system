@@ -452,7 +452,7 @@ export default function UserManagement() {
               className="base-btn-hero-accent cursor-pointer"
             >
               <UserRoundPlus size={17} aria-hidden />
-              <span>Thêm bác sĩ</span>
+              <span>Thêm nhân sự / Admin</span>
             </button>
           </div>
         </div>

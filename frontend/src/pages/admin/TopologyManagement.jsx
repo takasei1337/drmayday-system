@@ -795,7 +795,7 @@ export default function TopologyManagement() {
         /* ================= BẢNG CÂY PHÂN CẤP TỔNG HỢP ================= */
         <div>
           <div className="overflow-x-auto base-table-container">
-            <table className="base-table w-full min-w-[980px]">
+            <table className="base-table w-full">
               <thead>
                 <tr>
                   <th className="w-[42%] whitespace-nowrap">Tên đơn vị</th>

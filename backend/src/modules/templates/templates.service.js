@@ -191,24 +191,26 @@ function serializeShowIfAnswer(value) {
   if (value === undefined) return undefined;
   if (value === null || value === '') return null;
   if (typeof value !== 'string') {
-    throw createSheetError('Kiểu dữ liệu show_if_answer không hợp lệ', 1003, 400);
+    throw createSheetError('Điều kiện hiển thị câu hỏi con không hợp lệ.', 1003, 400);
   }
   const trimmed = value.trim();
   if (!trimmed) {
-    throw createSheetError('show_if_answer không được chỉ chứa khoảng trắng', 1004, 400);
+    throw createSheetError('Điều kiện hiển thị câu hỏi con không được để trống.', 1004, 400);
   }
   if (trimmed.length > 500 || XSS_PATTERN.test(trimmed) || hasControlChars(trimmed)) {
-    throw createSheetError('show_if_answer không hợp lệ hoặc vượt quá 500 ký tự', 1004, 400);
+    throw createSheetError('Điều kiện hiển thị quá dài hoặc chứa ký tự không hợp lệ.', 1004, 400);
   }
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Must be JSON object');
+  if (trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return trimmed;
+      }
+    } catch {
+      // Fall through to wrap as { equals }
     }
-  } catch {
-    throw createSheetError('show_if_answer phải là chuỗi JSON hợp lệ', 1004, 400);
   }
-  return trimmed;
+  return JSON.stringify({ equals: trimmed });
 }
 
 function formatStoredOptions(rawOptions) {
@@ -984,8 +986,8 @@ class TemplatesService {
           throw createSheetError('Kiểu dữ liệu options.order không hợp lệ', 1003, 400);
         }
       }
-      if (!isChoiceType) {
-        throw createSheetError('Câu hỏi không thuộc loại lựa chọn không thể có options', 1004, 400);
+      if (!isChoiceType && options.length > 0) {
+        throw createSheetError('Câu hỏi nhập tự do không cần danh sách lựa chọn.', 1004, 400);
       }
       if (isChoiceType && options.length === 0) {
         throw createSheetError('Câu hỏi lựa chọn phải có ít nhất một lựa chọn', 1004, 400);
