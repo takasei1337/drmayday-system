@@ -300,6 +300,36 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
+.v2-select-search {
+  position: sticky;
+  top: -5px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  margin: -5px -5px 6px;
+  background: white;
+  border-bottom: 1px solid var(--v2-line);
+  color: var(--v2-muted);
+}
+.v2-select-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  color: var(--v2-ink);
+  min-height: 30px;
+}
+.v2-select-empty {
+  padding: 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--v2-muted);
+}
 .v2-field-action {
   background: transparent;
   border: 0;

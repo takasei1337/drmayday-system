@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { Icon } from "./surfaces";
 import { evaluatePasswordRules } from "../utils/validationUtils";
+import { normalizeSearchText } from "../utils/searchUtils";
 import "./fields.css";
 
 const cx = (...names) => names.filter(Boolean).join(" ");
@@ -350,6 +351,7 @@ export function Select({
   value,
   defaultValue,
   multiple,
+  searchable,
   ...props
 }) {
   const field = useField({ ...props, error, helperText });
@@ -367,9 +369,11 @@ export function Select({
   );
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [filterText, setFilterText] = useState("");
   const boxRef = useRef(null);
   const triggerRef = useRef(null);
   const panelRef = useRef(null);
+  const searchInputRef = useRef(null);
   const listboxId = field.id + "-listbox";
 
   const currentValue =
@@ -392,6 +396,15 @@ export function Select({
       ]
     : rawOptions;
 
+  const showSearch =
+    searchable !== undefined ? Boolean(searchable) : menuOptions.length > 6;
+  const normFilter = showSearch ? normalizeSearchText(filterText) : "";
+  const visibleOptions = normFilter
+    ? menuOptions.filter((opt) =>
+        normalizeSearchText(opt.text).includes(normFilter),
+      )
+    : menuOptions;
+
   const selectedIndex = menuOptions.findIndex(
     (o) => String(o.value) === String(currentValue),
   );
@@ -402,13 +415,20 @@ export function Select({
     if (!opt || opt.disabled) return;
     if (value === undefined) setInnerValue(opt.value);
     setOpen(false);
+    setFilterText("");
     triggerRef.current?.focus({ preventScroll: true });
     onChange?.({ target: { value: opt.value, name: props.name } });
   };
 
   useEffect(() => {
-    if (open && props.disabled) setOpen(false);
-  }, [open, props.disabled]);
+    if (open && props.disabled) {
+      setOpen(false);
+      setFilterText("");
+    }
+    if (!open && filterText) {
+      setFilterText("");
+    }
+  }, [open, props.disabled, filterText]);
 
   useLayoutEffect(() => {
     if (multiple || !open || props.disabled) return;
@@ -440,11 +460,17 @@ export function Select({
     };
 
     place();
+    const selectedVisibleIdx = visibleOptions.findIndex(
+      (o) => String(o.value) === String(currentValue) && !o.disabled,
+    );
     const initialIdx =
-      selectedIndex >= 0 && !menuOptions[selectedIndex]?.disabled
-        ? selectedIndex
-        : menuOptions.findIndex((o) => !o.disabled);
+      selectedVisibleIdx >= 0
+        ? selectedVisibleIdx
+        : visibleOptions.findIndex((o) => !o.disabled);
     setActiveIndex(initialIdx);
+    if (showSearch) {
+      requestAnimationFrame(() => searchInputRef.current?.focus({ preventScroll: true }));
+    }
 
     const dismiss = (event) => {
       if (
@@ -520,12 +546,12 @@ export function Select({
   }
 
   const moveActive = (delta) => {
-    const len = menuOptions.length;
+    const len = visibleOptions.length;
     if (!len) return;
     let next = activeIndex < 0 ? (delta > 0 ? 0 : len - 1) : activeIndex;
     for (let i = 0; i < len; i++) {
       next = (next + delta + len) % len;
-      if (!menuOptions[next].disabled) {
+      if (!visibleOptions[next].disabled) {
         setActiveIndex(next);
         return;
       }
@@ -554,22 +580,25 @@ export function Select({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       moveActive(-1);
-    } else if (event.key === "Home") {
+    } else if (event.key === "Home" && document.activeElement !== searchInputRef.current) {
       event.preventDefault();
-      const first = menuOptions.findIndex((o) => !o.disabled);
+      const first = visibleOptions.findIndex((o) => !o.disabled);
       if (first >= 0) setActiveIndex(first);
-    } else if (event.key === "End") {
+    } else if (event.key === "End" && document.activeElement !== searchInputRef.current) {
       event.preventDefault();
-      for (let i = menuOptions.length - 1; i >= 0; i--) {
-        if (!menuOptions[i].disabled) {
+      for (let i = visibleOptions.length - 1; i >= 0; i--) {
+        if (!visibleOptions[i].disabled) {
           setActiveIndex(i);
           break;
         }
       }
-    } else if (event.key === "Enter" || event.key === " ") {
+    } else if (
+      event.key === "Enter" ||
+      (event.key === " " && document.activeElement !== searchInputRef.current)
+    ) {
       event.preventDefault();
-      if (activeIndex >= 0 && menuOptions[activeIndex]) {
-        commitOption(menuOptions[activeIndex]);
+      if (activeIndex >= 0 && visibleOptions[activeIndex]) {
+        commitOption(visibleOptions[activeIndex]);
       }
     }
   };
@@ -642,28 +671,51 @@ export function Select({
             onKeyDown={handleKeyDown}
             onClick={(event) => event.stopPropagation()}
           >
-            {menuOptions.map((opt, idx) => {
-              const isSelected = idx === selectedIndex;
-              return (
-                <button
-                  key={`${String(opt.value)}-${idx}`}
-                  type="button"
-                  role="option"
-                  data-option-index={idx}
-                  aria-selected={isSelected}
-                  data-active={idx === activeIndex || undefined}
-                  disabled={opt.disabled}
-                  className="v2-select-option"
-                  onMouseEnter={() => {
-                    if (!opt.disabled) setActiveIndex(idx);
+            {showSearch && (
+              <div className="v2-select-search">
+                <Search size={15} aria-hidden="true" />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  value={filterText}
+                  onChange={(e) => {
+                    setFilterText(e.target.value);
+                    setActiveIndex(0);
                   }}
-                  onClick={() => commitOption(opt)}
-                >
-                  <span>{opt.label}</span>
-                  {isSelected && <Check size={16} aria-hidden="true" />}
-                </button>
-              );
-            })}
+                  placeholder="Tìm nhanh..."
+                  aria-label="Lọc danh sách lựa chọn"
+                />
+              </div>
+            )}
+            {visibleOptions.length === 0 ? (
+              <div className="v2-select-empty">Không có lựa chọn phù hợp</div>
+            ) : (
+              visibleOptions.map((opt, idx) => {
+                const isSelected =
+                  selectedOption != null &&
+                  String(opt.value) === String(selectedOption.value) &&
+                  opt.text === selectedOption.text;
+                return (
+                  <button
+                    key={`${String(opt.value)}-${idx}`}
+                    type="button"
+                    role="option"
+                    data-option-index={idx}
+                    aria-selected={isSelected}
+                    data-active={idx === activeIndex || undefined}
+                    disabled={opt.disabled}
+                    className="v2-select-option"
+                    onMouseEnter={() => {
+                      if (!opt.disabled) setActiveIndex(idx);
+                    }}
+                    onClick={() => commitOption(opt)}
+                  >
+                    <span>{opt.label}</span>
+                    {isSelected && <Check size={16} aria-hidden="true" />}
+                  </button>
+                );
+              })
+            )}
           </div>,
           portalHost,
         )}

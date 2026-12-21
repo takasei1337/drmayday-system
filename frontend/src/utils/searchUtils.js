@@ -63,11 +63,14 @@ export function matchEndToEndSearch(itemFields, rawQuery) {
       ? query.split('*').map((p) => p.trim()).filter(Boolean)
       : null;
 
+  const allowCompactCrossWord = /\d/.test(compactQuery);
+
   for (const field of fields) {
     if (!field.norm) continue;
+    const useCompact = allowCompactCrossWord || !field.norm.includes(' ');
 
     // 1. Exact match (score 100)
-    if (field.norm === query || (compactQuery && field.compact === compactQuery)) {
+    if (field.norm === query || (compactQuery && useCompact && field.compact === compactQuery)) {
       return { matched: true, score: 100, matchType: 'exact' };
     }
 
@@ -89,7 +92,7 @@ export function matchEndToEndSearch(itemFields, rawQuery) {
     }
 
     // 3. Prefix match (head match — score 85)
-    if (field.norm.startsWith(query) || (compactQuery && field.compact.startsWith(compactQuery))) {
+    if (field.norm.startsWith(query) || (compactQuery && useCompact && field.compact.startsWith(compactQuery))) {
       if (85 > bestScore) {
         bestScore = 85;
         bestType = 'prefix';
@@ -97,7 +100,7 @@ export function matchEndToEndSearch(itemFields, rawQuery) {
     }
 
     // 4. Suffix match (tail match — e.g. last 4 digits of phone/code, score 80)
-    if (field.norm.endsWith(query) || (compactQuery && field.compact.endsWith(compactQuery))) {
+    if (field.norm.endsWith(query) || (compactQuery && useCompact && field.compact.endsWith(compactQuery))) {
       if (80 > bestScore) {
         bestScore = 80;
         bestType = 'suffix';
@@ -105,7 +108,7 @@ export function matchEndToEndSearch(itemFields, rawQuery) {
     }
 
     // 5. Substring match (score 55)
-    if (field.norm.includes(query) || (compactQuery && field.compact.includes(compactQuery))) {
+    if (field.norm.includes(query) || (compactQuery && useCompact && field.compact.includes(compactQuery))) {
       if (55 > bestScore) {
         bestScore = 55;
         bestType = 'contains';
@@ -202,7 +205,7 @@ export function getSearchHistory(scope = 'global', customStorage) {
   }
 }
 
-export function saveSearchHistory(scope = 'global', query, maxItems = 6, customStorage) {
+export function saveSearchHistory(scope = 'global', query, maxItems = 12, customStorage) {
   const clean = String(query || '').trim();
   if (!clean) return getSearchHistory(scope, customStorage);
   const store = getStorage(customStorage);

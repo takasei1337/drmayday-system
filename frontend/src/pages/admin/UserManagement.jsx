@@ -691,8 +691,8 @@ export default function UserManagement() {
       <Modal
         open={showModal}
         onClose={() => setShowModal(false)}
-        title="Thêm nhân sự y tế mới"
-        size="md"
+        title="Thêm tài khoản nhân sự / Quản trị"
+        size="lg"
         footer={
           <>
             <Button variant="secondary" size="sm" onClick={() => setShowModal(false)}>
@@ -711,11 +711,16 @@ export default function UserManagement() {
           </>
         }
       >
-        <form id="admin-create-staff-form" onSubmit={handleCreate} className="space-y-3.5">
+        <form
+          id="admin-create-staff-form"
+          onSubmit={handleCreate}
+          className="grid grid-cols-1 md:grid-cols-[1.25fr_1fr] gap-5 items-start"
+        >
+          <div className="space-y-3.5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="um-new-role" className="text-xs font-bold text-gray-700 block mb-1">
-                Vai trò *
+                Vai trò <span className="text-[#DC2626]" aria-hidden="true">*</span>
               </label>
               <Select
                 id="um-new-role"
@@ -732,7 +737,7 @@ export default function UserManagement() {
             </div>
             <div>
               <label htmlFor="um-new-gender" className="text-xs font-bold text-gray-700 block mb-1">
-                Giới tính *
+                Giới tính <span className="text-[#DC2626]" aria-hidden="true">*</span>
               </label>
               <Select
                 id="um-new-gender"
@@ -748,7 +753,7 @@ export default function UserManagement() {
 
           <div>
             <label htmlFor="um-new-name" className="text-xs font-bold text-gray-700 block mb-1">
-              Họ và tên nhân sự *
+              Họ và tên nhân sự <span className="text-[#DC2626]" aria-hidden="true">*</span>
             </label>
             <input
               id="um-new-name"
@@ -763,7 +768,7 @@ export default function UserManagement() {
 
           <div>
             <label htmlFor="um-new-phone" className="text-xs font-bold text-gray-700 block mb-1">
-              Số điện thoại đăng nhập *
+              Số điện thoại đăng nhập <span className="text-[#DC2626]" aria-hidden="true">*</span>
             </label>
             <input
               id="um-new-phone"
@@ -787,7 +792,7 @@ export default function UserManagement() {
 
           <div>
             <label htmlFor="um-new-password" className="text-xs font-bold text-gray-700 block mb-1">
-              Mật khẩu khởi tạo *
+              Mật khẩu khởi tạo <span className="text-[#DC2626]" aria-hidden="true">*</span>
             </label>
             <input
               id="um-new-password"
@@ -798,14 +803,11 @@ export default function UserManagement() {
               className="base-input base-mono text-sm"
               required
             />
-            <div className="mt-2">
-              <PasswordRequirements password={newStaff.password} />
-            </div>
           </div>
 
           <div>
             <label htmlFor="um-new-branch" className="text-xs font-bold text-gray-700 block mb-1">
-              Chi nhánh công tác ban đầu *
+              Chi nhánh công tác ban đầu <span className="text-[#DC2626]" aria-hidden="true">*</span>
             </label>
             <Select
               id="um-new-branch"
@@ -834,6 +836,10 @@ export default function UserManagement() {
                 ))
               )}
             </Select>
+          </div>
+          </div>
+          <div className="md:sticky md:top-0">
+            <PasswordRequirements password={newStaff.password} />
           </div>
         </form>
       </Modal>

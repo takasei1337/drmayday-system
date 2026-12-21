@@ -641,7 +641,18 @@ export default function TopologyManagement() {
       </div>
 
       <div className="ds-card">
-        <TableHeader title="Danh sách đơn vị">
+        <TableHeader
+          title="Danh sách đơn vị"
+          count={
+            activeTab === "all"
+              ? treeRows.length
+              : activeTab === "branches"
+                ? filteredBranches.length
+                : activeTab === "departments"
+                  ? filteredDepts.length
+                  : filteredRooms.length
+          }
+        >
         <ExpandableSearchForm
           value={searchQuery}
           onChange={(val) => {
@@ -1299,10 +1310,11 @@ export default function TopologyManagement() {
           <div>
             <label htmlFor="topo-c-name" className="block text-gray-700 font-bold mb-1">
               {createType === "branch"
-                ? "Tên cơ sở bệnh viện *"
+                ? "Tên cơ sở bệnh viện "
                 : createType === "department"
-                ? "Tên khoa chuyên môn *"
-                : "Tên phòng khám / Chức năng *"}
+                ? "Tên khoa chuyên môn "
+                : "Tên phòng khám / Chức năng "}
+              <span className="text-[#DC2626]" aria-hidden="true">*</span>
             </label>
             <input
               id="topo-c-name"
@@ -1325,11 +1337,12 @@ export default function TopologyManagement() {
             <>
               <div>
                 <label htmlFor="topo-c-addr" className="block text-gray-700 font-bold mb-1">
-                  Địa chỉ trụ sở
+                  Địa chỉ trụ sở <span className="text-[#DC2626]" aria-hidden="true">*</span>
                 </label>
                 <input
                   id="topo-c-addr"
                   type="text"
+                  required
                   value={createItem.detail}
                   onChange={(e) => setCreateItem({ ...createItem, detail: e.target.value })}
                   placeholder="VD: 15A Phương Mai, Đống Đa, Hà Nội"
@@ -1338,11 +1351,12 @@ export default function TopologyManagement() {
               </div>
               <div>
                 <label htmlFor="topo-c-phone" className="block text-gray-700 font-bold mb-1">
-                  Hotline cơ sở
+                  Hotline cơ sở <span className="text-[#DC2626]" aria-hidden="true">*</span>
                 </label>
                 <input
                   id="topo-c-phone"
                   type="text"
+                  required
                   value={createItem.phone}
                   onChange={(e) => setCreateItem({ ...createItem, phone: e.target.value })}
                   placeholder="02432237777"
@@ -1356,7 +1370,7 @@ export default function TopologyManagement() {
             <>
               <div>
                 <label htmlFor="topo-c-branch" className="block text-gray-700 font-bold mb-1">
-                  Cơ sở trực thuộc *
+                  Cơ sở trực thuộc <span className="text-[#DC2626]" aria-hidden="true">*</span>
                 </label>
                 <Select
                   id="topo-c-branch"

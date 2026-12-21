@@ -4,6 +4,7 @@ export const recordLabels = {
   pending: "Chờ tiếp nhận",
   in_progress: "Đang điều trị",
   completed: "Hoàn thành",
+  draft: "Nháp",
 };
 
 export function RecordStatus({ status }) {

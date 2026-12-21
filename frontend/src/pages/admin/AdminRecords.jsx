@@ -11,6 +11,7 @@ import {
   Clock3,
   Stethoscope,
   CircleCheckBig,
+  FileText,
 } from "lucide-react";
 import { RecordStatus, recordLabels } from "./AdminStatus";
 import { adminService, medicalRecordService } from "../../services";
@@ -37,6 +38,7 @@ const filters = [
   ["pending", recordLabels.pending, Clock3],
   ["in_progress", recordLabels.in_progress, Stethoscope],
   ["completed", recordLabels.completed, CircleCheckBig],
+  ["draft", recordLabels.draft, FileText],
 ];
 
 function list(signal, status, page = 1, limit = 1) {
@@ -152,7 +154,7 @@ export default function AdminRecords() {
     type !== "all" || doctor !== "all" || Boolean(fromDate || toDate);
   const clearFilters = () =>
     change({ status: "", type: "", doctor: "", fromDate: "", toDate: "" });
-  const search = params.get("search") || "";
+  const search = params.get("q") ?? params.get("search") ?? "";
   const [query, setQuery] = useState(search.trim());
   useEffect(() => {
     const timer = setTimeout(() => setQuery(search.trim()), 300);
@@ -330,7 +332,7 @@ export default function AdminRecords() {
         <TableHeader title="Danh sách bệnh án">
           <ExpandableSearchForm
             value={search}
-            onChange={(value) => change({ search: value }, true)}
+            onChange={(value) => change({ q: value, search: "" }, true)}
             onSubmit={(value) => setQuery(value.trim())}
             historyScope="admin_records"
             ariaLabel="Tìm bệnh án"

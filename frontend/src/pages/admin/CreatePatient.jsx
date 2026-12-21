@@ -68,6 +68,7 @@ export default function CreatePatient({ onCreated }) {
       <Modal
         open={open}
         title="Tạo bệnh nhân"
+        size="lg"
         onClose={close}
         footer={
           <>
@@ -81,54 +82,62 @@ export default function CreatePatient({ onCreated }) {
         }
       >
         {open && (
-          <form id="admin-new-patient" className="ds-form" onSubmit={submit}>
-            <Input
-              name="full_name"
-              label="Họ và tên"
-              required
-              autoComplete="off"
-            />
-            <Input
-              name="phone"
-              label="Số điện thoại"
-              type="tel"
-              required
-              autoComplete="off"
-            />
-            <div className="ds-form-grid">
+          <form
+            id="admin-new-patient"
+            className="grid grid-cols-1 md:grid-cols-[1.25fr_1fr] gap-5 items-start"
+            onSubmit={submit}
+          >
+            <div className="ds-form">
               <Input
-                name="year_of_birth"
-                type="number"
-                min={1900}
-                max={new Date().getFullYear()}
-                label="Năm sinh"
+                name="full_name"
+                label="Họ và tên"
                 required
+                autoComplete="off"
               />
-              <Select
-                name="gender"
-                label="Giới tính"
-                placeholder="Chọn giới tính"
+              <Input
+                name="phone"
+                label="Số điện thoại"
+                type="tel"
                 required
-                options={[
-                  { value: "male", label: "Nam" },
-                  { value: "female", label: "Nữ" },
-                ]}
+                autoComplete="off"
               />
+              <div className="ds-form-grid">
+                <Input
+                  name="year_of_birth"
+                  type="number"
+                  min={1900}
+                  max={new Date().getFullYear()}
+                  label="Năm sinh"
+                  required
+                />
+                <Select
+                  name="gender"
+                  label="Giới tính"
+                  placeholder="Chọn giới tính"
+                  required
+                  options={[
+                    { value: "male", label: "Nam" },
+                    { value: "female", label: "Nữ" },
+                  ]}
+                />
+              </div>
+              <Input
+                type="password"
+                autoComplete="new-password"
+                label="Mật khẩu khởi tạo"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              {error && (
+                <p role="alert" className="v2-field-error">
+                  {error}
+                </p>
+              )}
             </div>
-            <Input
-              type="password"
-              autoComplete="new-password"
-              label="Mật khẩu khởi tạo"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <PasswordRequirements password={password} />
-            {error && (
-              <p role="alert" className="v2-field-error">
-                {error}
-              </p>
-            )}
+            <div className="md:sticky md:top-0">
+              <PasswordRequirements password={password} />
+            </div>
           </form>
         )}
       </Modal>
